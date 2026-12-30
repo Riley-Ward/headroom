@@ -94,11 +94,18 @@ class Probe(unittest.TestCase):
 
     def test_a_virtual_card_stays_unnamed_even_as_the_main_one(self):
         card = {"name": "SomeProgram Virtual Display", "vendor": 0x1AB8, "vram": 0, "soft": False, "luid": (0, 2)}
-        with mock.patch.object(probe.winapi, "adapters", lambda: [card]):
-            d = probe.report(dict(FACTS, gpu_source="pdh", gpu_name=card["name"]), sample(0), mock.Mock(raw={}, prev=None, nv=None, pdh=mock.Mock(c={})))
-        for x in (probe.text(probe.lines(d)), json.dumps(d)):
-            self.assertNotIn("SomeProgram", x)
-        self.assertIn("unnamed (0.0 GB, maker 0x1AB8)", probe.text(probe.lines(d)))
+        facts = dict(FACTS, gpu_source="pdh", gpu_name=card["name"], gpu_vendor=card["vendor"])
+        for now, said in (([card], "unnamed (0.0 GB, maker 0x1AB8)"), ([], "Game open")):       # also once it has gone
+            with mock.patch.object(probe.winapi, "adapters", lambda: now):
+                d = probe.report(facts, sample(0), mock.Mock(raw={}, prev=None, nv=None, pdh=mock.Mock(c={})))
+            for x in (probe.text(probe.lines(d)), json.dumps(d)):
+                self.assertNotIn("SomeProgram", x)
+            self.assertIn(said, probe.text(probe.lines(d)))
+
+    def test_every_crashed_library_is_named(self):
+        with mock.patch.object(probe.winapi.Nvidia, "broken", True), mock.patch.object(vendors.AmdGpu, "broken", True):
+            d = probe.details(mock.Mock(raw={}, prev=None, nv=None, pdh=mock.Mock(c={})))
+        self.assertEqual(d["gpu_library"]["crashed"], ["nvml", "adlx"])
 
     def test_every_amd_reading_has_a_name(self):
         self.assertEqual(set(vendors.ADLX_NAMES), set(vendors._ADLX_METRICS))

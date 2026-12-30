@@ -18,7 +18,7 @@ It's also worth noting that Headroom only reads information. It doesn't change a
 
 ## Getting it
 
-Download `Headroom-windows-x64.zip` from the [latest release](https://github.com/Riley-Ward/headroom/releases/latest), unzip it into a normal folder (your desktop works fine), and run `Headroom.exe` from there. It won't run properly from inside the zip.
+Download `Headroom-windows-x64.zip` from the [latest release](https://github.com/Riley-Ward/headroom/releases/latest), right-click it, and choose **Extract All** (your desktop works fine as the place to put it). Then open the `Headroom` folder inside of what you extracted and run `Headroom.exe`, since it won't run properly from inside the zip.
 
 Headroom is made for 64-bit Windows 11. It may work on Windows 10 as well, though I haven't tried it.
 

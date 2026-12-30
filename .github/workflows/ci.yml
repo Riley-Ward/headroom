@@ -90,7 +90,8 @@ jobs:
           $about = (Get-Item "$dist\Headroom.exe").VersionInfo
           if ($about.ProductName -ne "Headroom" -or -not $about.ProductVersion) { throw "Headroom.exe has no name or version" }
           Remove-Item "$dist\_internal\tcl8\*\http-*.tm", "$dist\_internal\tcl8\*\tcltest-*.tm"
-          $network = Get-ChildItem $dist -Recurse -Include "libcrypto*", "libssl*", "_ssl*", "_socket*", "_hashlib*", "http-*"
+          Remove-Item "$dist\_internal\_tcl_data\http1.0" -Recurse
+          $network = Get-ChildItem $dist -Recurse -Include "libcrypto*", "libssl*", "_ssl*", "_socket*", "_hashlib*", "http*"
           if ($network) { throw "Unexpected in the bundle: $network" }
           Copy-Item README.md, LICENSE, SECURITY.md $dist
           Copy-Item "$env:pythonLocation\LICENSE.txt" "$dist\PYTHON-LICENSE.txt"
@@ -102,6 +103,13 @@ jobs:
           $p = Start-Process dist\Headroom\Headroom.exe -ArgumentList "--probe", $out -PassThru
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Headroom.exe didn't finish" }
           if (-not (Get-Content $out -Raw | ConvertFrom-Json).version) { throw "Headroom.exe wrote no hardware report" }
+          $p = Start-Process dist\Headroom\Headroom.exe -PassThru
+          for ($i = 0; $i -lt 60 -and $p.MainWindowTitle -ne "Headroom"; $i++) { Start-Sleep -Milliseconds 500; $p.Refresh() }
+          if ($p.MainWindowTitle -ne "Headroom") { $p.Kill(); throw "Headroom's window didn't open: '$($p.MainWindowTitle)'" }
+          Start-Sleep 5
+          $null = $p.CloseMainWindow()
+          if (-not $p.WaitForExit(20000)) { $p.Kill(); throw "Headroom didn't close" }
+          if (Test-Path dist\Headroom\data\error.log) { throw (Get-Content dist\Headroom\data\error.log -Raw) }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

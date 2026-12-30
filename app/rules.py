@@ -274,7 +274,10 @@ def limiter(ss, facts, base=None):
     use = of_limit(w)
     # In a real game the counters stayed at 0 with the card at its limit (96 to 100% of it): the watts tell.
     at_limit = use is not None and use >= 0.93
-    hot = gpu_c >= heat_at(w) and therm >= 0.2 and not at_limit and (gpu or 0) >= 85
+    # A laptop can also cool the card by lowering its limit. Then the card is at that limit, but because of heat:
+    # the thermal counter runs without the other one, and the limit is well below what it was.
+    cooled = therm > power + 0.1 and med(w, "gpu_lim", 0) < 0.85 * (base.get("gpu_lim") or 0)
+    hot = gpu_c >= heat_at(w) and therm >= 0.2 and (not at_limit or cooled) and (gpu or 0) >= 85
     if hot and use is not None and use >= 0.85 and power >= therm - 0.1 and gpu_c < heat_at(w) + 2:
         hot = False                                     # only the copy, just below the limit of either: that is its power
     if hot or held(w, "hwtherm") >= 0.02:

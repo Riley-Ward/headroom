@@ -310,6 +310,15 @@ class Precheck(unittest.TestCase):
         self.assertEqual(code(run(held=both, gpu_c=87, gpu_w=118.0)), "gpu_heat")
         self.assertEqual(code(run(held={"swtherm": 0.9}, gpu_c=84, gpu_w=118.0)), "gpu_heat")       # no copy: it means heat
 
+    def test_a_limit_that_was_lowered_to_cool_the_card(self):
+        before, hot = {"gpu_lim": 130.0}, dict(gpu_c=86, gpu_target=87, gpu_w=65.0, gpu_lim=69.0)
+        said = lambda base=before, **kw: rules.limiter(run(**dict(hot, held={"swtherm": 0.9}, **kw)), FACTS, base)[0]
+        self.assertEqual(said(), "gpu_heat")
+        self.assertEqual(said(base={"gpu_lim": 70.0}), "gpu_power")             # a quiet mode's limit was that low before
+        self.assertEqual(said(base={}), "gpu_power")
+        self.assertEqual(rules.limiter(run(**dict(hot, gpu_c=70), held={"swtherm": 0.9}), FACTS, before)[0], "gpu_power")
+        self.assertEqual(rules.limiter(run(**hot, held={"swtherm": 0.9, "power": 0.9}), FACTS, before)[0], "gpu_power")     # may be only a copy
+
     def test_a_limit_that_has_just_been_raised(self):
         up = lambda i: 80.0 if i < 20 else 130.0        # the card uses all it may, before and after
         w = run(25, held={"power": 0.9}, gpu_lim=up, gpu_w=lambda i: 0.97 * up(i) if i != 20 else 90.0)

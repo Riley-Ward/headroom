@@ -3,8 +3,8 @@ Headroom 0.1.0 is the first public release of Headroom, a small Windows program 
 ## Installing it
 
 1. Download `Headroom-windows-x64.zip` below.
-2. Unzip it into a normal folder.
-3. Run `Headroom.exe`.
+2. Right-click it and choose **Extract All**.
+3. Open the `Headroom` folder inside of what you extracted, and run `Headroom.exe`.
 
 Since Headroom isn't code-signed yet, Windows may say **Windows protected your PC** the first time you run it. If you downloaded the zip from this page, you can click **More info** and then **Run anyway**. If Windows blocks it completely, [the README](https://github.com/Riley-Ward/headroom#if-windows-warns-you) explains what you can do instead.
 

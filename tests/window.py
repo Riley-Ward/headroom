@@ -341,6 +341,10 @@ def act():
     first, second = [s["report"] for s in a.rows[:2]]
     a._delete(None)
     expect(not a.sure_report, "Delete does something without a chosen report")
+    a.focused, hits, a.body.hits = "open " + first, a.body.hits, []             # chosen, but not on the page yet
+    a._delete(None)
+    a.focused, a.body.hits = None, hits
+    expect(not a.sure_report, "Delete works on a row that isn't on the page")
     while a.focused != "open " + first:
         a._focus(1)
     a._delete(None)

@@ -92,7 +92,7 @@ class Sampler:
                 else:
                     alt.close()
         self.built_in = bool(picked and _built_in(picked))
-        self.nv_name = picked["name"] if picked else ""
+        self.nv_name, self.nv_vendor = (picked["name"], picked["vendor"]) if picked else ("", None)
         self.nv_vram_total = int(picked["vram"]) if picked and picked.get("vram") else None
 
     def _chip(self):
@@ -123,7 +123,7 @@ class Sampler:
         """What does not change from second to second."""
         s, nv = dict(self.settings), None if self._off() else self.nv      # nothing is said of a card that is off
         src = "" if nv is None else getattr(nv, "source", "nvml") if nv.ok else ("pdh" if self.nv_luid is not None else "")
-        s.update(gpu_name=getattr(self.nv, "name", "") or self.nv_name,
+        s.update(gpu_name=getattr(self.nv, "name", "") or self.nv_name, gpu_vendor=self.nv_vendor,
                  gpu_max_w=getattr(nv, "max_w", None),
                  gpu_max_mhz=getattr(nv, "max_mhz", None),
                  gpu_driver=getattr(nv, "driver", ""),

@@ -441,8 +441,8 @@ class App:
     def _delete(self, e):
         """The key, on the chosen report. Like the link, it asks once more first."""
         s = next((s for s in self.rows if self.focused == "open " + s["report"]), None)
-        if s and self.page == "reports" and not self.compare_mode:
-            keys = [h[4] for h in self.body.hits if h[4].startswith("open ")]
+        keys = [h[4] for h in self.body.hits if h[4].startswith("open ")]
+        if s and self.focused in keys and self.page == "reports" and not self.compare_mode:
             at = keys.index(self.focused)
             self._delete_report(s)
             if s["report"] not in [x["report"] for x in self.rows]:

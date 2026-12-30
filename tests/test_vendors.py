@@ -394,6 +394,10 @@ class NvidiaFake(unittest.TestCase):
         g, lib = self.card(crash=("nvmlDeviceGetName",))
         self.assertEqual((g.ok, winapi.Nvidia.broken), (False, True))
 
+    def test_half_a_library_ends_it_quietly(self):
+        g, _ = self.card(without=("nvmlDeviceGetMemoryInfo",))
+        self.assertEqual((g.read(), g.ok, g.read()), ({}, False, {}))
+
     def test_what_was_started_is_ended(self):
         g, lib = self.card(without=("nvmlDeviceGetName",))
         self.assertEqual((g.ok, winapi.Nvidia.broken, lib.said[-1]), (False, False, "nvmlShutdown"))

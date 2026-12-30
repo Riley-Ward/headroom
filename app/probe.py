@@ -56,8 +56,6 @@ def capabilities(facts, sample):
 def snapshot(facts, sample):
     """Anonymized capability dict safe to share for compatibility debugging."""
     facts, sample = facts or {}, sample or {}
-    # a virtual screen counts as a card too, and its name would tell which program made it
-    virtual = {a["name"] for a in winapi.adapters() if a["vendor"] not in MAKERS}
     wv = sys.getwindowsversion() if hasattr(sys, "getwindowsversion") else None
     hz = facts.get("refresh")
     modes = facts.get("ghelper") or []
@@ -67,7 +65,7 @@ def snapshot(facts, sample):
         "os": "%d.%d.%d" % (wv.major, wv.minor, wv.build) if wv else "",
         "cpu_name": facts.get("cpu_name") or "",
         "cores": sample.get("cores") or facts.get("cores"),
-        "gpu_name": "" if facts.get("gpu_name") in virtual else facts.get("gpu_name") or "",
+        "gpu_name": (facts.get("gpu_name") or "") if facts.get("gpu_vendor") in (None, *MAKERS) else "",        # see `details`
         "gpu_driver": facts.get("gpu_driver") or "",
         "gpu_max_w": facts.get("gpu_max_w"),
         "gpu_max_mhz": facts.get("gpu_max_mhz"),
@@ -128,8 +126,9 @@ def details(s):
         "gpu_library": {
             "in_use": (getattr(nv, "source", "nvml") if nv and nv.ok else ""),
             "has": [vendors.ADLX_NAMES[n] for n in sorted(getattr(nv, "has", ()))] if nv and nv.ok else [],
-            "crashed": [c.source for c in (vendors.AmdGpu, vendors.IntelGpu) if c.broken],
+            "crashed": [getattr(c, "source", "nvml") for c in (winapi.Nvidia, vendors.AmdGpu, vendors.IntelGpu) if c.broken],
         },
+        # a virtual screen counts as a card too, and its name would tell which program made it
         "adapters": [{"name": a["name"] if a["vendor"] in MAKERS else "", "vendor_hex": "0x%04X" % a["vendor"], "vram_gb": round(a["vram"] / (2 ** 30), 1), "soft": a["soft"]}
                      for a in winapi.adapters()],
         "pdh": {

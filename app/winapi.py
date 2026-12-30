@@ -280,7 +280,7 @@ class Nvidia:
             return {}
         try:
             return self._read()
-        except OSError:                                 # a crash inside the driver's library: Windows' counters take over
+        except (OSError, AttributeError):               # a crash inside the driver's library, or half of it is missing: Windows' counters take over
             self.ok, type(self).broken = False, True
             return {}
 
