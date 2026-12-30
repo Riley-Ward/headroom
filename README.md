@@ -74,6 +74,7 @@ AMD and Arc support is written from the makers' own documentation, but nobody ha
 - **The frame rate is an estimate.** It's measured once a second, so very short stutters don't show up, and the extra frames from DLSS or FSR Frame Generation are counted too. It only works when the game fills the screen, in fullscreen or borderless.
 - **The processor temperature is approximate.** It comes from a sensor on the motherboard. Reading the processor's own sensors takes a driver with admin rights, and Headroom doesn't install one.
 - **Some heat can't be seen.** Many laptops don't report how hot the video memory gets, and that can be why a card slows down.
+- **After a graphics driver update, restart Headroom.** Until then it may miss some of the card's readings.
 - **On battery, some readings are blank.** Headroom leaves an unused graphics card alone so it can sleep. Its power and temperature show up once a program uses it.
 
 ## Anti-cheat

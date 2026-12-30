@@ -12,6 +12,7 @@ import winreg
 
 from . import HOME, __version__, compare, games, ink, look, probe, report, rules, sampler, session, winapi
 
+dwmapi = winapi.system("dwmapi")
 EDGE = 28               # least space left and right of a page
 WIDEST = 2160           # a page gets no wider than the report: centred with balanced margins on 2560x1440
 PAGES = (("now", "Now"), ("programs", "Programs"), ("reports", "Reports"), ("settings", "Settings"))
@@ -319,7 +320,7 @@ class App:
         try:
             w = C.c_void_p(int(self.root.wm_frame(), 16))
             for what, value in ((20, int(dark)), (35, ref(colors["ground"])), (36, ref(colors["ink"]))):
-                C.windll.dwmapi.DwmSetWindowAttribute(w, what, C.byref(C.c_int(value)), 4)
+                dwmapi.DwmSetWindowAttribute(w, what, C.byref(C.c_int(value)), 4)
         except (OSError, ValueError):
             pass
         return True

@@ -16,6 +16,8 @@ Found a problem? Please [open an issue](https://github.com/Riley-Ward/headroom/i
 
 ## Libraries and functions
 
+Everything that isn't part of Python is loaded from Windows' own `System32` folder. A file with the same name next to Headroom is never used instead.
+
 ### `app/winapi.py`
 
 | Library | Functions | Why |

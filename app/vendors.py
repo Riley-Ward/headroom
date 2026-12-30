@@ -170,7 +170,7 @@ class IntelGpu:
         if self.broken:
             return
         try:
-            self.lib = C.CDLL("ControlLib.dll")
+            self.lib = winapi.system("ControlLib.dll", "CDLL")
             args = _CtlInitArgs(Size=C.sizeof(_CtlInitArgs), Version=0, AppVersion=(1 << 16) | 1, flags=_CTL_INIT_FLAG_USE_LEVEL_ZERO)
             if self.lib.ctlInit(C.byref(args), C.byref(self.api)):
                 return
@@ -236,12 +236,12 @@ class IntelGpu:
         if not self.lib.ctlEnumTemperatureSensors(self.h, C.byref(tc), None) and tc.value:
             th = (C.c_void_p * tc.value)()
             if not self.lib.ctlEnumTemperatureSensors(self.h, C.byref(tc), th):
+                most = {}
                 for j in range(tc.value):
                     tp = _CtlTempProps(Size=C.sizeof(_CtlTempProps))
-                    if not self.lib.ctlTemperatureGetProperties(C.c_void_p(th[j]), C.byref(tp)) and tp.type in (_CTL_TEMP_SENSORS_GPU, 0):
-                        if 40 <= tp.maxTemperature <= 130:
-                            self.temp_target = round(tp.maxTemperature)
-                            break
+                    if not self.lib.ctlTemperatureGetProperties(C.c_void_p(th[j]), C.byref(tp)) and 40 <= tp.maxTemperature <= 130:
+                        most.setdefault(tp.type, round(tp.maxTemperature))
+                self.temp_target = most.get(_CTL_TEMP_SENSORS_GPU, most.get(0))         # 0: all sensors together
         pc = C.c_uint32(0)
         if not self.lib.ctlEnumPowerDomains(self.h, C.byref(pc), None) and pc.value:
             ph = (C.c_void_p * pc.value)()
@@ -387,7 +387,7 @@ class AmdGpu:
         if self.broken:
             return
         try:
-            self.lib = loader() if loader else C.CDLL("amdadlx64.dll")
+            self.lib = loader() if loader else winapi.system("amdadlx64.dll", "CDLL")
             full_ver = C.c_uint64(0)
             if hasattr(self.lib, "ADLXQueryFullVersion"):
                 qver = self.lib.ADLXQueryFullVersion
