@@ -22,6 +22,8 @@ Download `Headroom-windows-x64.zip` from the [latest release](https://github.com
 
 Headroom is made for 64-bit Windows 11. It may work on Windows 10 as well, though I haven't tried it.
 
+Since Headroom never goes online, it can't tell you about updates by itself, but there's a link to the newest version in **Settings**. If you'd like to replace an older version and keep your reports, copy the `data` folder from the old `Headroom` folder into the new one.
+
 ### If Windows warns you
 
 The first time you run it, Windows may show a blue box that says **Windows protected your PC**. This is because Headroom is new and isn't code-signed yet (something I'm looking into), and Windows is cautious about programs it hasn't seen on many PCs. If you downloaded the zip from the link above, you can click **More info** and then **Run anyway**.

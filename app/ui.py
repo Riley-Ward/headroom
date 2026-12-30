@@ -1567,7 +1567,7 @@ class App:
             c.text(edge, sy, name, fs, bold=True)
             return sy if at > edge else sy + fs + 14
 
-        ly = section(y, "Colours")
+        ly = section(y, "Colors")
         x = at - 13
         for key, text in (("windows", "Same as Windows"), ("light", "Light"), ("dark", "Dark")):
             on, width = self.config.d["theme"] == key, self.wide(text, fs)
@@ -1643,6 +1643,8 @@ class App:
 
     def contact(self, c, x, y):
         sm = self.ui["sm"]
+        y = self.link(c, x, y, "See if there's a newer version", lambda: self._start(HOME + "/releases/latest", "GitHub"),
+                      size=sm, key="newer") + 8         # Headroom never goes online, so it can't tell by itself
         y = self.link(c, x, y, "Report a bug or suggest something", lambda: self._start(HOME + "/issues/new/choose", "GitHub"),
                       size=sm, key="contact") + 8
         return self.link(c, x, y, "Share your hardware info", lambda: self.show("hardware"), size=sm, key="share")

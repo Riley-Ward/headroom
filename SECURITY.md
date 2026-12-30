@@ -115,7 +115,7 @@ All of these are only read.
   - Reports that you delete on the **Reports** page.
 - **Only when you click:**
   - A report, comparison or folder is opened with `os.startfile`.
-  - **Report a bug or suggest something** and **Open the form** open a GitHub page in your browser, also with `os.startfile`. The links are always the same and say nothing about your PC.
+  - **See if there's a newer version**, **Report a bug or suggest something**, and **Open the form** open a GitHub page in your browser, also with `os.startfile`. The links are always the same and say nothing about your PC.
   - The clipboard is written by **Copy path** and **Copy the report**.
 
 ## Anti-cheat and the Windows warning
