@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for doing this! I can only test on my own hardware, so every one of these helps. Here's how to get the report:
+        Thank you for doing this! Since I can only test on my own hardware, every one of these reports is a big help. To get yours:
 
         1. Start a game, if you can. The graphics card is awake then, so the report says more.
         2. Switch to Headroom, go to **Settings**, and click **Share your hardware info**.
@@ -22,7 +22,7 @@ body:
     id: right
     attributes:
       label: Do the numbers look right?
-      description: If you have a minute, compare them with Task Manager or your graphics card's own app. Did it find the right card? Are the power, temperature and clock close?
+      description: If you're able to, compare them to Task Manager or your graphics card's own app. Did Headroom find the right card, and are the power, temperature, and clock close?
   - type: checkboxes
     id: public
     attributes:

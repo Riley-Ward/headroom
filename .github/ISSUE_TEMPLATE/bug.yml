@@ -6,7 +6,7 @@ body:
     id: what
     attributes:
       label: What happened?
-      description: Tell me what Headroom showed or did, and what you expected instead. A screenshot helps a lot.
+      description: Describe what Headroom showed or did, as well as what you expected instead. If you have a screenshot, that would be helpful too.
     validations:
       required: true
   - type: input
@@ -31,5 +31,5 @@ body:
     id: log
     attributes:
       label: Error log (optional)
-      description: If Headroom said that something went wrong, the end of error.log in its data folder usually tells me why. It can have folder names from your PC in it, so take out anything you don't want to share.
+      description: If Headroom said that something went wrong, please paste the end of error.log, which is in its data folder. It may contain folder names from your PC, so remove anything you'd rather not share.
       render: text
