@@ -10,13 +10,16 @@ on:
 permissions:
   contents: read
 
+# The steps from GitHub are named by commit, because a version tag can be moved to other code.
 jobs:
   test:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
           architecture: "x64"
@@ -34,9 +37,7 @@ jobs:
             tests.test_compare `
             tests.test_look.Room `
             tests.test_look.Report `
-            tests.test_look.Window.test_smooth_picture `
-            tests.test_look.Window.test_both_themes_have_the_same_colours `
-            tests.test_look.Window.test_settings_survive_and_can_be_taken_back
+            tests.test_look.Window
 
       - name: Smoke-test CLI flags
         run: |
@@ -47,22 +48,26 @@ jobs:
     needs: test
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
           architecture: "x64"
 
       - name: Install PyInstaller
-        run: python -m pip install --upgrade pip pyinstaller
+        run: python -m pip install --require-hashes --only-binary :all: -r tools/build-requirements.txt
 
       - name: Build portable Windows bundle
         # PyInstaller --onedir bundles Python 3.13 x64 + tkinter/Tcl/Tk
         # (Python's official Windows embeddable zip omits tkinter).
+        # What Headroom never uses stays out, above all Python's parts for the network and encryption.
         run: |
           python tools/version_info.py version_info.txt
-          pyinstaller `
+          $unused = "ssl", "_ssl", "_hashlib", "socket", "_socket", "_wmi", "lzma", "_lzma", "bz2", "_bz2" | ForEach-Object { "--exclude-module", $_ }
+          pyinstaller @unused `
             --onedir `
             --windowed `
             --noupx `
@@ -83,10 +88,21 @@ jobs:
           if (-not (Test-Path "$dist\_internal\headroom.ico")) { throw "Missing headroom.ico in bundle" }
           $about = (Get-Item "$dist\Headroom.exe").VersionInfo
           if ($about.ProductName -ne "Headroom" -or -not $about.ProductVersion) { throw "Headroom.exe has no name or version" }
+          Remove-Item "$dist\_internal\tcl8\*\http-*.tm", "$dist\_internal\tcl8\*\tcltest-*.tm"
+          $network = Get-ChildItem $dist -Recurse -Include "libcrypto*", "libssl*", "_ssl*", "_socket*", "_hashlib*", "http-*"
+          if ($network) { throw "Unexpected in the bundle: $network" }
           Copy-Item README.md, LICENSE, SECURITY.md $dist
+          Copy-Item "$env:pythonLocation\LICENSE.txt" "$dist\PYTHON-LICENSE.txt"
           Compress-Archive -Path $dist -DestinationPath "dist\Headroom-windows-x64.zip" -Force
 
-      - uses: actions/upload-artifact@v7
+      - name: Try the packaged program
+        run: |
+          $out = "$env:RUNNER_TEMP\probe.json"
+          $p = Start-Process dist\Headroom\Headroom.exe -ArgumentList "--probe", $out -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Headroom.exe didn't finish" }
+          if (-not (Get-Content $out -Raw | ConvertFrom-Json).version) { throw "Headroom.exe wrote no hardware report" }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Headroom-windows-x64
           path: dist/Headroom-windows-x64.zip
@@ -103,16 +119,18 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Headroom-windows-x64
 
       # Signed proof that this zip was built here from this source. GitHub offers it to public repositories only.
       - name: Attest where the zip comes from
         if: ${{ !github.event.repository.private }}
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: Headroom-windows-x64.zip
 

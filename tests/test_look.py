@@ -296,6 +296,10 @@ class Window(unittest.TestCase):
         c.save()
         self.assertEqual(ui.Config(path).d["geo"], "1060x760+-1920+100")
 
+
+class OnDesktop(unittest.TestCase):
+    """Needs a desktop of its own, so GitHub's test run leaves it out."""
+
     def test_whole_window(self):
         jobs = [subprocess.Popen([sys.executable, "-m", "tests.window", *sizes], cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                 for sizes in (("click", "1060", "760"), ("click", "560", "440"), ("draw",), ("act",))]

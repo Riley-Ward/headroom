@@ -2,7 +2,7 @@
 
 Since Headroom is a program from someone you likely don't know, I think it's only fair that you're able to see exactly what it does. This page lists everything that it uses on your PC, all of which can be checked against the code. In short, Headroom only reads information, runs as a normal user, and never asks for admin rights or goes online.
 
-If you find a security problem, please [open an issue](https://github.com/Riley-Ward/headroom/issues/new/choose). If it's something that other people could misuse, leave out the details and mention that you'd like to send them to me privately.
+If you find a security problem, please report it through [this private form](https://github.com/Riley-Ward/headroom/security/advisories/new) rather than as a public issue, so that it can be fixed before other people are able to misuse it.
 
 ## What it doesn't do
 
@@ -14,7 +14,7 @@ Headroom does not:
 - Install a driver, a scheduled task, or anything that starts with Windows.
 - Change settings in Windows, the graphics driver, your power plan, or G-Helper.
 - Use the network. Reports and comparisons are single files that load nothing from the internet.
-- Collect anything about you. The hardware report is only made when you open **Settings > Share your hardware info** or run `--probe`, and it leaves out usernames, file paths, serial numbers, programs, and games. The window shows you all of it, and it only leaves your PC if you choose to post it yourself.
+- Collect anything about you. The hardware report is only made when you open **Settings > Share your hardware info** or run `--probe`, and it leaves out usernames, file paths, serial numbers, programs, and games. The laptop's model and the names of its power sensors are included exactly as the manufacturer wrote them. The window shows you all of it, and it only leaves your PC if you choose to post it yourself.
 
 ## Libraries and functions
 
@@ -35,7 +35,7 @@ Apart from Python itself, every library is loaded from Windows' own `System32` f
 | `kernel32.dll` | `LocalFree` | Free the buffer returned by `PowerGetActiveScheme`. |
 | `kernel32.dll` | `GetCurrentProcess`, `SetPriorityClass` | Set Headroom's own priority to below normal (`0x4000`). |
 | `user32.dll` | `GetForegroundWindow`, `GetWindowThreadProcessId`, `MonitorFromWindow`, `GetMonitorInfoW`, `GetWindowRect` | Find the active window/PID and whether it fills its monitor. |
-| `user32.dll` | `EnumDisplaySettingsW`, `EnumDisplayDevicesW` | Read primary display name, resolution, current Hz, and max Hz. |
+| `user32.dll` | `EnumDisplaySettingsW`, `EnumDisplayDevicesW` | Go through the displays to find the main one, and read its name, resolution, current Hz, and max Hz. |
 | `gdi32.dll` | `D3DKMTOpenAdapterFromGdiDisplayName`, `D3DKMTCloseAdapter`, `D3DKMTQueryStatistics` (type `7`) | Estimate frames reaching the active display via Windows' undocumented `VidPnSource` counter. |
 | `pdh.dll` | `PdhOpenQueryW`, `PdhAddEnglishCounterW`, `PdhCollectQueryData`, `PdhGetFormattedCounterArrayW`, `PdhCloseQuery` | Performance counters (GPU engines/memory, Energy Meter, ACPI thermal zones, CPU frequency/flags/DPC, disk stats, memory pages/sec). |
 | `powrprof.dll` | `CallNtPowerInformation` (level `5`) | Battery charge/discharge rate in watts. |
@@ -94,10 +94,17 @@ All of these are only read.
   - `<SteamPath>\steamapps\libraryfolders.vdf`
   - `%PROGRAMDATA%\Epic\EpicGamesLauncher\Data\Manifests\*.item`
   - G-Helper `config.json` (next to `GHelper.exe` if present, otherwise `%APPDATA%\GHelper\config.json`), via `winapi.read_shared`.
+  - `report.html` and `headroom.ico`, which come with Headroom.
+- **Only looked up, not opened:** where Windows keeps its program and temporary folders (`%ProgramFiles%`, `%ProgramFiles(x86)%`, `%LOCALAPPDATA%`, `%TEMP%`, and `%TMP%`). This is how Headroom recognizes games by their folder, and how it can tell that it was started from a temporary one.
 - **Written:**
   - `config.json`, `error.log`, `sessions\*` and `comparisons\*` in the `data` folder next to the program. If that can't be written to, or the program was started from a temporary folder, they go in `%LOCALAPPDATA%\Headroom\data`. While `config.json` or an older report is being replaced, the new version is briefly saved next to it with `.new` added to its name.
   - `.write_test`, which is made and deleted each time the window opens, to see whether the folder can be written to.
   - The file you name yourself with `--probe <file>`.
+- **Deleted (only files that Headroom made itself):**
+  - The record of a game that lasted less than a minute, or that you said wasn't a game.
+  - The raw `.jsonl` record of a game, once it has been turned into a report and a compressed copy.
+  - Any `.new` file that couldn't be finished.
+  - Reports that you delete on the **Reports** page.
 - **Only when you click:**
   - A report, comparison or folder is opened with `os.startfile`.
   - **Report a bug or suggest something** and **Open the form** open a GitHub page in your browser, also with `os.startfile`. The links are always the same and say nothing about your PC.
@@ -115,7 +122,10 @@ Though releases aren't signed yet, this is how each of them is made:
 
 - GitHub Actions builds the release from the tagged source, following [these steps](.github/workflows/ci.yml). Nobody (including me) uploads a build from their own PC.
 - I ([Riley Ward](https://github.com/Riley-Ward)) maintain the code, review any changes from other people, and approve every release.
+- The tools that build it are pinned to exact versions, so a new version of one of them can't change the download without me noticing.
 - Headroom doesn't send any information to other computers.
+
+Since you don't need Python to run the download, the parts of it that Headroom uses are included. Python's own modules for network connections and encryption (such as `_socket` and OpenSSL) are left out, as Headroom never uses them.
 
 ## Checking a download
 

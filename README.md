@@ -18,7 +18,7 @@ It's also worth noting that Headroom only reads information. It doesn't change a
 
 ## Getting it
 
-Download `Headroom-windows-x64.zip` from the [latest release](https://github.com/Riley-Ward/headroom/releases/latest), unzip it into a normal folder, and run `Headroom.exe` from there (it won't run properly from inside the zip).
+Download `Headroom-windows-x64.zip` from the [latest release](https://github.com/Riley-Ward/headroom/releases/latest), unzip it into a normal folder (your desktop works fine), and run `Headroom.exe` from there. It won't run properly from inside the zip.
 
 Headroom is made for 64-bit Windows 11. It may work on Windows 10 as well, though I haven't tried it.
 
@@ -157,4 +157,4 @@ If you're curious about how Headroom comes to its conclusions, `app/rules.py` is
 
 ## License
 
-Headroom is released under the [MIT license](LICENSE). It uses the NVIDIA, Intel, and AMD libraries that come with your graphics driver, none of which are included here. All product names belong to their respective owners, and none of these companies are involved with this project.
+Headroom is released under the [MIT license](LICENSE). It uses the NVIDIA, Intel, and AMD libraries that come with your graphics driver, none of which are included here. The download also contains the parts of Python that it needs, which have [their own license](https://docs.python.org/3.13/license.html) (`PYTHON-LICENSE.txt` in the zip). All product names belong to their respective owners, and none of these companies are involved with this project.
