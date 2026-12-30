@@ -75,6 +75,8 @@ summary::after { content: ""; width: 6px; height: 6px; border: solid var(--soft)
 details[open] summary::after { transform: rotate(225deg) translate(-2px, -2px) }
 details dl { margin: 2px 0 18px 22px }
 .sw { width: 10px; height: 10px; background: var(--c); display: inline-block }
+.last { margin-top: 36px }
+.last p:not(.note) { max-width: 78ch; margin: 8px 0 10px }
 .also h3 { padding-bottom: 8px; border-bottom: 1px solid var(--line) }
 .also .line { grid-template-columns: minmax(0, 1fr) 100px 52px 12px }
 .also details dl { margin-left: 0 }
@@ -306,7 +308,7 @@ body.fit { height: 100vh; min-height: 420px; display: flex; flex-direction: colu
   <div class="overview-grid">
     <div class="overview-main">
       <div class="found"><h2>{{say}}</h2><p class="soft">{{share}}</p>{{why}}<div class="figures">{{figures}}</div></div>
-      <div class="limits-wrap">{{limits}}</div>
+      <div class="limits-wrap">{{limits}}{{last}}</div>
     </div>
     <aside class="overview-rail">
       <div class="room"><h3>In use during that time</h3>{{room}}</div>

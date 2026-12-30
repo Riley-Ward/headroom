@@ -50,6 +50,8 @@ The **Programs** page shows what everything else on your PC is using. If Headroo
 
 The **Reports** page keeps a report for every game that lasted more than a minute, each of which opens in your browser. The **Compare** option puts two of them side by side, which is useful for seeing whether changing a setting actually did anything.
 
+If you've played the same game before, its report also tells you what was set differently since last time, as well as whether the frame rate changed by more than it already does within a single game (since one match can run at half the rate of another, a small difference usually doesn't mean much). Both games need to have lasted for more than about five minutes in order for this to work.
+
 The **Hardware** page lists what's in your laptop, which of its sensors Headroom is able to read, and what they said when you opened the page. It's also where you can copy all of that if you'd like to [share it with me](#bugs-ideas-and-hardware-info).
 
 Lastly, **Settings** has the light and dark themes, as well as the location of your reports.
@@ -151,7 +153,7 @@ Some of the tests compare Headroom's readings to those of Windows' own tools, so
 | `app/games.py` | Works out which program is the game |
 | `app/rules.py` | Decides what the limit is, and what to say about it |
 | `app/session.py` | Records a game and sums it up |
-| `app/report.py`, `app/report.html`, `app/compare.py` | Write the reports and comparisons |
+| `app/report.py`, `app/report.html`, `app/since.py`, `app/compare.py` | Write the reports and comparisons |
 | `app/probe.py` | The hardware report |
 | `app/ui.py`, `app/ink.py`, `app/look.py` | The window, its chart, and its colors |
 

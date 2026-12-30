@@ -216,7 +216,7 @@ def finish(path):
     stem = path[:-len(".jsonl")]
     summary = summarize(head, ss)
     with open(stem + ".html", "w", encoding="utf-8") as f:
-        f.write(report.html(summary, ss))
+        f.write(report.html(summary, ss, last_time(os.path.dirname(path), summary)))
     with gzip.open(stem + ".jsonl.gz", "wt", encoding="utf-8") as z, open(path, encoding="utf-8") as f:
         z.write(f.read())
     with open(stem + ".json", "w", encoding="utf-8") as f:
@@ -240,7 +240,7 @@ def current(s):
         head, ss = load(stem + ".jsonl.gz")
         new = summarize(head, ss)
         # each is complete before it takes the old one's place; the report last, as it says that all is done
-        for name, text in ((stem + ".json", json.dumps(new)), (path, report.html(new, ss))):
+        for name, text in ((stem + ".json", json.dumps(new)), (path, report.html(new, ss, last_time(os.path.dirname(path), new)))):
             with open(name + ".new", "w", encoding="utf-8") as f:
                 f.write(text)
             os.replace(name + ".new", name)
@@ -278,7 +278,8 @@ def sessions(folder):
             try:
                 st = os.stat(path)
                 stamp = st.st_mtime_ns, st.st_size, st.st_ino       # a file replaced within one tick differs by the last
-                if _known.get(path, (None,))[0] != stamp:
+                was, x = _known.get(path, (None, None))             # the window and the end of a game both come here
+                if was != stamp:
                     with open(path, encoding="utf-8") as f:
                         x = json.load(f)
                     if not isinstance(x, dict) or not NEEDED <= x.keys():
@@ -287,8 +288,26 @@ def sessions(folder):
             except (OSError, ValueError):
                 _known.pop(path, None)
                 continue
-            out.append(dict(_known[path][1], report=path[:-5] + ".html"))
+            out.append(dict(x, report=path[:-5] + ".html"))
     return out
+
+
+def last_time(folder, s):
+    """The part of a report that compares the game `s` with the last time it was played; "" if there is nothing to compare."""
+    from . import since
+    if not s["fps_range"]:
+        return ""
+    for x in sessions(folder):
+        try:
+            if x["start"] >= s["start"] or (x["game"], x.get("exe")) != (s["game"], s["exe"]):
+                continue
+            if "fps_range" not in x:                    # saved before 0.1.3
+                x = summarize(*load(os.path.splitext(x["report"])[0] + ".jsonl.gz"))
+            if x["fps_range"]:                          # else it was too short, or in a window: look further back
+                return since.html(x, s)
+        except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError, IndexError):
+            pass                                        # a damaged record must not cost this game its report
+    return ""
 
 
 def summarize(head, ss):
@@ -352,6 +371,7 @@ def summarize(head, ss):
     drops, menus = dips(judged, judge)
     play = [s for s in judged if id(s) not in menus]
     fps = sorted(rules.vals(play, "fps", True))
+    boost, ac = rules.vals(play, "boost"), rules.vals(play, "ac")
     return {
         "game": head["game"], "exe": head["exe"], "start": head["start"], "seconds": played(ss),
         "judged": len(judged), "facts": facts(ss), "pre": head["pre"], "limits": limits, "also": also,
@@ -360,7 +380,18 @@ def summarize(head, ss):
         "gpu_w": rules.med(play, "gpu_w"), "cpu_w": rules.med(play, "cpu_w"), "gpu": rules.med(play, "gpu"),
         "usual": {k: rules.med(play, k) for k in ("gpu", "gpu_w", "gpu_lim", "gpu_c", "cpu_c", "cpu_w", "cpu")},
         "dips": drops, "modes": by_mode(play),
+        "fps_range": moved(play), "cpu_top": rules.med(play, "cpu_top"),
+        "boost": sum(map(bool, boost)) / len(boost) if boost else None,         # for what share of the game it was on
+        "battery": 1 - sum(map(bool, ac)) / len(ac) if ac else None,
     }
+
+
+def moved(ss):
+    """[low, high] that the frame rate moved between: medians of whole minutes, without the outermost tenth. None under five minutes."""
+    fps = rules.vals(ss, "fps", True)
+    minutes = sorted(rules.median(fps[i:i + 60]) for i in range(0, len(fps) - 59, 60))
+    cut = len(minutes) // 10
+    return [minutes[cut], minutes[-1 - cut]] if len(minutes) >= 5 else None
 
 
 def by_mode(ss):
