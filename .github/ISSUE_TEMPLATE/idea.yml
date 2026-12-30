@@ -11,4 +11,4 @@ body:
   - type: textarea
     id: why
     attributes:
-      label: When would that have helped you?
+      label: When would you have used it?

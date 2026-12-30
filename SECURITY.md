@@ -1,8 +1,10 @@
 # Security
 
-Headroom only reads. It runs as a normal user, never asks for admin rights, and never goes online. This page lists everything it uses on your PC, so you can check that for yourself.
+If you're about to run a program from someone you don't know, you should be able to find out what it does. So this page lists everything Headroom uses on your PC, and you can check it against the code.
 
-Found a problem? Please [open an issue](https://github.com/Riley-Ward/headroom/issues/new/choose). If it's something others could misuse, leave the details out and say that you'd like to send them privately.
+The short version is that it only reads. It runs as a normal user, never asks for admin rights and never goes online.
+
+If you find a security problem, please [open an issue](https://github.com/Riley-Ward/headroom/issues/new/choose). If someone could misuse it, leave the details out and just say you'd like to send them to me privately.
 
 ## What it doesn't do
 
@@ -12,11 +14,13 @@ Found a problem? Please [open an issue](https://github.com/Riley-Ward/headroom/i
 - Install a driver, a scheduled task or anything that starts with Windows.
 - Change settings in Windows, the graphics driver, your power plan or G-Helper.
 - Use the network. Reports and comparisons are single files that load nothing from the internet.
-- Collect anything about you. The hardware report is only made when you open **Settings > Share your hardware info** or run `--probe`. It leaves out usernames, file paths, serial numbers, programs and games. The window shows all of it, and it only leaves your PC if you post it yourself.
+- Collect anything about you. The hardware report is only made when you open **Settings > Share your hardware info** or run `--probe`. It leaves out usernames, file paths, serial numbers, programs and games. You can read all of it in the window, and it only leaves your PC if you post it yourself.
 
 ## Libraries and functions
 
-Everything that isn't part of Python is loaded from Windows' own `System32` folder. A file with the same name next to Headroom is never used instead.
+This part is long and dry, because it's meant to be complete. The tables go file by file, so you can search the code for any of these names.
+
+Apart from Python itself, everything is loaded from Windows' own `System32` folder. If someone puts a file with the same name next to Headroom, it gets ignored.
 
 ### `app/winapi.py`
 
@@ -46,7 +50,7 @@ Everything that isn't part of Python is loaded from Windows' own `System32` fold
 | `ControlLib.dll` (Intel IGCL, optional) | `ctlInit`, `ctlClose`, `ctlEnumerateDevices`, `ctlGetDeviceProperties`, `ctlPowerTelemetryGet`, `ctlEnumFrequencyDomains`, `ctlFrequencyGetProperties`, `ctlFrequencyGetState`, `ctlEnumTemperatureSensors`, `ctlTemperatureGetProperties`, `ctlEnumPowerDomains`, `ctlPowerGetProperties`, `ctlPowerGetLimits` | Read Intel GPU load, energy-derived power, clock, throttle flags, and (where exposed) temperature/power limits. Never calls `*Set*` or tuning APIs. |
 | `amdadlx64.dll` (AMD ADLX, optional) | `ADLXQueryFullVersion`, `ADLXInitialize`, `ADLXTerminate`, and read-only pure-C vtable methods on `IADLXSystem`, `IADLXGPUList`, `IADLXGPU`, `IADLXPerformanceMonitoringServices`, `IADLXGPUMetricsSupport`, and `IADLXGPUMetrics` | Read AMD GPU load, power (TBP/GPU), edge/hotspot temp, clock, and VRAM. Never opens tuning/set services. |
 
-These libraries come with your graphics driver. Headroom doesn't include them.
+Both of these come with your graphics driver. Headroom doesn't include them.
 
 ### `app/ink.py`
 
@@ -101,24 +105,24 @@ All of these are only read.
 
 ## Anti-cheat and the Windows warning
 
-Headroom asks Windows and the graphics driver for its readings, not the game. No anti-cheat maker has approved it, though. The [README](README.md#anti-cheat) says what has been tried.
+Headroom gets its readings from Windows and the graphics driver, never from the game. No anti-cheat company has approved it, though, and I've only tried it with Overwatch. There's more about that [in the README](README.md#anti-cheat).
 
-The download isn't code-signed yet, so Windows may warn you or block it. The README says [what to do then](README.md#if-windows-warns-you).
+The download isn't code-signed yet, so Windows may warn you about it or block it. [Here's what to do then](README.md#if-windows-warns-you).
 
 ## Code signing policy
 
-Releases aren't signed yet. This is how they're made:
+Releases aren't signed yet, but this is how they're made:
 
-- GitHub Actions builds each one from the tagged source, following [these steps](.github/workflows/ci.yml). Nobody uploads a build from their own PC.
-- [Riley Ward](https://github.com/Riley-Ward) maintains the code, reviews changes from other people, and approves every release.
+- GitHub builds each one from the tagged source, following [these steps](.github/workflows/ci.yml). Nobody uploads a build from their own PC, and that includes me.
+- I'm [Riley Ward](https://github.com/Riley-Ward). I maintain the code, review any changes from other people, and approve every release myself.
 - Headroom doesn't send any information to other computers.
 
 ## Checking a download
 
-The notes of each release list the zip's SHA-256, a fingerprint that changes if the file does. To compare it, run this in the folder with the zip:
+Each release lists the SHA-256 of its zip, which is a fingerprint that changes if anything in the file does. To get the one for your copy, run this in the folder you downloaded it to, and check that the two match:
 
 ```powershell
 Get-FileHash Headroom-windows-x64.zip
 ```
 
-Only trust downloads from [the releases page](https://github.com/Riley-Ward/headroom/releases). If you find Headroom anywhere else, it isn't from here.
+[The releases page](https://github.com/Riley-Ward/headroom/releases) is the only place I put Headroom. If you find it anywhere else, it didn't come from me.

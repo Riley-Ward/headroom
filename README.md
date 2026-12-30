@@ -1,30 +1,34 @@
 # Headroom
 
-Headroom tells you what's holding your games back on a Windows laptop.
+Headroom is a small Windows program that tells you what's keeping a game from running faster on your laptop.
 
-Open it before you play and it points out what's worth fixing first, like a browser hogging your video memory or a charger that can't keep up. Leave it running and it works out what limits your frame rate during the game: the graphics card, one busy processor core, heat, a power limit, a frame cap. When you close the game, you get a report.
+Task Manager can show you that your graphics card is only half busy. It can't tell you what the card is waiting for, and that's the part I wanted to know. In one of my Overwatch sessions it turned out to be a single processor core, for about 90% of the time I played, while the graphics card sat at 46%. I could have kept turning the resolution down and gotten nothing for it.
 
-It only reads. It doesn't change any settings, touch your games, ask for admin rights, draw an overlay, or go online.
+It started as something just for my own laptop, and I've since cleaned it up so it should be useful on other people's too.
+
+If you open it before you play, it tells you when something is already in the way, like a browser sitting on your video memory or a charger that can't keep up. Leave it running and it works out what's limiting the game: the graphics card, the processor, heat, a power limit, or maybe just a frame cap you forgot about. When you quit the game, you get a report to look through.
+
+All it does is look. It won't change your settings, touch your games, ask for admin rights, draw anything over the game or go online.
 
 ![Headroom during a game, showing that one processor core is the limit, what to do about it, and the last five minutes of frame rate](docs/now.png)
 
-*Sample data. The orange bar is what's holding this game back.*
+*This is what it looks like during a game. The numbers are made up, but orange means the processor is the problem here.*
 
 ## Getting it
 
-Download `Headroom-windows-x64.zip` from the [latest release](https://github.com/Riley-Ward/headroom/releases/latest), unzip it into a normal folder, and run `Headroom.exe`. Don't start it from inside the zip.
+Download `Headroom-windows-x64.zip` from the [latest release](https://github.com/Riley-Ward/headroom/releases/latest), unzip it into a normal folder and run `Headroom.exe`. There's no installer. Just don't start it from inside the zip.
 
-Headroom is made for 64-bit Windows 11. Windows 10 may work, but it hasn't been tried.
+It's made for 64-bit Windows 11. Windows 10 might work too, but I haven't tried it.
 
 ### If Windows warns you
 
-The first time you start it, Windows may show a blue box that says **Windows protected your PC**. It does that with programs it hasn't seen on many PCs, and Headroom is new and isn't code-signed yet. If you got the zip from the link above, click **More info**, then **Run anyway**.
+The first time you run it, you may get a blue box that says **Windows protected your PC**. I know that's not a great first impression. Windows does it with programs it hasn't seen on many PCs, and Headroom is brand new and not code-signed yet (I'm looking into it). If you got the zip from the link above, click **More info** and then **Run anyway**.
 
-If Windows blocks it completely, that's probably Smart App Control, a Windows 11 feature that only lets through programs it knows or that are signed. Leave it on and run the source instead.
+If Windows won't let you run it at all, that's probably Smart App Control, which blocks programs it doesn't recognize. Please don't turn that off just for this. Run the source instead, which is the next section.
 
 ### Running the source
 
-This also works if you'd just rather not run a download from someone you don't know. All it needs is 64-bit [Python 3.13](https://www.python.org/downloads/):
+You can also do this if you'd rather not run a download from someone you don't know, which is fair enough. All you need is 64-bit [Python 3.13](https://www.python.org/downloads/):
 
 ```powershell
 git clone https://github.com/Riley-Ward/headroom
@@ -32,29 +36,35 @@ cd headroom
 python headroom.pyw
 ```
 
-No Git? Click **Code**, then **Download ZIP** at the top of this page, unzip it, and double-click `headroom.pyw`.
+If you don't have Git, click **Code** and then **Download ZIP** at the top of this page, unzip it, and double-click `headroom.pyw`.
 
 ## Using it
 
-Start Headroom, then start your game. You can minimize it. It finds most games by itself, waits 30 seconds for the game to load, and then tells you what the limit is and what you can do about it.
+Start Headroom, start your game, and minimize Headroom if you like. It finds most games by itself. It gives the game 30 seconds to load, then tells you what the limit is and what you could do about it.
 
-- **Now** shows what's in the way before a game, and what's limiting it during one. If you Alt-Tab out to look, the last result from the game stays on screen.
-- **Programs** shows what everything else on your PC is using. If Headroom missed your game, point at it here and click **This is my game**.
-- **Reports** keeps a report for every game longer than a minute. Click one to open it in your browser, or use **Compare** to put two side by side, for example before and after you changed a setting.
-- **Settings** has the light and dark themes, where your reports are kept, and what Headroom can read on your PC.
+You'll spend most of your time on the **Now** page. Before a game it shows what's in the way, and during one it shows what's limiting it. When you Alt-Tab out to check, it holds on to the last result from the game, since what your PC does on the desktop isn't what you came to see.
 
-Orange always means the processor and blue the graphics card. A usage bar only gets its color once that part is at its limit.
+**Programs** shows what everything else on your PC is using. It's also where you go if Headroom didn't notice your game: point at it in the list and click **This is my game**.
 
-## What it looks for
+**Reports** has a report for every game you played for more than a minute, and they open in your browser. If you've changed a setting and want to know whether it did anything, **Compare** puts two of them side by side.
 
-- **Graphics card:** fully used, at its power limit, too hot, held back by the laptop, out of video memory, switched off, or not the one the game is running on.
-- **Processor:** one core full, all cores full, too hot, at its power limit, capped in speed, or with boost turned off.
-- **Power:** running on battery, a charger that's too weak, or a quiet or power-saving mode.
-- **Everything else:** a frame cap, a screen below its top refresh rate, low memory, a busy drive, slow drivers, or other programs getting in the way.
+**Settings** has the light and dark themes, the folder your reports are in, and a list of what Headroom can read on your PC.
+
+The colors mean the same thing everywhere: orange is the processor and blue is the graphics card. On the Now page, a bar stays grey until that part is actually at its limit, so if you see color, that's where to look.
+
+## What it can spot
+
+For the **graphics card**, it can tell whether it's fully used, at its power limit, too hot, out of video memory, held back by the laptop, or switched off. It also notices when the game is running on the wrong graphics chip. A fully used card is good news, by the way. It means nothing else is getting in its way.
+
+For the **processor**, it looks for one core or all of them being full, heat, power limits, a capped speed, and boost being turned off.
+
+Then there's everything around those: playing on battery, a weak charger, a quiet or power-saving mode, a frame cap, a screen that isn't running at its top refresh rate, low memory, a busy drive, slow drivers, and other programs hogging the PC.
+
+Sometimes nothing stands out. When that happens Headroom says the cause is unclear, because I'd rather have it admit that than guess.
 
 ## Will it work on my laptop?
 
-The basics should work with any graphics hardware. How much detail you get depends on what the driver shares.
+It should. The basics work with any graphics hardware, and how much more you get depends on what the driver is willing to share. So far I've only been able to test it on an ASUS laptop with an RTX 5080 and Intel's built-in graphics.
 
 | Graphics | What you get | Tested? |
 |---|---|---|
@@ -65,21 +75,27 @@ The basics should work with any graphics hardware. How much detail you get depen
 | AMD, built into the processor | Load, power, temperature and clock. No video memory, for the same reason as Intel | Not yet |
 | Anything else | Load and video memory, from Windows itself | Partly |
 
-AMD and Arc support is written from the makers' own documentation, but nobody has run it on the real thing. If you have one of these, [sharing your hardware info](#bugs-ideas-and-hardware-info) would help a lot.
+The AMD and Arc support is based on what those companies publish about their drivers, and I don't have either one to try it on. It could work perfectly or be off in some way I can't see from here. If you have one, [sending me your hardware info](#bugs-ideas-and-hardware-info) would help a lot.
 
-**ASUS laptops with G-Helper** get a bit more. Headroom reads G-Helper's settings file, so it can tell you when a mode is slowing a game down and which of your other modes would do better. It never changes anything there, and you don't need G-Helper to use Headroom.
+### If you use G-Helper
+
+I use [G-Helper](https://github.com/seerge/g-helper) on my ASUS laptop, so Headroom knows about it. It reads G-Helper's settings file, which lets it tell you when a mode is slowing your game down and which of your other modes would do better. It never changes anything in there, and everything else works fine without G-Helper.
+
+Here's an example from that same Overwatch session. My Balanced mode has processor boost turned off, and the slowest moments were around 128 fps. After I switched to Turbo, which has boost on, they were around 182. The processor also went from 84 to 99 °C, so it isn't a free win. It wasn't the same scene both times either, so don't take the exact numbers too seriously.
 
 ## Good to know
 
-- **The frame rate is an estimate.** It's measured once a second, so very short stutters don't show up, and the extra frames from DLSS or FSR Frame Generation are counted too. It only works when the game fills the screen, in fullscreen or borderless.
-- **The processor temperature is approximate.** It comes from a sensor on the motherboard. Reading the processor's own sensors takes a driver with admin rights, and Headroom doesn't install one.
-- **Some heat can't be seen.** Many laptops don't report how hot the video memory gets, and that can be why a card slows down.
-- **After a graphics driver update, restart Headroom.** Until then it may miss some of the card's readings.
-- **On battery, some readings are blank.** Headroom leaves an unused graphics card alone so it can sleep. Its power and temperature show up once a program uses it.
+- The frame rate is an estimate. Headroom counts once a second, so you won't see very short stutters, and the extra frames from DLSS or FSR Frame Generation get counted too. It also needs the game to fill the screen, in fullscreen or borderless.
+- The processor temperature is only roughly right, because it comes from a sensor on the motherboard. Getting the exact one takes a driver with admin rights, and I didn't want Headroom to need that.
+- Some heat is invisible. A lot of laptops don't report how hot the video memory is, and that can be the reason a card slows down.
+- If you update your graphics driver, restart Headroom afterwards. Until you do, it may miss some of the card's readings.
+- On battery, you may see blanks for the graphics card. Headroom leaves a card alone when nothing is using it, so that it can sleep and save power. The numbers come back once something uses it.
 
 ## Anti-cheat
 
-Headroom doesn't do the things that usually upset anti-cheat software. It has no driver, doesn't open or read game processes, injects nothing, and draws nothing over the game. Still, no anti-cheat maker has approved it, and only one has been tried:
+I've played Overwatch with Headroom running and haven't had any problems. That's the only game with anti-cheat I've tried so far.
+
+It should be a pretty boring program as far as anti-cheat is concerned. It has no driver, it doesn't open or read the game's process, and it doesn't inject anything or draw over the game. But no anti-cheat company has approved it, so I can't promise anything.
 
 | Anti-cheat | Games | Tried? |
 |---|---|---|
@@ -87,37 +103,39 @@ Headroom doesn't do the things that usually upset anti-cheat software. It has no
 | VAC, Easy Anti-Cheat, BattlEye, RICOCHET, EA Javelin | Counter-Strike 2, Fortnite, Apex Legends, Rainbow Six Siege, Call of Duty, Battlefield and others | Not yet |
 | Riot Vanguard, FACEIT | Valorant, League of Legends, FACEIT matches | Not yet. These are the strictest, so close Headroom before you play |
 
-If you want to be careful, use the check before the game and then close Headroom.
+If you'd rather not risk your account, run the check before your game and then close Headroom. You still get that half of it.
 
 ## Your data
 
-Everything stays on your PC, in a `data` folder next to the program. If that folder can't be written to, or you started Headroom from a temporary folder, it goes in `%LOCALAPPDATA%\Headroom\data` instead. **Settings** shows which one is in use. To remove Headroom, delete its folder and, if it's there, `%LOCALAPPDATA%\Headroom`.
+Everything stays on your PC, in a folder called `data` next to the program. If Headroom can't write there, or you started it from a temporary folder, it uses `%LOCALAPPDATA%\Headroom\data` instead. **Settings** tells you which one it's using.
 
-[SECURITY.md](SECURITY.md) lists every Windows function, registry key and file it uses, who approves releases, and how to check a download.
+To get rid of Headroom, delete its folder, and `%LOCALAPPDATA%\Headroom` if you have one. There's nothing else to clean up.
+
+You don't have to take my word for any of this. [SECURITY.md](SECURITY.md) lists every Windows function, registry key and file it uses, along with how releases are made and how to check your download.
 
 ## Bugs, ideas and hardware info
 
-The best way to reach me is [a new issue](https://github.com/Riley-Ward/headroom/issues/new/choose) here on GitHub. You need a free account, and anyone can read what you post.
+The best way to reach me is to [open an issue](https://github.com/Riley-Ward/headroom/issues/new/choose) here on GitHub. You need a free account, and what you post there is public.
 
-- **Something's wrong?** Tell me what Headroom said and what you expected. If it blamed the wrong part, I'd like to know about that too.
-- **Something's missing?** Tell me what you'd like it to do.
-- **Want to help it work on more laptops?** Share your hardware info. I can only test on the hardware I have, so this is how AMD and Arc support gets checked.
+If something's broken, tell me what Headroom said and what you expected. I especially want to hear about it if it blamed the wrong thing, because that's the one job it has. If there's something you wish it did, tell me that too.
 
-To share your hardware info, start a game if you can, then switch to Headroom, go to **Settings** and click **Share your hardware info**. It shows you the whole report: your laptop's model, its parts, which sensors work, and what they read at that moment. It leaves out your name, your files, and your programs and games. Headroom doesn't send it anywhere. If you're happy with it, copy it and paste it into the form.
+You can also help by sharing your hardware info. I can only test on what I own, so this is how I'll find out whether it works on AMD, on Arc, and on laptops I've never touched. Start a game if you can, switch to Headroom, and go to **Settings**, then **Share your hardware info**.
 
-## Working on it
+You'll see the whole report before you do anything with it: your laptop's model, its parts, which sensors work, and what they read at that moment. Your name, files, programs and games aren't in it. Headroom doesn't send it anywhere, so if you're happy with it, copy it and paste it into the form yourself.
 
-There's nothing to install besides Python 3.13.
+## If you want to work on the code
+
+It only uses what comes with Python 3.13, so there's nothing else to install.
 
 ```powershell
 python headroom.pyw --check 15                # the check before a game, as text
 python headroom.pyw --watch 60                # follow an open game, as text
 python headroom.pyw --probe [file] [--json]   # the hardware report
 python headroom.pyw --version
-python -m unittest                            # all tests, about 40 seconds
+python -m unittest                            # all the tests, about a minute
 ```
 
-A few tests compare the readings with Windows' own tools, so they keep one processor core busy for a few seconds. The window tests run on a hidden desktop.
+The tests will keep one processor core busy for a few seconds. That's on purpose: they compare Headroom's readings with what Windows' own tools say. The ones that open windows do it on a hidden desktop, so they won't get in your way.
 
 | File | What it does |
 |---|---|
@@ -131,8 +149,8 @@ A few tests compare the readings with Windows' own tools, so they keep one proce
 | `app/probe.py` | The hardware report |
 | `app/ui.py`, `app/ink.py`, `app/look.py` | The window, its chart and its colors |
 
-GitHub Actions runs the tests and builds the download with PyInstaller. See [ci.yml](.github/workflows/ci.yml).
+If you're wondering why it decided something, start with `app/rules.py`. GitHub runs the tests and builds the download, and the steps are in [ci.yml](.github/workflows/ci.yml).
 
 ## License
 
-[MIT](LICENSE). Headroom uses the NVIDIA, Intel and AMD libraries that come with your graphics driver and doesn't include any of them. Product names belong to their owners, and none of these companies is involved with this project.
+[MIT](LICENSE), so do what you like with it. Headroom uses the NVIDIA, Intel and AMD libraries that came with your graphics driver and doesn't include any of them. The product names belong to their owners, and none of those companies has anything to do with this project.

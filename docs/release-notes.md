@@ -1,4 +1,4 @@
-Headroom 0.1.0 is the first release. It's a small Windows program that shows what's holding your games back on a laptop.
+Headroom 0.1.0 is the first public release. It's a small Windows program that tells you what's keeping a game from running faster on your laptop.
 
 ## Installing it
 
@@ -6,12 +6,12 @@ Headroom 0.1.0 is the first release. It's a small Windows program that shows wha
 2. Unzip it into a normal folder.
 3. Run `Headroom.exe`.
 
-It isn't code-signed yet, so the first time Windows may say **Windows protected your PC**. If you downloaded it from this page, click **More info**, then **Run anyway**. If Windows blocks it completely, [the README](https://github.com/Riley-Ward/headroom#if-windows-warns-you) says what to do.
+It isn't code-signed yet, so Windows may say **Windows protected your PC** the first time. If you got the zip from this page, click **More info** and then **Run anyway**. If Windows won't let you run it at all, [the README has another way](https://github.com/Riley-Ward/headroom#if-windows-warns-you).
 
-## What's been tested
+## What I've tested, and what I haven't
 
-It's been tested with NVIDIA cards and Intel's built-in graphics, on Windows 11.
+I've used it on Windows 11 with an NVIDIA card and with Intel's built-in graphics.
 
-AMD graphics, Intel Arc cards and most anti-cheat software haven't been tried yet. If your laptop has either, you can help: go to **Settings**, click **Share your hardware info**, and paste the report into [this form](https://github.com/Riley-Ward/headroom/issues/new?template=hardware.yml). You see all of it before you share anything.
+I haven't been able to try it with AMD graphics, Intel Arc cards or most anti-cheat software. If your laptop has AMD or Arc graphics, you can help me out: go to **Settings**, click **Share your hardware info**, and paste the report into [this form](https://github.com/Riley-Ward/headroom/issues/new?template=hardware.yml). You get to read all of it first.
 
-Found a bug, or missing something? [Tell me here](https://github.com/Riley-Ward/headroom/issues/new/choose).
+If you find a bug, or wish it did something it doesn't, [let me know](https://github.com/Riley-Ward/headroom/issues/new/choose).
