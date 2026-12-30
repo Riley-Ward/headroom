@@ -22,6 +22,7 @@ METRICS = (             # name, share of the width, unit, fixed top, [(label, co
     ("Temperature", 1.1, " °C", None, [("Card", "gpu", "gpu_c", False), ("Processor", "cpu", "cpu_c", False)], None),
     ("Load", 1, "%", 100, [("Card", "gpu", "gpu", False), ("Processor", "cpu", "cpu", False)], None))
 SPAN = 300              # seconds the chart shows
+MOST = 200              # reports in the list; all of them are in the folder
 COLUMNS = (("cpu", "Processor"), ("gpu", "Graphics card"), ("vram", "Video memory"), ("ram", "Memory"), ("io", "Reads and writes"))
 
 
@@ -30,12 +31,13 @@ class Config:
         self.path, self.d = path, {}
         try:
             with open(path, encoding="utf-8") as f:
-                self.d.update(json.load(f))
-        except (OSError, ValueError, TypeError):
+                found = json.load(f)
+            self.d = found if isinstance(found, dict) else {}
+        except (OSError, ValueError):
             pass
         for k in ("never", "always"):
-            if not isinstance(self.d.get(k), list):
-                self.d[k] = []
+            names = self.d.get(k)
+            self.d[k] = [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
         if self.d.get("theme") not in ("light", "dark"):
             self.d["theme"] = "windows"
         if "geo" in self.d and (not isinstance(self.d["geo"], str) or not re.match(r"^\d+x\d+[+-]-?\d+[+-]-?\d+$", self.d["geo"])):
@@ -44,11 +46,18 @@ class Config:
             self.d.pop("max", None)
 
     def save(self):
-        """Returns what went wrong, or ""."""
+        """Returns what went wrong, or "". The old file stays until the new one is complete."""
+        new = self.path + ".new"
         try:
-            with open(self.path, "w", encoding="utf-8") as f:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            with open(new, "w", encoding="utf-8") as f:
                 json.dump(self.d, f, indent=1)
+            os.replace(new, self.path)
         except OSError as e:
+            try:
+                os.remove(new)
+            except OSError:
+                pass
             return "Your choice holds until Headroom closes; it could not be saved: %s" % (e.strerror or e)
         return ""
 
@@ -375,6 +384,7 @@ class App:
         r.bind("<F5>", self._refresh)
         r.bind("<Return>", self._press)
         r.bind("<space>", self._press)
+        r.bind("<Delete>", self._delete)
 
     def _tab(self):
         """The hardware report is a page of its own, reached from Settings."""
@@ -385,6 +395,8 @@ class App:
             self.focused = self.sure = self.sure_report = None
             self.compare_mode, self.picked = False, []
             self.later()
+        elif self.page == "share":
+            self.show("settings")
 
     def _refresh(self, e):
         if self.page == "reports":
@@ -424,6 +436,17 @@ class App:
         spot = next((h for h in self._spots() if h[4] == self.focused), None)
         if spot:
             spot[6]()
+            self.later()
+
+    def _delete(self, e):
+        """The key, on the chosen report. Like the link, it asks once more first."""
+        s = next((s for s in self.rows if self.focused == "open " + s["report"]), None)
+        if s and self.page == "reports" and not self.compare_mode:
+            keys = [h[4] for h in self.body.hits if h[4].startswith("open ")]
+            at = keys.index(self.focused)
+            self._delete_report(s)
+            if s["report"] not in [x["report"] for x in self.rows]:
+                self.focused = (keys[at + 1:] + keys[:at][::-1] + [None])[0]        # the next one, else the one before
             self.later()
 
     # ---- refreshing
@@ -1120,8 +1143,16 @@ class App:
             trace(key, own, self.colors[color], line_w, None)
         key = self.metric, W, H, end, len(ss), self.colors["ground"], self.scale, grid_n
         if key != self.drawn[0]:                        # the pointer moves far more often than the readings change
-            self.drawn = key, tk.PhotoImage(master=self.root, data=ink.picture(W, H, self.colors["ground"], paths)[1], format="ppm")
-        c.create_image(px(left), px(t) - pad, image=self.drawn[1], anchor="nw")
+            try:
+                self.drawn = key, tk.PhotoImage(master=self.root, data=ink.picture(W, H, self.colors["ground"], paths)[1], format="ppm")
+            except OSError:
+                self.drawn = key, None
+        if self.drawn[1]:
+            c.create_image(px(left), px(t) - pad, image=self.drawn[1], anchor="nw")
+        else:                                           # jagged lines are better than no page
+            for color, width, dash, run in paths:
+                if len(run) > 1:
+                    c.create_line([(px(left) + x, px(t) - pad + y) for x, y in run], fill=color, width=width, dash=tuple(map(round, dash or ())))
         if not every:
             c.text(left + 14, t + 12, "This can't be read on this PC." if self.metric else "The frame rate can't be read. It can be only while the game fills the screen.",
                    fs, "soft", width=right - left - 28)
@@ -1180,6 +1211,26 @@ class App:
                     if mend - lx > self.wide(mname, xs) + 10:
                         c.text(lx, y + high + 8, mname, xs, "soft")
         return leg_y + xs + 8
+
+    def corrections(self, c, x, y, w, known, most=12):
+        """What the user has said about programs: [(name, what)]."""
+        fs, sm = self.ui["body"], self.ui["sm"]
+        if not known:
+            return y
+        y += 18
+        c.rule(x, x + w, y)
+        y = c.text(x, y + 20, "Your corrections", fs, bold=True) + 10
+        fx = x + w - self.wide("Forget", sm) - 8
+        for n, what in known[:most]:
+            txt = self.fit(n, max(60, fx - x - 14 - self.wide(what, sm)), sm)
+            c.text(x, y, txt, sm)
+            c.text(x + self.wide(txt, sm) + 6, y, what, sm, "soft")
+            hot = c.hit(fx - 4, y - 4, x + w, y + sm + 8, "pforget " + n, lambda n=n: self._forget(n))
+            c.text(x + w, y, "Forget", sm, "ink" if hot else "soft", right=True)
+            y += sm + 14
+        if len(known) > most:
+            y = c.text(x, y, "%d more in Settings" % (len(known) - most), sm, "soft") + 14
+        return y
 
     def draw_programs(self, c, y, w, h):
         m, v, edge = self.ui, self.tracker.view, self.edge
@@ -1267,37 +1318,13 @@ class App:
             ry += 18
             c.rule(rail_x, rail_x + rail_w, ry)
             ry = self.specs(c, rail_x, ry + 20, rail_w, "Background total", bg_rows)
-            if known:
-                ry += 18
-                c.rule(rail_x, rail_x + rail_w, ry)
-                ry = c.text(rail_x, ry + 20, "Your corrections", fs, bold=True) + 10
-                fw = self.wide("Forget", sm) + 8
-                fx = rail_x + rail_w - fw
-                for n, what in known[:12]:
-                    txt = self.fit(n, max(60, fx - rail_x - 14 - self.wide(what, sm)), sm)
-                    c.text(rail_x, ry, txt, sm)
-                    c.text(rail_x + self.wide(txt, sm) + 6, ry, what, sm, "soft")
-                    hot_f = c.hit(fx - 4, ry - 4, rail_x + rail_w, ry + sm + 8, "pforget " + n, lambda n=n: self._forget(n))
-                    c.text(rail_x + rail_w, ry, "Forget", sm, "ink" if hot_f else "soft", right=True)
-                    ry += sm + 14
+            ry = self.corrections(c, rail_x, ry, rail_w, known)
             bottom = max(ly, ry)
             c.vrule(edge + tw + gap // 2, y, bottom)
             return bottom
         ly += 22
         ly = self.specs(c, edge, ly, tw, "Background total", bg_rows)
-        if known:
-            ly += 18
-            c.rule(edge, edge + tw, ly)
-            ly = c.text(edge, ly + 20, "Your corrections", fs, bold=True) + 10
-            fw = self.wide("Forget", sm) + 8
-            fx = edge + tw - fw
-            for n, what in known[:12]:
-                txt = self.fit(n, max(60, fx - edge - 14 - self.wide(what, sm)), sm)
-                c.text(edge, ly, txt, sm)
-                c.text(edge + self.wide(txt, sm) + 6, ly, what, sm, "soft")
-                hot_f = c.hit(fx - 4, ly - 4, edge + tw, ly + sm + 8, "pforget " + n, lambda n=n: self._forget(n))
-                c.text(edge + tw, ly, "Forget", sm, "ink" if hot_f else "soft", right=True)
-                ly += sm + 14
+        ly = self.corrections(c, edge, ly, tw, known)
         return ly
 
     def _sort(self, key):
@@ -1390,7 +1417,8 @@ class App:
                 self.link(c, right - cancel_w - self.wide(old_txt, sm) - 22, y, old_txt,
                           lambda: self._start(self.comparisons, "The folder"), size=sm, key="compare folder")
         else:
-            summary = "%d saved game%s · click a row to open its report" % (total_n, "" if total_n == 1 else "s")
+            games_txt = "%d saved game%s" % (total_n, "" if total_n == 1 else "s") + (", %d shown" % MOST if total_n > MOST else "")
+            summary = games_txt + " · click a row to open its report"
             open_txt = "Open the folder"
             open_w = self.wide(open_txt, sm)
             cmp_txt = "Compare"
@@ -1399,7 +1427,7 @@ class App:
             if self.wide(summary, sm) + right_need + 32 < w:
                 c.text(edge, y, summary, sm, "soft")
             else:
-                c.text(edge, y, "%d saved game%s" % (total_n, "" if total_n == 1 else "s"), sm, "soft")
+                c.text(edge, y, games_txt, sm, "soft")
             self.link(c, right - open_w, y, open_txt, lambda: self._start(self.records, "The folder"), size=sm, key="reports folder")
             if cmp_w:
                 self.link(c, right - right_need, y, cmp_txt, self._toggle_compare, size=sm, key="compare toggle")
@@ -1415,7 +1443,7 @@ class App:
             "cpu_w": lambda s: -1 if s.get("cpu_w") is None else s["cpu_w"],
         }
         order = self.report_order if self.report_order in sort_key else "started"
-        rows = sorted(self.rows, key=sort_key[order], reverse=True)[:200]
+        rows = sorted(self.rows, key=sort_key[order], reverse=True)[:MOST]
         find_w = 450 if w >= 1650 else 380 if w >= 1280 else 330 if w >= 780 else 200
         limit, cols, space = right - find_w, [], 0
         col_gap = 50 if w >= 1650 else 38 if w >= 1280 else 28

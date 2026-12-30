@@ -23,7 +23,7 @@ for _name, _args in {
         "GdipDrawLines": (_P, _P, _P, _I), "GdipDeletePen": (_P,), "GdipDeleteGraphics": (_P,), "GdipDisposeImage": (_P,)}.items():
     getattr(_g, _name).argtypes = _args
 _token = C.c_size_t()
-READY = _g.GdiplusStartup(C.byref(_token), C.byref(_Start(1)), None) == 0
+_g.GdiplusStartup(C.byref(_token), C.byref(_Start(1)), None)      # if this fails, so does every picture
 
 
 def _color(hexa):

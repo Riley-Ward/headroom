@@ -341,6 +341,7 @@ class IntelGpu:
 _ADLX_GPUTYPE_INTEGRATED, _ADLX_GPUTYPE_DISCRETE = 1, 2
 # reading in IADLXGPUMetrics: the question in IADLXGPUMetricsSupport whether this card has it
 _ADLX_METRICS = {4: 3, 5: 4, 7: 6, 8: 7, 9: 8, 10: 9, 12: 11}
+ADLX_NAMES = {4: "load", 5: "clock", 7: "temperature", 8: "hotspot", 9: "chip power", 10: "board power", 12: "video memory"}     # for the hardware report
 _ADLX_FINE = (0, 1, 2)                         # ADLX_OK, ALREADY_ENABLED, ALREADY_INITIALIZED (ADLX_SUCCEEDED in ADLXDefines.h)
 
 

@@ -8,8 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
-from app import ink, look, report, rules, session, ui
+from app import games, ink, look, report, rules, session, ui
 from tests.fake import FACTS, run
 from tests.test_ghelper import MODES
 
@@ -242,8 +243,38 @@ class Window(unittest.TestCase):
         middle = 5 * 40 * 3 + 20 * 3
         self.assertEqual(tuple(pixels[middle:middle + 3]), (0xE0, 0x76, 0x3A))
 
+    def test_thin_and_dashed_lines(self):
+        """The grid is thin and the limit is dashed: both must be seen, the second with gaps."""
+        row = lambda dash, width: ink.picture(80, 9, "#000000", [("#ffffff", width, dash, [(0, 4.5), (80, 4.5)])])[1][-80 * 9 * 3:][4 * 80 * 3::3][:80]
+        self.assertTrue(all(v > 200 for v in row(None, 1)))
+        dashed = [v > 128 for v in row([6, 4], 2)]
+        self.assertTrue(40 <= sum(dashed) <= 56, sum(dashed))
+        self.assertGreaterEqual(sum(a != b for a, b in zip(dashed, dashed[1:])), 14)
+
     def test_both_themes_have_the_same_colours(self):
         self.assertEqual(list(look.LIGHT), list(look.DARK))
+
+    def test_damaged_settings_do_no_harm(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path = os.path.join(d, "config.json")
+        for text, always in (('{"always": [123, null, "foo"], "never": [["x"]]}', ["foo"]), ('[["always", ["foo"]]]', []), ("[1, 2]", []), ("null", []), ("", [])):
+            with open(path, "w") as f:
+                f.write(text)
+            c = ui.Config(path)
+            self.assertEqual(c.d, {"always": always, "never": [], "theme": "windows"}, text)
+            games.Finder(lambda pid: "", c.d["never"], c.d["always"])
+
+    def test_a_full_disk_spares_the_settings(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path = os.path.join(d, "gone", "config.json")
+        c = ui.Config(path)
+        self.assertEqual(c.mark("launcher", True), "")      # and a folder that has gone is made again
+        with mock.patch.object(ui.json, "dump", side_effect=OSError(28, "No space left on device")):
+            self.assertIn("could not be saved: No space left", c.mark("other", True))
+        self.assertEqual(ui.Config(path).d["always"], ["launcher"])
+        self.assertEqual(os.listdir(os.path.dirname(path)), ["config.json"])
 
     def test_settings_survive_and_can_be_taken_back(self):
         d = tempfile.mkdtemp()

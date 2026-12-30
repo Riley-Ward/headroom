@@ -6,7 +6,11 @@ HIDE = 0x08000000
 
 
 def out(*cmd):
-    return subprocess.run(cmd, capture_output=True, text=True, errors="replace", creationflags=HIDE).stdout
+    """What a tool says; nothing if it hangs, as tasklist does in some sandboxes."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, errors="replace", creationflags=HIDE, timeout=20).stdout
+    except subprocess.TimeoutExpired:
+        return ""
 
 
 class Live(unittest.TestCase):

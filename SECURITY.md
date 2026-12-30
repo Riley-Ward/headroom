@@ -95,7 +95,7 @@ All of these are only read.
   - `%PROGRAMDATA%\Epic\EpicGamesLauncher\Data\Manifests\*.item`
   - G-Helper `config.json` (next to `GHelper.exe` if present, otherwise `%APPDATA%\GHelper\config.json`), via `winapi.read_shared`.
 - **Written:**
-  - `config.json`, `error.log`, `sessions\*` and `comparisons\*` in the `data` folder next to the program. If that can't be written to, or the program was started from a temporary folder, they go in `%LOCALAPPDATA%\Headroom\data`.
+  - `config.json`, `error.log`, `sessions\*` and `comparisons\*` in the `data` folder next to the program. If that can't be written to, or the program was started from a temporary folder, they go in `%LOCALAPPDATA%\Headroom\data`. While `config.json` or an older report is being replaced, the new version is briefly saved next to it with `.new` added to its name.
   - `.write_test`, which is made and deleted each time the window opens, to see whether the folder can be written to.
   - The file you name yourself with `--probe <file>`.
 - **Only when you click:**

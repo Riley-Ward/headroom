@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 import app as headroom_pkg
-from app import probe
+from app import probe, vendors
 from tests.fake import FACTS, app, sample
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -77,7 +77,7 @@ class Probe(unittest.TestCase):
     def test_the_report_names_hardware_and_nothing_else(self):
         cards = [{"name": "AMD Radeon RX 7600S", "vendor": 0x1002, "vram": 8 * 2 ** 30, "soft": False, "luid": (0, 1)},
                  {"name": "SomeProgram Virtual Display", "vendor": 0x1AB8, "vram": 0, "soft": False, "luid": (0, 2)}]
-        nv = mock.Mock(ok=True, source="adlx", has=frozenset({"gpu_w", "gpu"}))
+        nv = mock.Mock(ok=True, source="adlx", has=frozenset(vendors._ADLX_METRICS) - {5})
         running = mock.Mock(raw={}, prev=None, pdh=mock.Mock(c={"energy": 1}), nv=nv)
         f = dict(FACTS, gpu_source="adlx", display="SecretScreen", display_card="SecretScreen",
                  ghelper=[{"name": "SecretMode", "cpu_w": 55, "gpu_w": None, "boost": 1}])
@@ -89,8 +89,25 @@ class Probe(unittest.TestCase):
             self.assertNotIn("Secret", x)
             self.assertNotIn("SomeProgram", x)
         for part in ("AMD Radeon RX 7600S (8.0 GB, maker 0x1002)", "Card power: 100.0 W of 130 W", "Card clock: 2400 MHz", "Game open: yes",
-                     "Driver library: adlx: gpu, gpu_w", "Crashed: igcl", "Video memory: 8.4 GB of 15.9 GB", "own limits for: processor, boost"):
+                     "Driver library: adlx: load, temperature, hotspot, chip power, board power, video memory", "Crashed: igcl", "Video memory: 8.4 GB of 15.9 GB", "own limits for: processor, boost"):
             self.assertIn(part, said)
+
+    def test_a_virtual_card_stays_unnamed_even_as_the_main_one(self):
+        card = {"name": "SomeProgram Virtual Display", "vendor": 0x1AB8, "vram": 0, "soft": False, "luid": (0, 2)}
+        with mock.patch.object(probe.winapi, "adapters", lambda: [card]):
+            d = probe.report(dict(FACTS, gpu_source="pdh", gpu_name=card["name"]), sample(0), mock.Mock(raw={}, prev=None, nv=None, pdh=mock.Mock(c={})))
+        for x in (probe.text(probe.lines(d)), json.dumps(d)):
+            self.assertNotIn("SomeProgram", x)
+        self.assertIn("unnamed (0.0 GB, maker 0x1AB8)", probe.text(probe.lines(d)))
+
+    def test_every_amd_reading_has_a_name(self):
+        self.assertEqual(set(vendors.ADLX_NAMES), set(vendors._ADLX_METRICS))
+
+    def test_what_is_unknown_leaves_no_loose_ends(self):
+        with mock.patch.object(probe.winapi, "adapters", lambda: []):
+            said = probe.text(probe.lines(probe.report({"cpu_name": ""}, {"cores": 16}, mock.Mock(raw={}, prev=None, nv=None, pdh=mock.Mock(c={})))))
+        self.assertIn("  Processor: 16 threads\n", said)
+        self.assertNotIn("0 adapters", said)
 
     def test_a_report_with_hardly_a_reading_still_reads_well(self):
         said = probe.text(probe.lines(probe.report({}, {})))
@@ -129,6 +146,10 @@ class Probe(unittest.TestCase):
         self.assertIn("adapters", x)
         self.assertNotIn("12345", json.dumps(x))
         self.assertEqual(probe.report(FACTS, sample(0)), probe.snapshot(FACTS, sample(0)))      # before the first reading
+        said = probe.text(probe.lines(x))
+        for part in ("Headroom hardware report\n\nThis PC\n", "Energy meters: RAPL_Package0_PKG", "Heat sensors: 55.0 °C", "Card engines: 1 adapter: 3D",
+                     "Slowdown timers: power, swtherm (heat and power say the same)"):
+            self.assertIn(part, said)
 
     def test_a_card_that_is_off_is_called_off(self):
         off = sample(0, eco=True, gpu=None, gpu_w=None, gpu_c=None, gpu_mhz=None, vram=None, vram_total=None)
@@ -159,6 +180,8 @@ class Probe(unittest.TestCase):
         temp_here = os.path.join(os.environ.get("TEMP", r"C:\Temp"), "headroom_zip_extract")
         with mock.patch.dict(os.environ, {"LOCALAPPDATA": r"C:\LocalMock"}, clear=False):
             self.assertEqual(mod.data_dir(temp_here), os.path.join(r"C:\LocalMock", "Headroom", "data"))
+        bad = subprocess.run([sys.executable, entry, "--check", "abc"], capture_output=True, text=True)
+        self.assertEqual((bad.returncode, "Traceback" in bad.stderr, "number of seconds" in bad.stderr), (1, False, True))
 
         with tempfile.TemporaryDirectory() as root:     # the same folder under two names, as with short 8.3 paths
             real, other = os.path.join(root, "Temporary Files"), os.path.join(root, "Other name")
@@ -171,6 +194,10 @@ class Probe(unittest.TestCase):
                     env.update({"LOCALAPPDATA": r"C:\LocalMock"}, **({"TEMP": temp} if temp else {}))
                     with mock.patch.dict(os.environ, env, clear=True):
                         self.assertEqual(mod.data_dir(app_dir).startswith(r"C:\LocalMock"), fallback, temp)
+                with open(os.path.join(app_dir, "data"), "w"):          # a file has taken the folder's name
+                    pass
+                with mock.patch.dict(os.environ, env, clear=True):
+                    self.assertTrue(mod.data_dir(app_dir).startswith(r"C:\LocalMock"))
             finally:
                 os.rmdir(other)                         # the link only
 

@@ -29,8 +29,6 @@ class Tracker:
 
     def __init__(self, folder=None):
         self.folder = folder
-        if folder:
-            os.makedirs(folder, exist_ok=True)
         self._lock = threading.Lock()
         self.idle, self.recent = deque(maxlen=60), deque(maxlen=300)
         self.game = self.file = self.path = None
@@ -42,6 +40,11 @@ class Tracker:
         self.discard = None                             # process id of a "game" the user says is none
         self.last_active = None                         # last non-quiet verdict, kept visible while Alt-Tabbed
         self.problem = ""                               # why something could not be saved, for the window
+        try:
+            if folder:
+                os.makedirs(folder, exist_ok=True)
+        except OSError as e:                            # judging works without it
+            self.problem = "Games can't be recorded in %s: %s" % (folder, e.strerror or e)
         self.view = {"mode": "pre", "check": rules.precheck([], {}), "sample": None, "facts": {}, "idle_recent": ()}
 
     def set_discard(self, pid):

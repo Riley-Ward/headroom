@@ -27,7 +27,7 @@ def data_dir(here=None):
     in_temp = any(real(here).startswith(real(t)) for t in (os.environ.get("TEMP"), os.environ.get("TMP")) if t)
     candidate = os.path.join(here, "data")
     target = candidate if os.path.isdir(candidate) else here
-    if not in_temp:
+    if not in_temp and (os.path.isdir(candidate) or not os.path.exists(candidate)):        # not if a file has that name
         try:
             probe_f = os.path.join(target, ".write_test")
             with open(probe_f, "w", encoding="utf-8") as f:
@@ -127,7 +127,11 @@ def main():
         probe_mode(sys.argv[2:])
         return
     if len(sys.argv) > 1 and sys.argv[1] in ("--check", "--watch"):
-        text_mode(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else (15 if sys.argv[1] == "--check" else 60))
+        try:
+            seconds = float(sys.argv[2]) if len(sys.argv) > 2 else 15 if sys.argv[1] == "--check" else 60
+        except ValueError:
+            sys.exit("%s takes a number of seconds, such as: headroom.pyw %s 30" % (sys.argv[1], sys.argv[1]))
+        text_mode(sys.argv[1], seconds)
         return
     k, u = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.windll.user32
     k.CreateMutexW.restype = ctypes.c_void_p

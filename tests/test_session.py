@@ -197,6 +197,12 @@ class Records(unittest.TestCase):
         self.assertIn("can't be recorded", self.t.problem)
         self.t.close()
         self.assertIsNone(self.t.game)
+        session.recover(blocked)                                          # and the same from the start
+        t = session.Tracker(blocked)
+        self.assertIn("can't be recorded in " + blocked, t.problem)
+        for s in run(40, 0):
+            v = t.add(s, FACTS)
+        self.assertEqual(v["code"], "gpu_full")
 
     def test_next_game_starts_its_own_record(self):
         self.feed(run(90, 0) + run(90, 90, g={"pid": 7, "name": "Second"}))
