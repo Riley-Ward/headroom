@@ -302,7 +302,7 @@ class OnDesktop(unittest.TestCase):
 
     def test_whole_window(self):
         jobs = [subprocess.Popen([sys.executable, "-m", "tests.window", *sizes], cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-                for sizes in (("click", "1060", "760"), ("click", "560", "440"), ("draw",), ("act",))]
+                for sizes in (("click", "1060", "760"), ("click", "560", "440"), ("draw",), ("draw", "plain"), ("act",))]
         said = [j.communicate(timeout=120)[0] for j in jobs]
         for j, text in zip(jobs, said):
             with self.subTest(j.args[3:]):

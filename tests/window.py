@@ -4,6 +4,8 @@ program can't leave a desktop on which it has a window:
     python -m tests.window click 1060 760       every page in every state, and a click on all there is to click
     python -m tests.window draw                 every page at many widths and two screen scales: no text may touch another
     python -m tests.window act                  what the pointer, the wheel, the keyboard and errors do
+
+"draw plain" does it for a laptop without G-Helper, on which no page may speak of it.
 """
 import ctypes as C
 import os
@@ -46,8 +48,9 @@ a = ui.App(folder, start=False)
 a.root.report_callback_exception = lambda *e: faults.append(e)
 copied = []                                             # the clipboard belongs to whoever runs this
 a.root.clipboard_clear, a.root.clipboard_append = copied.clear, copied.append
-PAGES = [p for p, _ in ui.PAGES] + ["share"]
-facts = dict(FACTS, ghelper=MODES)
+PAGES = [p for p, _ in ui.PAGES]
+PLAIN = sys.argv[-1] == "plain"
+facts = dict(FACTS, ghelper=None if PLAIN else MODES)
 
 
 def settle():
@@ -56,7 +59,7 @@ def settle():
 
 def feed(ss):
     for s in ss:
-        a.tracker.add(s, facts)
+        a.tracker.add(dict(s, mode=None) if PLAIN else s, facts)
     a.tick()
     settle()
 
@@ -72,6 +75,8 @@ def check(*where):
         if not found:
             faults.append((*where, "nothing drawn"))
         for i, (p, s) in enumerate(found):
+            if PLAIN and "G-Helper" in s and a.page != "hardware":  # the hardware report says that it isn't running
+                faults.append((*where, "speaks of G-Helper", s))
             if p[0] < 0 or p[2] > wide:
                 faults.append((*where, "leaves the window", s))
             for q, r in found[i + 1:]:
@@ -144,6 +149,10 @@ def click():
 
 
 def draw():
+    feed(run(2, -10, game=False, mode="Balanced"))
+    a.show("now")
+    settle()
+    check("first", "now")
     at = 0
     for name in (LONG, "Counter-Strike 2", "The Witcher 3: Wild Hunt - Complete Edition"):
         feed(run(70, at, mode="Balanced", g={"name": name, "exe": "x%d.exe" % at, "pid": 50 + at, "thread": 0.97}))
@@ -316,7 +325,7 @@ def act():
     settle()
     point(a.body, "share", "<Button-1>")
     page = say()
-    expect(a.page == "share" and not copied, "the report was copied before it was read")
+    expect(a.page == "hardware" and not copied, "the report was copied before it was read")
     point(a.body, "share copy", "<Button-1>")
     expect(copied and all(v in page and v in copied[0] for _, rows in a.shared for row in rows for v in row), "copied isn't what was shown")
     feed(run(1, 560, game=False, cpu=77.0))
@@ -324,14 +333,19 @@ def act():
     expect("77%" not in say() + copied[0], "the report changed while it was being read")
     point(a.body, "share form", "<Button-1>")
     expect(opened[-1] == "https://github.com/Riley-Ward/headroom/issues/new?template=hardware.yml", "the form's link has something in it")
-    a._escape(None)
-    settle()
-    expect(a.page == "settings", "Escape doesn't lead back from the hardware report")
-    a.show("share")
-    settle()
-    a.root.event_generate("<Control-Tab>")              # its tab is Settings, so the next one is the first
-    settle()
-    expect(a.page == ui.PAGES[0][0], "the keyboard is stuck on the hardware report")
+    for again in (lambda: point(a.body, "share again", "<Button-1>"), lambda: a._refresh(None)):
+        point(a.body, "share copy", "<Button-1>")
+        expect("Copied" in say(), "copying the report isn't confirmed")
+        again()
+        settle()
+        expect("Copied" not in say() and "Copy the report" in say(), "a new report is called copied before it is")
+    a.show("now")
+    point(a.head, "tab hardware", "<Button-1>")
+    expect(a.page == "hardware" and "77%" in say(), "its tab doesn't take new readings")
+    for n in range(len(ui.PAGES)):                      # by keyboard through all the tabs and back to this one
+        a.root.event_generate("<Control-Tab>")
+        settle()
+        expect(a.page == PAGES[(PAGES.index("hardware") + n + 1) % len(PAGES)], "Ctrl+Tab misses a page")
 
     for n in range(2):
         feed(run(90, 700 + 100 * n, apps=APPS, g={"pid": 9100 + n, "name": "By key %d" % n}))

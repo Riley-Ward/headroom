@@ -1,4 +1,4 @@
-"""What this PC has and what can be read from it, for Settings and for the hardware report that people can share.
+"""What this PC has and what can be read from it: the hardware report, which people can share.
 No usernames, paths, programs or games: whatever is added here is shown to the user and may end up on a public page."""
 import sys
 import time
@@ -12,7 +12,7 @@ READINGS = ("ac", "gpu", "gpu_w", "gpu_lim", "gpu_c", "gpu_target", "gpu_mhz", "
 
 
 def capabilities(facts, sample):
-    """[(label, value)] describing what Windows exposes on this PC, for Settings and --probe."""
+    """[(label, value)] describing what Windows exposes on this PC."""
     facts, sample = facts or {}, sample or {}
     out = []
     src = facts.get("gpu_source")
@@ -175,7 +175,7 @@ def lines(d):
             ("Power mode", d["power_mode"]),
             ("G-Helper", "%d modes; own limits for: %s" % (helper["mode_count"], ", ".join(
                 t for k, t in (("has_cpu_limits", "processor"), ("has_gpu_limits", "graphics card"), ("has_boost", "boost"))
-                if helper[k]) or "nothing") if helper["running"] else "not found")]),
+                if helper[k]) or "nothing") if helper["running"] else "not running")]),
         ("Readings at that moment", [
             ("Game open", "yes" if r["game_open"] else "no"),
             ("Power", "" if r["ac"] is None else "plugged in" if r["ac"] else "on battery"),

@@ -155,7 +155,8 @@ class Probe(unittest.TestCase):
         self.assertEqual(probe.report(FACTS, sample(0)), probe.snapshot(FACTS, sample(0)))      # before the first reading
         said = probe.text(probe.lines(x))
         for part in ("Headroom hardware report\n\nThis PC\n", "Energy meters: RAPL_Package0_PKG", "Heat sensors: 55.0 °C", "Card engines: 1 adapter: 3D",
-                     "Slowdown timers: power, swtherm (heat and power say the same)"):
+                     "Slowdown timers: power, swtherm (heat and power say the same)",
+                     "G-Helper: not running"):                # it may well be installed: only running programs are looked at
             self.assertIn(part, said)
 
     def test_a_card_that_is_off_is_called_off(self):

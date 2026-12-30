@@ -8,7 +8,7 @@ body:
         Thank you for doing this! Since I can only test on my own hardware, every one of these reports is a big help. To get yours:
 
         1. Start a game, if you can. The graphics card is awake then, so the report says more.
-        2. Switch to Headroom, go to **Settings**, and click **Share your hardware info**.
+        2. Switch to Headroom and open the **Hardware** page. (In 0.1.1 and older, go to **Settings** and click **Share your hardware info**.)
         3. Read it, click **Copy the report**, and paste it below.
   - type: textarea
     id: report

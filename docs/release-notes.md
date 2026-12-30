@@ -1,6 +1,10 @@
-Headroom 0.1.1 is a small update that changes where your reports are kept if Headroom was installed with winget (the installer that comes with Windows 11), in order to prepare for making it available there. If you downloaded 0.1.0 from this page, everything else works the same, so there's no need to update.
+Headroom 0.1.2 is a better fit for laptops that don't use [G-Helper](https://github.com/seerge/g-helper), and it gives the hardware info a tab of its own, since that used to be behind a small link in Settings that was easy to miss.
 
-When winget upgrades or removes a program like Headroom, it deletes the program's entire folder, which is also where Headroom would normally keep your reports and settings. Because of this, a copy that was installed with winget now keeps them in `%LOCALAPPDATA%\Headroom\data` instead. For any other copy, they stay in the `data` folder next to the program.
+If G-Helper isn't running, Settings no longer has an empty section for its modes, and the check before a game doesn't mention it anymore. The advice has changed a little as well. Headroom can only read the processor's power limit through G-Helper, so without it, a quiet performance mode looks the same as a processor that's simply full. Because of this, when the processor is the limit, Headroom now also suggests trying the fastest mode in your laptop's own app (unless the battery is draining or can't be read). If you do use G-Helper, all of this works the same as before.
+
+The new **Hardware** tab is between Reports and Settings, and it shows the same report as before. The list of what Headroom is able to read is part of that report, so it's no longer in Settings as well. If you'd like to share the report with me, you can copy it there, and Headroom still doesn't send it anywhere. If you use the keyboard shortcuts, Ctrl+4 now opens Hardware, and Settings has moved to Ctrl+5.
+
+Since I still only have my own ASUS laptop to test on, the changes for other laptops have only been checked with made-up readings. If something seems off on yours, please let me know, and if you're willing to share your hardware info in [this form](https://github.com/Riley-Ward/headroom/issues/new?template=hardware.yml), that would be a big help too.
 
 ## Installing it
 

@@ -14,7 +14,7 @@ Headroom does not:
 - Install a driver, a scheduled task, or anything that starts with Windows.
 - Change settings in Windows, the graphics driver, your power plan, or G-Helper.
 - Use the network. Reports and comparisons are single files that load nothing from the internet.
-- Collect anything about you. The hardware report is only made when you open **Settings > Share your hardware info** or run `--probe`, and it leaves out usernames, file paths, serial numbers, programs, and games. The laptop's model and the names of its power sensors are included exactly as the manufacturer wrote them. The window shows you all of it, and it only leaves your PC if you choose to post it yourself.
+- Collect anything about you. The hardware report is only made when you open the **Hardware** page or run `--probe`, and it leaves out usernames, file paths, serial numbers, programs, and games. The laptop's model and the names of its power sensors are included exactly as the manufacturer wrote them. The window shows you all of it, and it only leaves your PC if you choose to post it yourself.
 
 ## Libraries and functions
 

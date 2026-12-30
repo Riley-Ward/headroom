@@ -50,7 +50,9 @@ The **Programs** page shows what everything else on your PC is using. If Headroo
 
 The **Reports** page keeps a report for every game that lasted more than a minute, each of which opens in your browser. The **Compare** option puts two of them side by side, which is useful for seeing whether changing a setting actually did anything.
 
-Lastly, **Settings** has the light and dark themes, the location of your reports, and a list of what Headroom is able to read on your PC.
+The **Hardware** page lists what's in your laptop, which of its sensors Headroom is able to read, and what they said when you opened the page. It's also where you can copy all of that if you'd like to [share it with me](#bugs-ideas-and-hardware-info).
+
+Lastly, **Settings** has the light and dark themes, as well as the location of your reports.
 
 Throughout the program, orange represents the processor and blue represents the graphics card. On the Now page, the usage bars stay gray until something reaches its limit, so any color there is worth paying attention to.
 
@@ -60,7 +62,7 @@ There are a number of things that can limit a game, some of them more obvious th
 
 For the graphics card, Headroom looks at whether it's fully used, at its power limit, too hot, out of video memory, held back by the laptop, or switched off, as well as whether the game is even running on it in the first place. If it says that the card is fully used, that's actually a good sign, since it means nothing else seems to be holding the card back.
 
-For the processor, it looks at whether one core (or all of them) is full, along with heat, power limits, a capped speed, and boost being turned off.
+For the processor, it looks at whether one core (or all of them) is full, along with heat, power limits (only if you use G-Helper), a capped speed, and boost being turned off.
 
 Outside of those two, it also looks for playing on battery, a weak charger, a quiet or power-saving mode, a frame cap, a screen that isn't at its highest refresh rate, low memory, a busy drive, slow drivers, and other programs getting in the way.
 
@@ -83,7 +85,7 @@ The support for AMD and Arc is based on the documentation those companies provid
 
 ### If you use G-Helper
 
-Since tweaking G-Helper is what led me to make this in the first place, Headroom works with it directly. By reading G-Helper's settings file (it never changes anything in it), Headroom can tell when a mode is slowing your game down, as well as which of your other modes would likely do better. If you don't use G-Helper, or don't have an ASUS laptop at all, everything else works the same.
+Since tweaking G-Helper is what led me to make this in the first place, Headroom works with it directly. By reading G-Helper's settings file (it never changes anything in it), Headroom can tell when a mode is slowing your game down, as well as which of your other modes would likely do better. If you don't use G-Helper, or don't have an ASUS laptop at all, nearly everything else works the same, but Headroom can't see which mode your laptop is in or how much power that mode gives the processor. Because of this, when the processor is what's holding a game back, it suggests trying the fastest mode in your laptop's own app (in case a quieter one is the reason), rather than telling you which setting to change.
 
 The Overwatch session I mentioned earlier also shows the tradeoff that comes with CPU boost. In my Balanced mode, which has it turned off, the slowest moments were around 128 fps. After switching to Turbo, which has it turned on, they were around 182 fps, but the processor's highest temperature also went from 84 to 99 °C. This shouldn't be taken as a proper benchmark though, since Turbo changes more than just CPU boost and I wasn't playing the same scene both times.
 
@@ -123,7 +125,7 @@ The best way to contact me is by [opening an issue](https://github.com/Riley-War
 
 If something is wrong, let me know what Headroom said and what you expected it to say, especially if it blamed the wrong part. The same goes for any features you feel are missing.
 
-If you're willing to, you can also share your hardware info. I can only test on the hardware I have, so this is probably the best way for me to find out whether Headroom works with AMD, with Arc, and on other laptops in general. To do this, start a game (if you can), switch to Headroom, go to **Settings**, and click **Share your hardware info**.
+If you're willing to, you can also share your hardware info. I can only test on the hardware I have, so this is probably the best way for me to find out whether Headroom works with AMD, with Arc, and on other laptops in general. To do this, start a game (if you can), switch to Headroom, and open the **Hardware** page.
 
 Headroom will then show you the entire report, which includes your laptop's model, its parts, which sensors work, and what they read at that moment. It doesn't include your name, files, programs, or games, and Headroom doesn't send it anywhere. If you're comfortable with sharing it, you can copy it and paste it into the form.
 

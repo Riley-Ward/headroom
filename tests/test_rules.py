@@ -1,5 +1,6 @@
 import random, unittest
 from tests.fake import FACTS, app, run, sample
+from tests.test_ghelper import MODES
 from app import rules
 
 
@@ -243,6 +244,28 @@ class Precheck(unittest.TestCase):
         x = rules.explain("gpu_power", ss, dict(FACTS, ghelper=None))
         self.assertIn("taking power", x["advice"])
         self.assertIn("boost", x["advice"])
+
+    def test_a_quiet_mode_may_hold_the_processor_back(self):
+        """Without G-Helper nobody knows the processor's power limit, so the laptop's faster mode is worth a try."""
+        for how in (dict(cpu=45.0, g={"thread": .97}), dict(cpu=95.0)):
+            ss = run(20, gpu=60, gpu_w=60.0, cpu_w=45.0, **how)
+            code = rules.limiter(ss, FACTS)[0]
+            self.assertIn(code, ("cpu_thread", "cpu_full"))
+            self.assertIn("fastest one in the laptop's own app", rules.explain(code, ss, FACTS)["advice"])
+            ss = [dict(s, mode="Balanced") for s in ss]     # with it the limit is known, and this is not it
+            self.assertNotIn("own app", rules.explain(code, ss, dict(FACTS, ghelper=MODES))["advice"])
+            for power, advised in ((dict(batt_w=-12.0), False), (dict(batt_w=-2.0), True), (dict(batt_w=20.0), True), (dict(batt=None), False)):
+                ss = run(20, gpu=60, gpu_w=60.0, cpu_w=45.0, **how, **power)    # a charger that can't keep up; no battery to be seen
+                self.assertEqual(rules.limiter(ss, FACTS)[0], code)
+                self.assertEqual("own app" in rules.explain(code, ss, FACTS)["advice"], advised, (code, power))
+
+    def test_no_advice_to_use_what_is_not_there(self):
+        """These four come from G-Helper itself; every other text must do without it."""
+        for how in ({}, dict(gpu_lim=80.0, gpu_w=79.0, boost=0, cpu_top=2650, cpu_c=99, gpu_c=87), dict(ac=False, saver=True),
+                    dict(gpu_w=None, gpu_lim=None, gpu_c=None, gpu_mhz=None, cpu_w=None, cpu_c=None)):
+            for code in set(rules.NAME) - {"gpu_off", "slow_mode", "cpu_power", "gpu_clock"}:
+                x = rules.explain(code, run(20, **how), FACTS)
+                self.assertNotIn("G-Helper", x["title"] + x["detail"] + x["advice"], code)
 
     def test_audit_phase5_rules(self):
         # Non-G-Helper CPU throttling promoted into limiter() and no raw flags integer shown

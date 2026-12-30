@@ -28,6 +28,6 @@ def feed(ss):
 feed(run(30,0,game=False,**B,cpu=31.0,gpu=22,vram=6.2e9,apps=[app("HandBrake",cpu=3.8),app("brave",cpu=.4,gpu=18,vram=2.1e9,ram=5e9),app("OneDrive",cpu=.3)])); a.tick(); shot(a.root,"pre.png"); a.show("programs"); shot(a.root,"programs.png"); a.show("now")
 feed(run(150,30,mode="Turbo",gpu_w=lambda i:118+random.uniform(-6,9),held={"power":.95},gpu_c=lambda i:60+i/8,cpu_c=lambda i:70+i/9,g=lambda i:{"name":"Overwatch","fps":210+random.uniform(-20,20)})); a.tick(); shot(a.root,"power.png")
 feed(run(140,180,**B,gpu=lambda i:60+random.randint(-6,6),gpu_w=74.0,cpu=44.0,cpu_w=55.0,apps=[app("MsMpEng",cpu=2.4)],g=lambda i:{"name":"Overwatch","thread":.97,"fps":(60 if 60<i<65 else 160)+random.uniform(-15,15)})); a.tick(); shot(a.root,"cpu.png"); a.below="also"; a.later(); shot(a.root,"also.png"); a.below="recent"; a.metric=1; a.config.d["theme"]="light"; a.tick(); shot(a.root,"light.png")
-a.root.geometry("600x760"); shot(a.root,"narrow.png"); a.root.geometry("1060x760"); a.config.d["theme"]="dark"; a.show("settings"); a.tick(); shot(a.root,"settings.png")
+a.root.geometry("600x760"); shot(a.root,"narrow.png"); a.root.geometry("1060x760"); a.config.d["theme"]="dark"; a.show("settings"); a.tick(); shot(a.root,"settings.png"); a.show("hardware"); shot(a.root,"hardware.png")
 feed(run(4,320,game=False)); a.tick(); shot(a.root,"reports.png")
 import shutil; r=session.sessions(a.records)[0]; shutil.copy(r["report"],os.path.join(out,"report.html")); a.tracker.close(); a.root.destroy(); shutil.rmtree(d)

@@ -15,7 +15,7 @@ from . import HOME, __version__, compare, games, ink, look, probe, report, rules
 dwmapi = winapi.system("dwmapi")
 EDGE = 28               # least space left and right of a page
 WIDEST = 2160           # a page gets no wider than the report: centred with balanced margins on 2560x1440
-PAGES = (("now", "Now"), ("programs", "Programs"), ("reports", "Reports"), ("settings", "Settings"))
+PAGES = (("now", "Now"), ("programs", "Programs"), ("reports", "Reports"), ("hardware", "Hardware"), ("settings", "Settings"))
 METRICS = (             # name, share of the width, unit, fixed top, [(label, colour, reading, belongs to the game)], limit
     ("Frame rate", 0.7, " fps", None, [("", "ink", "fps", True)], None),
     ("Power", 1.25, " W", None, [("Card", "gpu", "gpu_w", False), ("Processor", "cpu", "cpu_w", False)], "gpu_lim"),
@@ -376,8 +376,8 @@ class App:
             r.bind(key, lambda e, n=n: self._scroll(n))
         for i, p in enumerate(names):
             r.bind("<Control-Key-%d>" % (i + 1), lambda e, p=p: self.show(p))
-        r.bind("<Control-Tab>", lambda e: self.show(names[(names.index(self._tab()) + 1) % len(names)]))
-        r.bind("<Control-Shift-Tab>", lambda e: self.show(names[names.index(self._tab()) - 1]))
+        r.bind("<Control-Tab>", lambda e: self.show(names[(names.index(self.page) + 1) % len(names)]))
+        r.bind("<Control-Shift-Tab>", lambda e: self.show(names[names.index(self.page) - 1]))
         r.bind("<Tab>", lambda e: self._focus(1))
         r.bind("<Shift-Tab>", lambda e: self._focus(-1))
         r.bind("<Escape>", self._escape)
@@ -386,17 +386,11 @@ class App:
         r.bind("<space>", self._press)
         r.bind("<Delete>", self._delete)
 
-    def _tab(self):
-        """The hardware report is a page of its own, reached from Settings."""
-        return "settings" if self.page == "share" else self.page
-
     def _escape(self, e):
         if self.focused or self.sure or self.sure_report or self.compare_mode:
             self.focused = self.sure = self.sure_report = None
             self.compare_mode, self.picked = False, []
             self.later()
-        elif self.page == "share":
-            self.show("settings")
 
     def _refresh(self, e):
         if self.page == "reports":
@@ -405,7 +399,7 @@ class App:
         elif self.page == "settings":
             self.records_info = self._scan_records()
             self.later()
-        elif self.page == "share":
+        elif self.page == "hardware":
             self.shared = None
             self.later()
 
@@ -458,7 +452,7 @@ class App:
             self.rows = session.sessions(self.records)
         elif page == "settings":
             self.records_info = self._scan_records()
-        elif page == "share":
+        elif page == "hardware":
             self.shared = None
         self.order_names = []
         self.body.yview_moveto(0)
@@ -659,16 +653,10 @@ class App:
             rows.append(("Power", "Plugged in" if sample["ac"] else batt))
         return rows
 
-    def ghelper_table(self, c, x, y, width, facts, sample, empty_note=False):
-        """Read-only G-Helper modes summary reused by Settings and Now (pre-game) right rail."""
+    def ghelper_table(self, c, x, y, width, facts, sample):
+        """What each of G-Helper's modes allows, for Settings and for Now before a game. Only for those who use it."""
         m = self.ui
         fs, sm = m["body"], m["sm"]
-        modes = facts.get("ghelper") or []
-        if not modes:
-            if not empty_note:
-                return y
-            y = c.text(x, y, "G-Helper modes", fs, bold=True) + 8
-            return c.text(x, y, "G-Helper is not running.", sm, "soft", width=width)
         y = c.text(x, y, "G-Helper modes", fs, bold=True) + 12
         c_card, c_cpu, c_boost = x + width - 172, x + width - 92, x + width
         c.text(x, y, "Mode", sm, "soft")
@@ -679,7 +667,7 @@ class App:
         c.rule(x, x + width, y)
         y += 10
         active = (sample or {}).get("mode")
-        for mode in modes:
+        for mode in facts["ghelper"]:
             is_on = mode["name"] == active
             c.text(x, y, self.fit(mode["name"], width - 220, sm, is_on), sm, "ink" if is_on else "soft", is_on)
             c.text(c_card, y, "%.0f W" % mode["gpu_w"] if mode.get("gpu_w") else "–", sm, "ink" if is_on else "soft", right=True)
@@ -782,7 +770,7 @@ class App:
         bottom = m["head_h"] - 1
         tab_y = round((bottom - m["body"] * 1.38) / 2)
         stat_y = round((bottom - m["sm"] * 1.38) / 2)
-        end = self.tabs(c, edge, tab_y, PAGES, self._tab(), self.show, bottom)
+        end = self.tabs(c, edge, tab_y, PAGES, self.page, self.show, bottom)
         c.rule(0, w, bottom)
         v = self.tracker.view
         s = v["sample"] or {}
@@ -837,11 +825,12 @@ class App:
     def draw_check(self, c, y, w, h, v):
         m, k, idle, edge = self.ui, v["check"], list(v.get("idle_recent", ()))[-rules.WINDOW:], self.edge
         shown = [i for i in k["items"] if i["level"] != "ok"]
-        wait_msg = "Sample %d of 5 · checking load, heat, power and G-Helper." % k.get("seconds", 0) if k.get("seconds") else "This takes a few seconds."
+        facts = v.get("facts") or {}
+        checks = "load, heat, power and G-Helper" if facts.get("ghelper") else "load, heat and power"
+        wait_msg = "Sample %d of 5 · checking %s." % (k["seconds"], checks) if k.get("seconds") else "This takes a few seconds."
         said = {"wait": wait_msg, "bad": "Then leave this window open (you can minimize it) and start your game.",
                 "warn": "Leave this window open (you can minimize it) and start your game."}
         subtitle = said.get(k["level"], "Leave this window open (you can minimize it) and start your game.")
-        facts = v.get("facts") or {}
         if w >= 1320:
             rail_w, gap = m["rail"], m["gap"]
             main_w = w - rail_w - gap
@@ -1632,10 +1621,9 @@ class App:
             if sys_rows:
                 c.rule(edge, edge + lw, ly)
                 ly = self.specs(c, edge, ly + 20, lw, "This PC", sys_rows) + 18
-            c.rule(edge, edge + lw, ly)
-            ly = self.ghelper_table(c, edge, ly + 20, lw, facts, s, empty_note=True) + 18
-            c.rule(edge, edge + lw, ly)
-            ly = self.specs(c, edge, ly + 20, lw, "What this PC can read", probe.capabilities(facts, s))
+            if facts.get("ghelper"):
+                c.rule(edge, edge + lw, ly)
+                ly = self.ghelper_table(c, edge, ly + 20, lw, facts, s) + 18
             return ly + 8
 
         rail_x = edge + lw + gap
@@ -1645,12 +1633,10 @@ class App:
         if sys_rows:
             c.rule(rail_x, rail_x + rail_w, ry)
             ry = self.specs(c, rail_x, ry + 20, rail_w, "This PC", sys_rows)
-        ry += 18
-        c.rule(rail_x, rail_x + rail_w, ry)
-        ry = self.ghelper_table(c, rail_x, ry + 20, rail_w, facts, s, empty_note=True)
-        ry += 18
-        c.rule(rail_x, rail_x + rail_w, ry)
-        ry = self.specs(c, rail_x, ry + 20, rail_w, "What this PC can read", probe.capabilities(facts, s))
+        if facts.get("ghelper"):
+            ry += 18
+            c.rule(rail_x, rail_x + rail_w, ry)
+            ry = self.ghelper_table(c, rail_x, ry + 20, rail_w, facts, s)
         bottom = max(ly, ry)
         c.vrule(edge + lw + gap // 2, y, bottom)
         return bottom + 8
@@ -1659,15 +1645,15 @@ class App:
         sm = self.ui["sm"]
         y = self.link(c, x, y, "Report a bug or suggest something", lambda: self._start(HOME + "/issues/new/choose", "GitHub"),
                       size=sm, key="contact") + 8
-        return self.link(c, x, y, "Share your hardware info", lambda: self.show("share"), size=sm, key="share")
+        return self.link(c, x, y, "Share your hardware info", lambda: self.show("hardware"), size=sm, key="share")
 
-    def draw_share(self, c, y, w, h):
+    def draw_hardware(self, c, y, w, h):
         """The hardware report, in full, before anyone decides to share it."""
         m, edge = self.ui, self.edge
         fs, sm, s = m["body"], m["sm"], self.tracker.view["sample"]
         if self.shared is None and s:
             self.shared = probe.lines(probe.report(self.tracker.view.get("facts"), s, self.loop and self.loop.sampler))
-        y = self.link(c, edge, y, "Back to Settings", lambda: self.show("settings"), size=sm, key="share back") + 20
+            self.shared_at = 0.0                        # this one hasn't been copied yet
         y = c.text(edge, y, "Share your hardware info", fs, bold=True) + 8
         y = c.text(edge, y, "This helps Headroom work on more laptops, most of all ones with AMD or Intel Arc graphics. Everything in the report is "
                    "on this page. It leaves out your name, your files, and your programs and games.", fs, "soft", width=min(720, w)) + 8
@@ -1681,7 +1667,7 @@ class App:
         x = edge
         for text, fn, key in (("Copied" if time.monotonic() - self.shared_at < 2.0 else "Copy the report", self._copy_shared, "share copy"),
                               ("Open the form", lambda: self._start(HOME + "/issues/new?template=hardware.yml", "GitHub"), "share form"),
-                              ("Read again", lambda: self.show("share"), "share again")):
+                              ("Read again", lambda: self.show("hardware"), "share again")):
             end = self.link(c, x, y, text, fn, size=fs, key=key)
             x += self.wide("Copy the report" if key == "share copy" else text, fs) + 26
         y = end + 22
