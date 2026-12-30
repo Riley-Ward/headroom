@@ -175,7 +175,7 @@ def lines(d):
             ("Power mode", d["power_mode"]),
             ("G-Helper", "%d modes; own limits for: %s" % (helper["mode_count"], ", ".join(
                 t for k, t in (("has_cpu_limits", "processor"), ("has_gpu_limits", "graphics card"), ("has_boost", "boost"))
-                if helper[k]) or "nothing") if helper["running"] else "not found")]),
+                if helper[k]) or "nothing") if helper["running"] else "not running")]),
         ("Readings at that moment", [
             ("Game open", "yes" if r["game_open"] else "no"),
             ("Power", "" if r["ac"] is None else "plugged in" if r["ac"] else "on battery"),

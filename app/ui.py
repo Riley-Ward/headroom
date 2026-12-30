@@ -1653,6 +1653,7 @@ class App:
         fs, sm, s = m["body"], m["sm"], self.tracker.view["sample"]
         if self.shared is None and s:
             self.shared = probe.lines(probe.report(self.tracker.view.get("facts"), s, self.loop and self.loop.sampler))
+            self.shared_at = 0.0                        # this one hasn't been copied yet
         y = c.text(edge, y, "Share your hardware info", fs, bold=True) + 8
         y = c.text(edge, y, "This helps Headroom work on more laptops, most of all ones with AMD or Intel Arc graphics. Everything in the report is "
                    "on this page. It leaves out your name, your files, and your programs and games.", fs, "soft", width=min(720, w)) + 8

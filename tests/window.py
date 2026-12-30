@@ -75,7 +75,7 @@ def check(*where):
         if not found:
             faults.append((*where, "nothing drawn"))
         for i, (p, s) in enumerate(found):
-            if PLAIN and "G-Helper" in s and a.page != "hardware":  # the hardware report says that it was not found
+            if PLAIN and "G-Helper" in s and a.page != "hardware":  # the hardware report says that it isn't running
                 faults.append((*where, "speaks of G-Helper", s))
             if p[0] < 0 or p[2] > wide:
                 faults.append((*where, "leaves the window", s))
@@ -333,6 +333,12 @@ def act():
     expect("77%" not in say() + copied[0], "the report changed while it was being read")
     point(a.body, "share form", "<Button-1>")
     expect(opened[-1] == "https://github.com/Riley-Ward/headroom/issues/new?template=hardware.yml", "the form's link has something in it")
+    for again in (lambda: point(a.body, "share again", "<Button-1>"), lambda: a._refresh(None)):
+        point(a.body, "share copy", "<Button-1>")
+        expect("Copied" in say(), "copying the report isn't confirmed")
+        again()
+        settle()
+        expect("Copied" not in say() and "Copy the report" in say(), "a new report is called copied before it is")
     a.show("now")
     point(a.head, "tab hardware", "<Button-1>")
     expect(a.page == "hardware" and "77%" in say(), "its tab doesn't take new readings")

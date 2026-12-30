@@ -254,6 +254,10 @@ class Precheck(unittest.TestCase):
             self.assertIn("fastest one in the laptop's own app", rules.explain(code, ss, FACTS)["advice"])
             ss = [dict(s, mode="Balanced") for s in ss]     # with it the limit is known, and this is not it
             self.assertNotIn("own app", rules.explain(code, ss, dict(FACTS, ghelper=MODES))["advice"])
+            for power, advised in ((dict(batt_w=-12.0), False), (dict(batt_w=-2.0), True), (dict(batt_w=20.0), True), (dict(batt=None), False)):
+                ss = run(20, gpu=60, gpu_w=60.0, cpu_w=45.0, **how, **power)    # a charger that can't keep up; no battery to be seen
+                self.assertEqual(rules.limiter(ss, FACTS)[0], code)
+                self.assertEqual("own app" in rules.explain(code, ss, FACTS)["advice"], advised, (code, power))
 
     def test_no_advice_to_use_what_is_not_there(self):
         """These four come from G-Helper itself; every other text must do without it."""

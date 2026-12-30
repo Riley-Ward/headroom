@@ -610,10 +610,10 @@ def explain(code, ss, facts, base=None):
         advice = _close_cpu(ss)
     elif code == "cpu_full":
         detail = "All processor cores are busy (%.0f%%), and the graphics card waits for them (%.0f%% busy)." % (n("cpu"), n("gpu"))
-        advice = "Lower settings that load the processor: crowds, view distance, physics, ray tracing. In-game DLSS or FSR Frame Generation can help, but adds a little input delay." + _faster_mode(mode)
+        advice = "Lower settings that load the processor: crowds, view distance, physics, ray tracing. In-game DLSS or FSR Frame Generation can help, but adds a little input delay." + _faster_mode(ss, mode)
     elif code == "cpu_thread":
         detail = "The game relies mostly on one processor core (%.0f%%), so other cores can sit idle while the graphics card waits (%.0f%% busy). More cores would not help." % (100 * n("thread", True), n("gpu"))
-        advice = "Lower view distance, crowds, shadows, or physics. Lower resolution or texture quality won't help here. In-game DLSS or FSR Frame Generation can, but adds a little input delay." + _faster_mode(mode)
+        advice = "Lower view distance, crowds, shadows, or physics. Lower resolution or texture quality won't help here. In-game DLSS or FSR Frame Generation can, but adds a little input delay." + _faster_mode(ss, mode)
         if not vals(ss, "fps", True):
             detail += " The frame rate can't be read here, and a frame cap can look the same."
         if boost_off(ss):
@@ -670,9 +670,12 @@ def explain(code, ss, facts, base=None):
     return {"code": code, "level": level, "title": title, "detail": detail.strip(), "advice": advice.strip()}
 
 
-def _faster_mode(mode):
-    """Only G-Helper tells the processor's power limit. Without it a quiet mode looks just like a full processor."""
-    return "" if mode else " A quiet performance mode can also hold the processor back, so try the fastest one in the laptop's own app."
+def _faster_mode(ss, mode):
+    """Only G-Helper tells the processor's power limit. Without it a quiet mode looks just like a full processor.
+    A faster mode would only empty a draining battery sooner, and a PC without a battery may have no such modes."""
+    if mode or not vals(ss, "batt") or mean(vals(ss, "batt_w")) <= -3:
+        return ""
+    return " A quiet performance mode can also hold the processor back, so try the fastest one in the laptop's own app."
 
 
 def _fans(mode, facts):
