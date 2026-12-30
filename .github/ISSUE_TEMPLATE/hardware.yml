@@ -1,0 +1,32 @@
+name: Share my hardware info
+description: Help Headroom work on more laptops, most of all ones with AMD or Intel Arc graphics
+title: "Hardware: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you! Here's how to get the report:
+
+        1. Start a game, if you can. The graphics card is awake then, so the report says more.
+        2. Switch to Headroom, go to **Settings**, and click **Share your hardware info**.
+        3. Read it, click **Copy the report**, and paste it below.
+  - type: textarea
+    id: report
+    attributes:
+      label: Hardware report
+      description: Delete any line you'd rather not share.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: right
+    attributes:
+      label: Do the numbers look right?
+      description: If you can, compare them with Task Manager or your graphics card's own app. Is it the right card? Are the power, temperature and clock close?
+  - type: checkboxes
+    id: public
+    attributes:
+      label: Before you post
+      options:
+        - label: I've read the report, and I'm fine with it being public.
+          required: true

@@ -44,6 +44,9 @@ folder = tempfile.mkdtemp()
 os.startfile = opened.append
 a = ui.App(folder, start=False)
 a.root.report_callback_exception = lambda *e: faults.append(e)
+copied = []                                             # the clipboard belongs to whoever runs this
+a.root.clipboard_clear, a.root.clipboard_append = copied.clear, copied.append
+PAGES = [p for p, _ in ui.PAGES] + ["share"]
 facts = dict(FACTS, ghelper=MODES)
 
 
@@ -97,7 +100,7 @@ def look_everywhere(state):
         a.show(page)
         settle()
 
-    for page, _ in ui.PAGES:
+    for page in PAGES:
         show(page)
         check(state, page)
         for view in (a.head, a.body):
@@ -160,7 +163,7 @@ def draw():
             a.rescale()
             for wide in (560, 610, 660, 720, 780, 853, 900, 960, 1010, 1060, 1200, 1900, 2560):
                 a.root.geometry("%dx%d" % (wide * dots / 96, 700 * dots / 96))
-                for page, _ in ui.PAGES:
+                for page in PAGES:
                     for a.below in ("recent", "also", "before") if page == "now" and state == "game" and wide in (560, 853, 1060) else ("recent",):
                         if page == "reports" and wide == 2560:
                             a._sort_reports("fps")
@@ -307,6 +310,22 @@ def act():
     feed(run(8, 540, apps=APPS, g={"pid": 9004, "name": "Game C", "fg": False, "fps": None}))
     expect("Just before" in say() and "In use now" not in say(), "old numbers are shown as those of now")
     feed(run(4, 550, game=False))
+
+    a.show("settings")                                  # the hardware report: all of it on the page before any of it is copied
+    settle()
+    point(a.body, "share", "<Button-1>")
+    page = say()
+    expect(a.page == "share" and not copied, "the report was copied before it was read")
+    point(a.body, "share copy", "<Button-1>")
+    expect(copied and all(v in page and v in copied[0] for _, rows in a.shared for row in rows for v in row), "copied isn't what was shown")
+    feed(run(1, 560, game=False, cpu=77.0))
+    point(a.body, "share copy", "<Button-1>")
+    expect("77%" not in say() + copied[0], "the report changed while it was being read")
+    point(a.body, "share form", "<Button-1>")
+    expect(opened[-1] == "https://github.com/Riley-Ward/headroom/issues/new?template=hardware.yml", "the form's link has something in it")
+    a.root.event_generate("<Control-Tab>")              # its tab is Settings, so the next one is the first
+    settle()
+    expect(a.page == ui.PAGES[0][0], "the keyboard is stuck on the hardware report")
 
     a.root.report_callback_exception = a._fault         # a failing page leaves a trace, but only one
     a.draw_settings = lambda *_: 1 / 0

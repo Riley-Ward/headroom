@@ -56,7 +56,7 @@ class Sampler:
         self.game_pid = None
         self.game_display = None
         self.zones = {}                                 # thermal zone: [first reading, calm seconds, busy seconds, has moved]
-        self.raw = {}                                   # Windows' counters as last read, for the sensor check
+        self.raw = {}                                   # Windows' counters as last read, for the hardware report
 
     def _find_card(self):
         self.nv, self.mute = winapi.Nvidia(), False

@@ -10,7 +10,7 @@ import tkinter.font as tkfont
 import traceback
 import winreg
 
-from . import __version__, compare, games, ink, look, probe, report, rules, sampler, session, winapi
+from . import HOME, __version__, compare, games, ink, look, probe, report, rules, sampler, session, winapi
 
 EDGE = 28               # least space left and right of a page
 WIDEST = 2160           # a page gets no wider than the report: centred with balanced margins on 2560x1440
@@ -201,8 +201,9 @@ class App:
         self.ui = self.layout(1060)
         self._head_h = self.ui["head_h"]
         self.page, self.below, self.metric, self.order, self.order_names = "now", "recent", 0, "cpu", []
-        self.metric_auto, self.report_order, self.records_info, self.copied_at, self.probe_copied_at = True, "started", None, 0.0, 0.0
+        self.metric_auto, self.report_order, self.records_info, self.copied_at, self.shared_at = True, "started", None, 0.0, 0.0
         self.compare_mode, self.picked, self.compared = False, [], False
+        self.shared = None                              # the hardware report on the page: only this is ever copied
         self.comparisons = os.path.join(folder, "comparisons")
         self.rows, self.colors, self.focused, self.waiting, self.fonts, self.drawn = [], {}, None, False, {}, (None, None)
         self.root = r = tk.Tk()
@@ -365,14 +366,18 @@ class App:
             r.bind(key, lambda e, n=n: self._scroll(n))
         for i, p in enumerate(names):
             r.bind("<Control-Key-%d>" % (i + 1), lambda e, p=p: self.show(p))
-        r.bind("<Control-Tab>", lambda e: self.show(names[(names.index(self.page) + 1) % len(names)]))
-        r.bind("<Control-Shift-Tab>", lambda e: self.show(names[names.index(self.page) - 1]))
+        r.bind("<Control-Tab>", lambda e: self.show(names[(names.index(self._tab()) + 1) % len(names)]))
+        r.bind("<Control-Shift-Tab>", lambda e: self.show(names[names.index(self._tab()) - 1]))
         r.bind("<Tab>", lambda e: self._focus(1))
         r.bind("<Shift-Tab>", lambda e: self._focus(-1))
         r.bind("<Escape>", self._escape)
         r.bind("<F5>", self._refresh)
         r.bind("<Return>", self._press)
         r.bind("<space>", self._press)
+
+    def _tab(self):
+        """The hardware report is a page of its own, reached from Settings."""
+        return "settings" if self.page == "share" else self.page
 
     def _escape(self, e):
         if self.focused or self.sure or self.sure_report or self.compare_mode:
@@ -386,6 +391,9 @@ class App:
             self.later()
         elif self.page == "settings":
             self.records_info = self._scan_records()
+            self.later()
+        elif self.page == "share":
+            self.shared = None
             self.later()
 
     def _scroll(self, n):
@@ -426,6 +434,8 @@ class App:
             self.rows = session.sessions(self.records)
         elif page == "settings":
             self.records_info = self._scan_records()
+        elif page == "share":
+            self.shared = None
         self.order_names = []
         self.body.yview_moveto(0)
         self.later()
@@ -748,7 +758,7 @@ class App:
         bottom = m["head_h"] - 1
         tab_y = round((bottom - m["body"] * 1.38) / 2)
         stat_y = round((bottom - m["sm"] * 1.38) / 2)
-        end = self.tabs(c, edge, tab_y, PAGES, self.page, self.show, bottom)
+        end = self.tabs(c, edge, tab_y, PAGES, self._tab(), self.show, bottom)
         c.rule(0, w, bottom)
         v = self.tracker.view
         s = v["sample"] or {}
@@ -1582,7 +1592,6 @@ class App:
         ly += fs + 34
         s = self.tracker.view["sample"]
         facts = self.tracker.view.get("facts") or {}
-        probe_lbl = "Copied sensor check" if time.monotonic() - self.probe_copied_at < 2.0 else "Copy sensor check"
         sys_rows = self.system_rows(facts, s)
         about = "Headroom v%s only reads: it changes no setting, touches no game and sends nothing anywhere." % __version__ + (
             " It now uses %.1f%% of the processor itself." % (100 * s["own_cpu"] / s["cores"]) if s else "")
@@ -1590,7 +1599,7 @@ class App:
             c.rule(edge, edge + lw, ly)
             ly = section(ly + 24, "About")
             ly = c.text(at, ly, about, fs, "soft", width=min(620, edge + lw - at)) + 6
-            ly = self.link(c, at, ly, probe_lbl, lambda: self._copy_probe(facts, s), size=sm, key="copy probe") + 22
+            ly = self.contact(c, at, ly) + 22
             if sys_rows:
                 c.rule(edge, edge + lw, ly)
                 ly = self.specs(c, edge, ly + 20, lw, "This PC", sys_rows) + 18
@@ -1603,7 +1612,7 @@ class App:
         rail_x = edge + lw + gap
         ry = c.text(rail_x, y, "About", fs, bold=True) + 10
         ry = c.text(rail_x, ry, about, sm, "soft", width=rail_w) + 6
-        ry = self.link(c, rail_x, ry, probe_lbl, lambda: self._copy_probe(facts, s), size=sm, key="copy probe") + 16
+        ry = self.contact(c, rail_x, ry) + 16
         if sys_rows:
             c.rule(rail_x, rail_x + rail_w, ry)
             ry = self.specs(c, rail_x, ry + 20, rail_w, "This PC", sys_rows)
@@ -1617,13 +1626,54 @@ class App:
         c.vrule(edge + lw + gap // 2, y, bottom)
         return bottom + 8
 
-    def _copy_probe(self, facts, sample):
+    def contact(self, c, x, y):
+        sm = self.ui["sm"]
+        y = self.link(c, x, y, "Report a bug or suggest something", lambda: self._start(HOME + "/issues/new/choose", "GitHub"),
+                      size=sm, key="contact") + 8
+        return self.link(c, x, y, "Share your hardware info", lambda: self.show("share"), size=sm, key="share")
+
+    def draw_share(self, c, y, w, h):
+        """The hardware report, in full, before anyone decides to share it."""
+        m, edge = self.ui, self.edge
+        fs, sm, s = m["body"], m["sm"], self.tracker.view["sample"]
+        if self.shared is None and s:
+            self.shared = probe.lines(probe.report(self.tracker.view.get("facts"), s, self.loop and self.loop.sampler))
+        y = self.link(c, edge, y, "Back to Settings", lambda: self.show("settings"), size=sm, key="share back") + 20
+        y = c.text(edge, y, "Share your hardware info", fs, bold=True) + 8
+        y = c.text(edge, y, "This helps Headroom work on more laptops, most of all ones with AMD or Intel Arc graphics. Everything in the report is "
+                   "on this page. It leaves out your name, your files, and your programs and games.", fs, "soft", width=min(720, w)) + 8
+        y = c.text(edge, y, "Nothing has been sent, and Headroom won't send it. If you want to share it, copy it and paste it into the form. "
+                   "The form is on GitHub: it needs a free account, and anyone can read what you post.", fs, "soft", width=min(720, w)) + 8
+        if s and not s.get("game"):
+            y = c.text(edge, y, "It says the most while a game is open, because the graphics card is awake then.", fs, "soft", width=min(720, w)) + 8
+        y += 6
+        if self.shared is None:
+            return c.text(edge, y, "Taking the first reading…", fs, "soft")
+        x = edge
+        for text, fn, key in (("Copied" if time.monotonic() - self.shared_at < 2.0 else "Copy the report", self._copy_shared, "share copy"),
+                              ("Open the form", lambda: self._start(HOME + "/issues/new?template=hardware.yml", "GitHub"), "share form"),
+                              ("Read again", lambda: self.show("share"), "share again")):
+            end = self.link(c, x, y, text, fn, size=fs, key=key)
+            x += self.wide("Copy the report" if key == "share copy" else text, fs) + 26
+        y = end + 22
+        c.rule(edge, edge + w, y)
+        y += 20
+        two = w >= 900
+        gap = m["gap"] if two else 0
+        cw = (w - gap) / 2 if two else w
+        ends = [y, y]
+        for i, (title, rows) in enumerate(self.shared):
+            side = i // 2 if two else 0
+            ends[side] = self.specs(c, edge + side * (cw + gap), ends[side], cw, title, rows) + 18
+        return max(ends)
+
+    def _copy_shared(self):
         try:
             self.root.clipboard_clear()
-            self.root.clipboard_append(json.dumps(probe.report(facts, sample, self.loop and self.loop.sampler), indent=2))
-            self.probe_copied_at = time.monotonic()
+            self.root.clipboard_append(probe.text(self.shared))
+            self.shared_at = time.monotonic()
         except tk.TclError:
-            self.oops = "The sensor check could not be copied to the clipboard."
+            self.oops = "The report could not be copied to the clipboard."
 
     def _copy_records(self):
         try:

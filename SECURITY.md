@@ -2,7 +2,7 @@
 
 Headroom only reads. It runs as a normal user, never asks for admin rights, and never goes online. This page lists everything it uses on your PC, so you can check that for yourself.
 
-Found a problem? Please [open an issue](https://github.com/Riley-Ward/headroom/issues/new). If it's something others could misuse, leave the details out and say that you'd like to send them privately.
+Found a problem? Please [open an issue](https://github.com/Riley-Ward/headroom/issues/new/choose). If it's something others could misuse, leave the details out and say that you'd like to send them privately.
 
 ## What it doesn't do
 
@@ -12,7 +12,7 @@ Found a problem? Please [open an issue](https://github.com/Riley-Ward/headroom/i
 - Install a driver, a scheduled task or anything that starts with Windows.
 - Change settings in Windows, the graphics driver, your power plan or G-Helper.
 - Use the network. Reports and comparisons are single files that load nothing from the internet.
-- Collect anything about you. `--probe` and **Copy sensor check** leave out usernames, file paths, display names, programs and games, and nothing is sent unless you paste it somewhere.
+- Collect anything about you. The hardware report is only made when you open **Settings > Share your hardware info** or run `--probe`. It leaves out usernames, file paths, serial numbers, programs and games. The window shows all of it, and it only leaves your PC if you post it yourself.
 
 ## Libraries and functions
 
@@ -76,6 +76,7 @@ All of these are only read.
 - `HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity` (`Enabled`)
 - `HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR` (`HistoricalCaptureEnabled`)
 - `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0` (`ProcessorNameString`)
+- `HKLM\HARDWARE\DESCRIPTION\System\BIOS` (`SystemManufacturer`, `SystemProductName`, `SystemFamily`), for the laptop's model in the hardware report
 - `HKCU\System\GameConfigStore\Children\*` (`MatchedExeFullPath`)
 - `HKLM` (64-bit and 32-bit views) and `HKCU` `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*` (`Publisher`, `DisplayName`, `InstallLocation`)
 - `HKCU\Software\Valve\Steam` (`SteamPath`)
@@ -93,7 +94,8 @@ All of these are only read.
   - The file you name yourself with `--probe <file>`.
 - **Only when you click:**
   - A report, comparison or folder is opened with `os.startfile`.
-  - The clipboard is written by **Copy path** and **Copy sensor check**.
+  - **Report a bug or suggest something** and **Open the form** open a GitHub page in your browser, also with `os.startfile`. The links are always the same and say nothing about your PC.
+  - The clipboard is written by **Copy path** and **Copy the report**.
 
 ## Anti-cheat and the Windows warning
 

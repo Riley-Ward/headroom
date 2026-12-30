@@ -74,6 +74,48 @@ class Probe(unittest.TestCase):
         self.assertEqual(out, {"adapter_count": 2, "types": ["3D", "Compute"]})
         self.assertNotIn("12345", json.dumps(out))
 
+    def test_the_report_names_hardware_and_nothing_else(self):
+        cards = [{"name": "AMD Radeon RX 7600S", "vendor": 0x1002, "vram": 8 * 2 ** 30, "soft": False, "luid": (0, 1)},
+                 {"name": "SomeProgram Virtual Display", "vendor": 0x1AB8, "vram": 0, "soft": False, "luid": (0, 2)}]
+        nv = mock.Mock(ok=True, source="adlx", has=frozenset({"gpu_w", "gpu"}))
+        running = mock.Mock(raw={}, prev=None, pdh=mock.Mock(c={"energy": 1}), nv=nv)
+        f = dict(FACTS, gpu_source="adlx", display="SecretScreen", display_card="SecretScreen",
+                 ghelper=[{"name": "SecretMode", "cpu_w": 55, "gpu_w": None, "boost": 1}])
+        s = sample(0, mode="SecretMode", apps=[app("SecretApp", cpu=2.0)], g={"name": "SecretGame", "exe": "SecretGame.exe"})
+        with mock.patch.object(probe.winapi, "adapters", lambda: cards), mock.patch.object(probe.vendors.IntelGpu, "broken", True):
+            d = probe.report(f, s, running)
+        said = probe.text(probe.lines(d))
+        for x in (said, json.dumps(d)):
+            self.assertNotIn("Secret", x)
+            self.assertNotIn("SomeProgram", x)
+        for part in ("AMD Radeon RX 7600S (8.0 GB, maker 0x1002)", "Card power: 100.0 W of 130 W", "Card clock: 2400 MHz", "Game open: yes",
+                     "Driver library: adlx: gpu, gpu_w", "Crashed: igcl", "Video memory: 8.4 GB of 15.9 GB", "own limits for: processor, boost"):
+            self.assertIn(part, said)
+
+    def test_a_report_with_hardly_a_reading_still_reads_well(self):
+        said = probe.text(probe.lines(probe.report({}, {})))
+        self.assertNotIn("None", said.replace("None (Windows power mode)", ""))
+        self.assertIn("Game open: no", said)
+
+    def test_this_pcs_report_leaves_its_owner_out(self):
+        said = probe.text(probe.lines(probe.report({}, {}, mock.Mock(raw={}, prev=None, nv=None, pdh=mock.Mock(c={})))))
+        for x in ("USERNAME", "COMPUTERNAME", "USERPROFILE"):
+            if len(os.environ.get(x, "")) > 3:
+                self.assertNotIn(os.environ[x].lower(), said.lower())
+
+    def test_the_model_is_said_once(self):
+        for said, want in ((("LENOVO", "83F5", "Legion 5 16IRX9"), "LENOVO 83F5 Legion 5 16IRX9"),
+                           (("ASUSTeK COMPUTER INC.", "ROG Zephyrus G16 GU605CW", "ROG Zephyrus G16"), "ASUSTeK COMPUTER INC. ROG Zephyrus G16 GU605CW"),
+                           (("", None, 7), "7"), ((None, None, None), "")):
+            with mock.patch.object(probe.winapi, "reg", side_effect=said):
+                self.assertEqual(probe.winapi.model(), want)
+
+    def test_the_forms_are_where_the_links_lead(self):
+        folder = os.path.join(HERE, ".github", "ISSUE_TEMPLATE")
+        self.assertTrue(os.path.exists(os.path.join(folder, "hardware.yml")))
+        with open(os.path.join(HERE, "SECURITY.md"), encoding="utf-8") as f:
+            self.assertIn(headroom_pkg.HOME, f.read())
+
     def test_the_button_copies_the_same_as_the_command(self):
         class Running:                                  # a sampler after its first readings
             raw = {"energy": [("RAPL_Package0_PKG", 1.0)], "zone_temp": [("THRM", 3281.0)],

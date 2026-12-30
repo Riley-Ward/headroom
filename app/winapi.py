@@ -541,6 +541,17 @@ def reg(root, path, name, default=None):
         return default
 
 
+def model():
+    """Maker and model of this PC, as its firmware tells Windows. The serial number isn't among these."""
+    said = [str(reg(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\BIOS", n, "") or "").strip()
+            for n in ("SystemManufacturer", "SystemProductName", "SystemFamily")]
+    out = []
+    for s in said:                                      # some makers put the model's name only in the family
+        if s and s.lower() not in " ".join(out).lower():
+            out.append(s)
+    return " ".join(out)[:120]
+
+
 def settings():
     """Windows settings that matter to games. Slow-changing: read once in a while."""
     dev, card = primary_display()

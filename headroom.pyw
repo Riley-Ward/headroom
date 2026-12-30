@@ -3,7 +3,7 @@
     headroom.pyw                        the window
     headroom.pyw --check [s]            the check before a game, as text (default 15 seconds)
     headroom.pyw --watch [s]            follow the game that is open, as text (default 60 seconds)
-    headroom.pyw --probe [file] [--json]  anonymized sensor capability summary (writes JSON if file is given)
+    headroom.pyw --probe [file] [--json]  the hardware report, as text or JSON (a file always gets JSON)
     headroom.pyw --version                print the version and exit
 """
 import ctypes
@@ -104,18 +104,7 @@ def probe_mode(args):
     if want_json:
         print(out_json)
         return
-    print("Headroom v%s sensor probe (anonymized: no usernames, paths, or app names)" % data["version"])
-    print("  OS: %s | CPU: %s (%s threads)" % (data["os"], data["cpu_name"] or "unknown", data["cores"]))
-    print("  GPU: %s%s" % (data["gpu_name"] or "none via NVML", " (driver %s)" % data["gpu_driver"] if data["gpu_driver"] else ""))
-    for label, val in data["capabilities"].items():
-        print("  %-18s %s" % (label + ":", val))
-    print("  PDH counters:      %d present | Energy: %s | Thermal zones: %s" % (
-        len(data["pdh"]["counters_present"]),
-        ", ".join(data["pdh"]["energy_instances"]) or "none",
-        ", ".join("%.1f °C" % z for z in data["pdh"]["thermal_zones_c"]) or "none"))
-    if data["nvml_field_check"]["fields_ok"]:
-        print("  NVML held fields:  %s (swtherm==power: %s)" % (
-            ", ".join(data["nvml_field_check"]["fields_ok"]), data["nvml_field_check"]["swtherm_equals_power"]))
+    print(probe.text(probe.lines(data)))
     if path:
         print("Saved JSON probe to %s" % path)
 

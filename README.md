@@ -65,7 +65,7 @@ The basics should work with any graphics hardware. How much detail you get depen
 | AMD, built into the processor | Load, power, temperature and clock. No video memory, for the same reason as Intel | Not yet |
 | Anything else | Load and video memory, from Windows itself | Partly |
 
-AMD and Arc support is written from the makers' own documentation, but nobody has run it on the real thing. If you have one of these, you can help: go to **Settings**, click **Copy sensor check**, and paste the result into a [new issue](https://github.com/Riley-Ward/headroom/issues/new). It lists your hardware and which sensors work. It leaves out your username, file paths, programs and games.
+AMD and Arc support is written from the makers' own documentation, but nobody has run it on the real thing. If you have one of these, [sharing your hardware info](#bugs-ideas-and-hardware-info) would help a lot.
 
 **ASUS laptops with G-Helper** get a bit more. Headroom reads G-Helper's settings file, so it can tell you when a mode is slowing a game down and which of your other modes would do better. It never changes anything there, and you don't need G-Helper to use Headroom.
 
@@ -94,6 +94,16 @@ Everything stays on your PC, in a `data` folder next to the program. If that fol
 
 [SECURITY.md](SECURITY.md) lists every Windows function, registry key and file it uses, who approves releases, and how to check a download.
 
+## Bugs, ideas and hardware info
+
+The best way to reach me is [a new issue](https://github.com/Riley-Ward/headroom/issues/new/choose) here on GitHub. You need a free account, and anyone can read what you post.
+
+- **Something's wrong?** Tell me what Headroom said and what you expected. If it blamed the wrong part, I'd like to know about that too.
+- **Something's missing?** Tell me what you'd like it to do.
+- **Want to help it work on more laptops?** Share your hardware info. I can only test on the hardware I have, so this is how AMD and Arc support gets checked.
+
+To share your hardware info, start a game if you can, then switch to Headroom, go to **Settings** and click **Share your hardware info**. It shows you the whole report: your laptop's model, its parts, which sensors work, and what they read at that moment. It leaves out your name, your files, and your programs and games. Headroom doesn't send it anywhere. If you're happy with it, copy it and paste it into the form.
+
 ## Working on it
 
 There's nothing to install besides Python 3.13.
@@ -101,7 +111,7 @@ There's nothing to install besides Python 3.13.
 ```powershell
 python headroom.pyw --check 15                # the check before a game, as text
 python headroom.pyw --watch 60                # follow an open game, as text
-python headroom.pyw --probe [file] [--json]   # the sensor check
+python headroom.pyw --probe [file] [--json]   # the hardware report
 python headroom.pyw --version
 python -m unittest                            # all tests, about 40 seconds
 ```
@@ -117,7 +127,7 @@ A few tests compare the readings with Windows' own tools, so they keep one proce
 | `app/rules.py` | Decides what the limit is, and what to say about it |
 | `app/session.py` | Records a game and sums it up |
 | `app/report.py`, `app/report.html`, `app/compare.py` | Write the reports and comparisons |
-| `app/probe.py` | The sensor check |
+| `app/probe.py` | The hardware report |
 | `app/ui.py`, `app/ink.py`, `app/look.py` | The window, its chart and its colors |
 
 GitHub Actions runs the tests and builds the download with PyInstaller. See [ci.yml](.github/workflows/ci.yml).

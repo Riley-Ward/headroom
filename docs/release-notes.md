@@ -12,4 +12,6 @@ It isn't code-signed yet, so the first time Windows may say **Windows protected 
 
 It's been tested with NVIDIA cards and Intel's built-in graphics, on Windows 11.
 
-AMD graphics, Intel Arc cards and most anti-cheat software haven't been tried yet. If your laptop has AMD or Arc graphics, please paste the result of **Settings > Copy sensor check** into an [issue](https://github.com/Riley-Ward/headroom/issues/new). It leaves out your username, file paths, programs and games.
+AMD graphics, Intel Arc cards and most anti-cheat software haven't been tried yet. If your laptop has either, you can help: go to **Settings**, click **Share your hardware info**, and paste the report into [this form](https://github.com/Riley-Ward/headroom/issues/new?template=hardware.yml). You see all of it before you share anything.
+
+Found a bug, or missing something? [Tell me here](https://github.com/Riley-Ward/headroom/issues/new/choose).

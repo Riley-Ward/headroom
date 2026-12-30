@@ -1,0 +1,35 @@
+name: Something is wrong
+description: Headroom crashed, showed something odd, or blamed the wrong part
+title: "Bug: "
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did Headroom show or do, and what did you expect instead? A screenshot helps.
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Which game, if any?
+  - type: input
+    id: version
+    attributes:
+      label: Headroom version
+      description: It's in Settings, under About.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware report (optional)
+      description: In Headroom, go to Settings, click "Share your hardware info", then "Copy the report", and paste it here. Read it first, because anyone can see what you post.
+      render: text
+  - type: textarea
+    id: log
+    attributes:
+      label: Error log (optional)
+      description: If Headroom said that something went wrong, paste the end of error.log from its data folder. It can contain folder names from your PC, so take out anything you don't want to share.
+      render: text

@@ -1,0 +1,14 @@
+name: Something is missing
+description: A feature you'd like, or something Headroom should notice
+title: "Idea: "
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Headroom to do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: When would that have helped you?
