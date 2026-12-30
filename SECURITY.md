@@ -1,20 +1,26 @@
 # Security
 
-Headroom only reads. It runs as a normal user, never asks for admin rights, and never goes online. This page lists everything it uses on your PC, so you can check that for yourself.
+Since Headroom is a program from someone you likely don't know, I think it's only fair that you're able to see exactly what it does. This page lists everything that it uses on your PC, all of which can be checked against the code. In short, Headroom only reads information, runs as a normal user, and never asks for admin rights or goes online.
 
-Found a problem? Please [open an issue](https://github.com/Riley-Ward/headroom/issues/new). If it's something others could misuse, leave the details out and say that you'd like to send them privately.
+If you find a security problem, please report it through [this private form](https://github.com/Riley-Ward/headroom/security/advisories/new) rather than as a public issue, so that it can be fixed before other people are able to misuse it.
 
 ## What it doesn't do
 
+Headroom does not:
+
 - Ask for admin rights.
-- Open, read or change other programs. It never calls `OpenProcess`, `ReadProcessMemory`, `WriteProcessMemory` or `VirtualQueryEx` on them.
-- Inject code, hook anything, edit game files or draw an overlay.
-- Install a driver, a scheduled task or anything that starts with Windows.
-- Change settings in Windows, the graphics driver, your power plan or G-Helper.
+- Open, read, or change other programs. It never calls `OpenProcess`, `ReadProcessMemory`, `WriteProcessMemory`, or `VirtualQueryEx` on them.
+- Inject code, hook anything, edit game files, or draw an overlay.
+- Install a driver, a scheduled task, or anything that starts with Windows.
+- Change settings in Windows, the graphics driver, your power plan, or G-Helper.
 - Use the network. Reports and comparisons are single files that load nothing from the internet.
-- Collect anything about you. `--probe` and **Copy sensor check** leave out usernames, file paths, display names, programs and games, and nothing is sent unless you paste it somewhere.
+- Collect anything about you. The hardware report is only made when you open **Settings > Share your hardware info** or run `--probe`, and it leaves out usernames, file paths, serial numbers, programs, and games. The laptop's model and the names of its power sensors are included exactly as the manufacturer wrote them. The window shows you all of it, and it only leaves your PC if you choose to post it yourself.
 
 ## Libraries and functions
+
+This section is fairly long, as it's meant to be a complete list. The tables are sorted by file, so any of the names in them can be searched for in the code.
+
+Apart from Python itself, every library is loaded from Windows' own `System32` folder. This means that if a file with the same name is placed next to Headroom (whether by accident or on purpose), it will be ignored.
 
 ### `app/winapi.py`
 
@@ -29,7 +35,7 @@ Found a problem? Please [open an issue](https://github.com/Riley-Ward/headroom/i
 | `kernel32.dll` | `LocalFree` | Free the buffer returned by `PowerGetActiveScheme`. |
 | `kernel32.dll` | `GetCurrentProcess`, `SetPriorityClass` | Set Headroom's own priority to below normal (`0x4000`). |
 | `user32.dll` | `GetForegroundWindow`, `GetWindowThreadProcessId`, `MonitorFromWindow`, `GetMonitorInfoW`, `GetWindowRect` | Find the active window/PID and whether it fills its monitor. |
-| `user32.dll` | `EnumDisplaySettingsW`, `EnumDisplayDevicesW` | Read primary display name, resolution, current Hz, and max Hz. |
+| `user32.dll` | `EnumDisplaySettingsW`, `EnumDisplayDevicesW` | Go through the displays to find the main one, and read its name, resolution, current Hz, and max Hz. |
 | `gdi32.dll` | `D3DKMTOpenAdapterFromGdiDisplayName`, `D3DKMTCloseAdapter`, `D3DKMTQueryStatistics` (type `7`) | Estimate frames reaching the active display via Windows' undocumented `VidPnSource` counter. |
 | `pdh.dll` | `PdhOpenQueryW`, `PdhAddEnglishCounterW`, `PdhCollectQueryData`, `PdhGetFormattedCounterArrayW`, `PdhCloseQuery` | Performance counters (GPU engines/memory, Energy Meter, ACPI thermal zones, CPU frequency/flags/DPC, disk stats, memory pages/sec). |
 | `powrprof.dll` | `CallNtPowerInformation` (level `5`) | Battery charge/discharge rate in watts. |
@@ -44,7 +50,7 @@ Found a problem? Please [open an issue](https://github.com/Riley-Ward/headroom/i
 | `ControlLib.dll` (Intel IGCL, optional) | `ctlInit`, `ctlClose`, `ctlEnumerateDevices`, `ctlGetDeviceProperties`, `ctlPowerTelemetryGet`, `ctlEnumFrequencyDomains`, `ctlFrequencyGetProperties`, `ctlFrequencyGetState`, `ctlEnumTemperatureSensors`, `ctlTemperatureGetProperties`, `ctlEnumPowerDomains`, `ctlPowerGetProperties`, `ctlPowerGetLimits` | Read Intel GPU load, energy-derived power, clock, throttle flags, and (where exposed) temperature/power limits. Never calls `*Set*` or tuning APIs. |
 | `amdadlx64.dll` (AMD ADLX, optional) | `ADLXQueryFullVersion`, `ADLXInitialize`, `ADLXTerminate`, and read-only pure-C vtable methods on `IADLXSystem`, `IADLXGPUList`, `IADLXGPU`, `IADLXPerformanceMonitoringServices`, `IADLXGPUMetricsSupport`, and `IADLXGPUMetrics` | Read AMD GPU load, power (TBP/GPU), edge/hotspot temp, clock, and VRAM. Never opens tuning/set services. |
 
-These libraries come with your graphics driver. Headroom doesn't include them.
+Both of these libraries come with your graphics driver, and neither is included with Headroom.
 
 ### `app/ink.py`
 
@@ -76,6 +82,7 @@ All of these are only read.
 - `HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity` (`Enabled`)
 - `HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR` (`HistoricalCaptureEnabled`)
 - `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0` (`ProcessorNameString`)
+- `HKLM\HARDWARE\DESCRIPTION\System\BIOS` (`SystemManufacturer`, `SystemProductName`, `SystemFamily`), for the laptop's model in the hardware report
 - `HKCU\System\GameConfigStore\Children\*` (`MatchedExeFullPath`)
 - `HKLM` (64-bit and 32-bit views) and `HKCU` `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*` (`Publisher`, `DisplayName`, `InstallLocation`)
 - `HKCU\Software\Valve\Steam` (`SteamPath`)
@@ -87,34 +94,45 @@ All of these are only read.
   - `<SteamPath>\steamapps\libraryfolders.vdf`
   - `%PROGRAMDATA%\Epic\EpicGamesLauncher\Data\Manifests\*.item`
   - G-Helper `config.json` (next to `GHelper.exe` if present, otherwise `%APPDATA%\GHelper\config.json`), via `winapi.read_shared`.
+  - `report.html` and `headroom.ico`, which come with Headroom.
+- **Also looked up:** where Windows keeps its program and temporary folders (`%ProgramFiles%`, `%ProgramFiles(x86)%`, `%LOCALAPPDATA%`, `%TEMP%`, and `%TMP%`). This is how Headroom recognizes games by their folder, and how it can tell that it was started from a temporary one.
 - **Written:**
-  - `config.json`, `error.log`, `sessions\*` and `comparisons\*` in the `data` folder next to the program. If that can't be written to, or the program was started from a temporary folder, they go in `%LOCALAPPDATA%\Headroom\data`.
+  - `config.json`, `error.log`, `sessions\*` and `comparisons\*` in the `data` folder next to the program. If that can't be written to, or the program was started from a temporary folder, they go in `%LOCALAPPDATA%\Headroom\data`. While `config.json` or an older report is being replaced, the new version is briefly saved next to it with `.new` added to its name.
   - `.write_test`, which is made and deleted each time the window opens, to see whether the folder can be written to.
   - The file you name yourself with `--probe <file>`.
+- **Deleted (only files that Headroom made itself):**
+  - The record of a game that lasted less than a minute, or that you said wasn't a game.
+  - The raw `.jsonl` record of a game, once it has been turned into a report and a compressed copy.
+  - Any `.new` file that couldn't be finished.
+  - Reports that you delete on the **Reports** page.
 - **Only when you click:**
   - A report, comparison or folder is opened with `os.startfile`.
-  - The clipboard is written by **Copy path** and **Copy sensor check**.
+  - **Report a bug or suggest something** and **Open the form** open a GitHub page in your browser, also with `os.startfile`. The links are always the same and say nothing about your PC.
+  - The clipboard is written by **Copy path** and **Copy the report**.
 
 ## Anti-cheat and the Windows warning
 
-Headroom asks Windows and the graphics driver for its readings, not the game. No anti-cheat maker has approved it, though. The [README](README.md#anti-cheat) says what has been tried.
+Headroom gets its readings from Windows and the graphics driver, and never from the game itself. That being said, no anti-cheat company has approved it, and Overwatch is the only game with anti-cheat that I've used it with. The [README](README.md#anti-cheat) goes into more detail on this.
 
-The download isn't code-signed yet, so Windows may warn you or block it. The README says [what to do then](README.md#if-windows-warns-you).
+The download also isn't code-signed yet, so Windows may warn you about it or block it. If that happens, the README explains [what you can do](README.md#if-windows-warns-you).
 
 ## Code signing policy
 
-Releases aren't signed yet. This is how they're made:
+Though releases aren't signed yet, this is how each of them is made:
 
-- GitHub Actions builds each one from the tagged source, following [these steps](.github/workflows/ci.yml). Nobody uploads a build from their own PC.
-- [Riley Ward](https://github.com/Riley-Ward) maintains the code, reviews changes from other people, and approves every release.
+- GitHub Actions builds the release from the tagged source, following [these steps](.github/workflows/ci.yml). Nobody (including me) uploads a build from their own PC.
+- I ([Riley Ward](https://github.com/Riley-Ward)) maintain the code, review any changes from other people, and approve every release.
+- PyInstaller (which packages it) and the steps from GitHub are pinned to exact versions, so an update to one of them can't change the download without me noticing. Python itself is the newest version of 3.13, in order to get its security fixes.
 - Headroom doesn't send any information to other computers.
+
+Since you don't need Python to run the download, the parts of it that Headroom uses are included. Python's own modules for network connections and encryption (such as `_socket` and OpenSSL) are left out, as Headroom never uses them.
 
 ## Checking a download
 
-The notes of each release list the zip's SHA-256, a fingerprint that changes if the file does. To compare it, run this in the folder with the zip:
+Each release lists the SHA-256 of its zip, which is essentially a fingerprint that changes if anything in the file does. To check that your copy matches it, run this in the folder you downloaded the zip to:
 
 ```powershell
 Get-FileHash Headroom-windows-x64.zip
 ```
 
-Only trust downloads from [the releases page](https://github.com/Riley-Ward/headroom/releases). If you find Headroom anywhere else, it isn't from here.
+The [releases page](https://github.com/Riley-Ward/headroom/releases) is the only place where I publish Headroom, so if you find it anywhere else, it didn't come from me.

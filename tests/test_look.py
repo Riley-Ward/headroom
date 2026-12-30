@@ -8,8 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
-from app import ink, look, report, rules, session, ui
+from app import games, ink, look, report, rules, session, ui
 from tests.fake import FACTS, run
 from tests.test_ghelper import MODES
 
@@ -148,7 +149,7 @@ class Report(unittest.TestCase):
         s, page = self.play(ss, facts=dict(FACTS, ghelper=MODES))
         # Load raw samples back from .jsonl.gz to match session.current()
         _, raw = session.load(s["report"][:-5] + ".jsonl.gz")
-        detail = report.mode_breakdown(s, raw)
+        detail = report.mode_breakdown(s)
         self.assertEqual([d["name"] for d in detail], ["Balanced", "Silent", "Turbo"])
         self.assertTrue(all(d["limits"] for d in detail))
         self.assertIn("boost off", detail[0]["cfg"])
@@ -161,6 +162,22 @@ class Report(unittest.TestCase):
         self.assertIn("lowered the card's allowed limit by 25 W", note)
         for heading in ("What limited the frame rate", "Shared power budget", "When each mode ran"):
             self.assertIn(heading, page)
+
+    def test_a_modes_numbers_are_of_the_same_seconds(self):
+        ss = (run(200, 0, mode="Turbo", gpu=60, g=lambda i: {"fps": 120}) + run(40, 200, mode="Turbo")
+              + run(60, 240, mode="Balanced", boost=2) + run(15, 300, mode="Balanced", boost=0, gpu=10, g={"fps": 60, "thread": .1}))
+        s, page = self.play(ss, facts=dict(FACTS, ghelper=MODES))
+        for m in report.mode_breakdown(s):
+            self.assertTrue(m["limits"] and m["gpu"] is not None and m["fps_low"] <= m["fps"], m)
+            self.assertAlmostEqual(sum(x["share"] for x in m["limits"]), 1)
+            self.assertEqual(m["code"], m["codes"][0][0])
+        _, raw = session.load(s["report"][:-5] + ".jsonl.gz")
+        self.assertLessEqual({x[2] for x in report.mode_stretches(s, raw)}, {m["name"] for m in s["modes"]})
+
+    def test_no_name_can_upset_the_script(self):
+        s, page = self.play(run(60, 0, mode="<!--<script>") + run(60, 60, mode="Turbo"))
+        self.assertNotIn("<!--<script>", page)
+        self.assertIn([0, "<!--<script>"], self.blob(page)["modes"])
 
     def test_session_details_hides_redundant_judged_time(self):
         html_same = report.session_details({"exe": "a.exe", "seconds": 300, "judged": 290}, FACTS, [])
@@ -226,8 +243,38 @@ class Window(unittest.TestCase):
         middle = 5 * 40 * 3 + 20 * 3
         self.assertEqual(tuple(pixels[middle:middle + 3]), (0xE0, 0x76, 0x3A))
 
+    def test_thin_and_dashed_lines(self):
+        """The grid is thin and the limit is dashed: both must be seen, the second with gaps."""
+        row = lambda dash, width: ink.picture(80, 9, "#000000", [("#ffffff", width, dash, [(0, 4.5), (80, 4.5)])])[1][-80 * 9 * 3:][4 * 80 * 3::3][:80]
+        self.assertTrue(all(v > 200 for v in row(None, 1)))
+        dashed = [v > 128 for v in row([6, 4], 2)]
+        self.assertTrue(40 <= sum(dashed) <= 56, sum(dashed))
+        self.assertGreaterEqual(sum(a != b for a, b in zip(dashed, dashed[1:])), 14)
+
     def test_both_themes_have_the_same_colours(self):
         self.assertEqual(list(look.LIGHT), list(look.DARK))
+
+    def test_damaged_settings_do_no_harm(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path = os.path.join(d, "config.json")
+        for text, always in (('{"always": [123, null, "foo"], "never": [["x"]]}', ["foo"]), ('[["always", ["foo"]]]', []), ("[1, 2]", []), ("null", []), ("", [])):
+            with open(path, "w") as f:
+                f.write(text)
+            c = ui.Config(path)
+            self.assertEqual(c.d, {"always": always, "never": [], "theme": "windows"}, text)
+            games.Finder(lambda pid: "", c.d["never"], c.d["always"])
+
+    def test_a_full_disk_spares_the_settings(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path = os.path.join(d, "gone", "config.json")
+        c = ui.Config(path)
+        self.assertEqual(c.mark("launcher", True), "")      # and a folder that has gone is made again
+        with mock.patch.object(ui.json, "dump", side_effect=OSError(28, "No space left on device")):
+            self.assertIn("could not be saved: No space left", c.mark("other", True))
+        self.assertEqual(ui.Config(path).d["always"], ["launcher"])
+        self.assertEqual(os.listdir(os.path.dirname(path)), ["config.json"])
 
     def test_settings_survive_and_can_be_taken_back(self):
         d = tempfile.mkdtemp()
@@ -248,6 +295,10 @@ class Window(unittest.TestCase):
         c.d["geo"] = "1060x760+-1920+100"
         c.save()
         self.assertEqual(ui.Config(path).d["geo"], "1060x760+-1920+100")
+
+
+class OnDesktop(unittest.TestCase):
+    """Needs a desktop of its own, so GitHub's test run leaves it out."""
 
     def test_whole_window(self):
         jobs = [subprocess.Popen([sys.executable, "-m", "tests.window", *sizes], cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

@@ -18,6 +18,15 @@ def _first(rows, default=None):
     return rows[0][1] if rows else default
 
 
+def _whose(name):
+    """(pid, luid) from the name of one of Windows' graphics counters."""
+    p = name.split("_")
+    try:
+        return int(p[1]), (int(p[3], 16), int(p[4], 16))
+    except (IndexError, ValueError):
+        return None, None
+
+
 def _plain(name):
     """A card's name without the marks that Windows writes and the driver's library may not."""
     return " ".join(re.sub(r"\((tm|r)\)", " ", name.lower()).split())
@@ -56,7 +65,7 @@ class Sampler:
         self.game_pid = None
         self.game_display = None
         self.zones = {}                                 # thermal zone: [first reading, calm seconds, busy seconds, has moved]
-        self.raw = {}                                   # Windows' counters as last read, for the sensor check
+        self.raw = {}                                   # Windows' counters as last read, for the hardware report
 
     def _find_card(self):
         self.nv, self.mute = winapi.Nvidia(), False
@@ -66,7 +75,8 @@ class Sampler:
         self.cards = {a["luid"] for a in cards}
         has_nv = any(a["vendor"] == 0x10DE for a in cards)
         self.lost = not (self.nv.ok and has_nv)         # both must know the NVIDIA card
-        self.nv_luid = next((a["luid"] for a in cards if a["vendor"] == 0x10DE), None)
+        mine = [a for a in cards if a["vendor"] == 0x10DE]              # with two, the one that the driver's library reads
+        self.nv_luid = next((a["luid"] for a in mine if self.nv.ok and a["name"].endswith(self.nv.name)), mine[0]["luid"] if mine else None)
         if self.nv_luid is None and cards:              # no NVIDIA card: the one with the most memory
             self.nv_luid = max(cards, key=lambda a: (not _built_in(a), a["vram"]))["luid"]
         picked = next((a for a in cards if a["luid"] == self.nv_luid), None)
@@ -82,7 +92,7 @@ class Sampler:
                 else:
                     alt.close()
         self.built_in = bool(picked and _built_in(picked))
-        self.nv_name = picked["name"] if picked else ""
+        self.nv_name, self.nv_vendor = (picked["name"], picked["vendor"]) if picked else ("", None)
         self.nv_vram_total = int(picked["vram"]) if picked and picked.get("vram") else None
 
     def _chip(self):
@@ -113,7 +123,7 @@ class Sampler:
         """What does not change from second to second."""
         s, nv = dict(self.settings), None if self._off() else self.nv      # nothing is said of a card that is off
         src = "" if nv is None else getattr(nv, "source", "nvml") if nv.ok else ("pdh" if self.nv_luid is not None else "")
-        s.update(gpu_name=getattr(self.nv, "name", "") or self.nv_name,
+        s.update(gpu_name=getattr(self.nv, "name", "") or self.nv_name, gpu_vendor=self.nv_vendor,
                  gpu_max_w=getattr(nv, "max_w", None),
                  gpu_max_mhz=getattr(nv, "max_mhz", None),
                  gpu_driver=getattr(nv, "driver", ""),
@@ -145,17 +155,11 @@ class Sampler:
 
     def _gpu_by_pid(self, d):
         """Share of the main card per process (its busiest engine, as Task Manager counts), and VRAM."""
-        def split(name):
-            p = name.split("_")
-            try:
-                return int(p[1]), (int(p[3], 16), int(p[4], 16))
-            except (IndexError, ValueError):
-                return None, None
         eng, other, vram, shared = {}, {}, {}, {}
         for name, v in d.get("gpu_engine", ()):
             if v <= 0.05:
                 continue
-            pid, luid = split(name)
+            pid, luid = _whose(name)
             if pid is None:
                 continue
             engine, _, kind = name.partition("_phys_")[2].partition("_engtype_")
@@ -165,11 +169,22 @@ class Sampler:
             to[engine] = to.get(engine, 0) + v          # a card can have several engines of one type
         for key, to in (("gpu_mem", vram), ("gpu_shared", shared)):
             for name, v in d.get(key, ()):
-                pid, luid = split(name)
+                pid, luid = _whose(name)
                 if pid is not None and luid == self.nv_luid:
                     to[pid] = to.get(pid, 0) + v
         top = lambda e: {pid: min(100.0, max(k.values())) for pid, k in e.items()}
         return top(eng), top(other), vram, shared
+
+    def _memory_by_pid(self, d):
+        """Graphics memory per process, wherever it draws. Graphics built into the processor have hardly any of
+        their own: what a game uses there is the PC's memory, which Windows calls shared."""
+        out, card = {}, None if self._chip() else self.nv_luid
+        for key in ("gpu_mem", "gpu_shared"):
+            for name, v in d.get(key, ()):
+                pid, luid = _whose(name)
+                if pid is not None and (key == "gpu_mem" or luid != card):
+                    out[pid] = out.get(pid, 0) + v
+        return out
 
     def read(self):
         """A sample, or None for the first call and after a pause."""
@@ -190,7 +205,8 @@ class Sampler:
         self.gh = self.ghelper.state(procs, *limits)    # its modes are about the NVIDIA card
         off, power = self._off(), winapi.power()
         t = time.monotonic()
-        idle, total = winapi.cpu_times()
+        # Windows' own total covers no more than 64 threads; the time in which nothing ran is in the process list too
+        idle, total = winapi.cpu_times() if self.cores <= 64 else (procs[0].cpu100ns, int(t * 1e7) * self.cores)
         d = self.raw = self.pdh.read()
         asleep = not off and self._asleep(d, power)
         nv = {} if off or asleep else self.nv.read()
@@ -208,7 +224,8 @@ class Sampler:
                "device": device, "flips": flips, "flips_at": flips_at, "shown": None}
         prev, self.prev = self.prev, cur
         gpu3d, gpu_other, vram, shared = self._gpu_by_pid(d)
-        game = self.finder.find(procs, {**gpu_other, **gpu3d}, vram, fg_pid, covers, t)
+        load = {pid: max(gpu3d.get(pid, 0), gpu_other.get(pid, 0)) for pid in set(gpu3d) | set(gpu_other)}
+        game = self.finder.find(procs, load, vram, fg_pid, covers, t, self._memory_by_pid(d))
         self.game_pid = game.pid if game else None
         if not game:
             self.game_display = None
@@ -376,7 +393,7 @@ class Sampler:
                "igpu": round(min(100, every(gpu_other)), 1), "vram": int(every(vram)),
                "shared": int(every(shared)), "ram": int(sum(cur["procs"][pid].private for pid in kin)), "thread": None, "fps": None}
         q = prev["procs"].get(g.pid)
-        if q is not None and q.threads is not None and g.threads:
+        if q is not None and q.created == g.created and q.threads is not None and g.threads:
             grown = [v - q.threads.get(tid, v) for tid, v in g.threads.items()]
             out["thread"] = round(min(1.0, max(grown) / 1e7 / dt), 2)
         steady = cur["shown"] is not None and cur["shown"] == prev["shown"]

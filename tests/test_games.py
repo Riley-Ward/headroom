@@ -1,4 +1,7 @@
+import os
+import tempfile
 import unittest
+from unittest import mock
 from app import games
 from app.winapi import Proc
 
@@ -41,6 +44,49 @@ class Find(unittest.TestCase):
         self.assertIsNone(self.pid(*a, now=0))
         self.assertIsNone(self.pid(*a, now=5))
         self.assertEqual(self.pid(*a, now=9), 1003)
+
+    def test_unknown_game_on_built_in_graphics(self):
+        a = (self.procs, {1003: 90}, {1003: 1.3e8}, 1003, True)         # hardly any memory is the graphics' own
+        self.assertEqual([getattr(self.f.find(*a, t, {1003: 9e8}), "pid", None) for t in (0, 9)], [None, 1003])
+        self.f.current = None
+        self.assertEqual([self.f.find(*a, t, {1003: 2e8}) for t in (20, 29)], [None, None])
+
+    def test_what_a_name_gives_away(self):
+        listed = lambda path: self.f.listed(Proc(self.at(path), path.rsplit("\\", 1)[1], 0, 1, 0, 0, None))
+        for path in (LIB + "Totally Reliable\\TotallyReliableDeliveryService.exe", LIB + "SlayTheSpire\\jre\\bin\\javaw.exe",
+                     "C:\\Users\\u\\AppData\\Roaming\\PrismLauncher\\java\\bin\\javaw.exe", "C:\\Users\\u\\.minecraft\\bin\\java.exe"):
+            self.assertTrue(listed(path), path)
+        for path in (LIB + "X\\CrashReporter.exe", LIB + "X\\BugReport.exe", LIB + "X\\ErrorHandler.exe", LIB + "X\\GameLauncher.exe",
+                     "C:\\Program Files\\Java\\bin\\javaw.exe", LIB + "RobloxStudioBeta.exe"):
+            self.assertFalse(listed(path), path)
+
+    def at(self, path):
+        PATHS[pid := 5000 + len(PATHS)] = path
+        self.addCleanup(PATHS.pop, pid)
+        return pid
+
+    def test_a_named_game_that_closed_does_not_come_back_over_the_next(self):
+        self.assertEqual(self.pid({1000: 40}), 1000)
+        self.f.always, self.f.wanted = {"mygame"}, "mygame"
+        self.assertEqual(self.pid({1000: 40, 1003: 30}), 1003)
+        gone = self.procs.pop(1003)                     # closed within the same second
+        self.assertEqual(self.pid({1005: 60}, fg=1005), 1005)
+        self.procs[1003] = gone                         # open again, in the background
+        self.assertEqual(self.pid({1005: 60, 1003: 5}, fg=1005), 1005)
+
+    def test_odd_entries_of_launchers(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = os.path.join(d, "Epic", "EpicGamesLauncher", "Data", "Manifests")
+            os.makedirs(folder)
+            for i, text in enumerate(('{"InstallLocation": 5, "DisplayName": 7}', '{"InstallLocation": "D:\\\\Epic\\\\Real", "DisplayName": "Real"}', "[]", "{")):
+                with open(os.path.join(folder, "%d.item" % i), "w", encoding="utf-8") as f:
+                    f.write(text)
+            env = {"PROGRAMDATA": d, "ProgramFiles": "E:\\Programs", "ProgramFiles(x86)": "E:\\Programs (x86)", "LOCALAPPDATA": "E:\\Local"}
+            with mock.patch.dict(os.environ, env), mock.patch.object(games, "_installed", lambda: {"E:\\Programs\\": "Some Game", "E:\\Riot\\X": "X"}):
+                dirs, names = games._libraries()
+        self.assertEqual((names.get("d:\\epic\\real\\"), names.get("e:\\local\\roblox\\versions\\"), names.get("e:\\riot\\x\\")), ("Real", "Roblox", "X"))
+        self.assertNotIn("e:\\programs\\", dirs)       # it would make every program a game
+        self.assertIn("e:\\programs\\rockstar games\\", dirs)
 
     def test_the_named_game_replaces_the_wrong_one(self):
         self.assertEqual(self.pid({1000: 40}), 1000)

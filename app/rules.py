@@ -209,6 +209,12 @@ def resting(ss, facts, share=0.8):
         and sum(abs(f - m) <= max(1.5, 0.025 * m) for f in v) >= share * len(ss)
 
 
+def of_limit(ss):
+    """The share of its power limit that the graphics card uses. Second by second, because the limit can change."""
+    v = [s["gpu_w"] / s["gpu_lim"] for s in ss if s.get("gpu_w") is not None and s.get("gpu_lim")]
+    return median(v) if v else None
+
+
 def speed_capped(ss):
     """Windows reports a cap on the processor's speed while the game asks for that speed.
     A processor with little to do runs slowly by itself, and its flags then mean nothing; a limit far
@@ -217,6 +223,8 @@ def speed_capped(ss):
     if thread < 0.6 and cpu < 40 and not (med(ss, "cpu_limit", 100) < 80 and (thread >= 0.4 or cpu >= 20)):
         return False
     rated, top = med(ss, "cpu_base", 0), med(ss, "cpu_top", 0)
+    if rated and top > 1.05 * rated:                    # it boosts, so nothing holds it below normal
+        return False
     return med(ss, "cpu_limit", 100) < 100 or bool(med(ss, "cpu_flags", 0) and rated and top < 0.9 * rated)
 
 
@@ -253,7 +261,8 @@ def limiter(ss, facts, base=None):
 
     if gpu is None and w[-1].get("eco"):
         return "gpu_off", "high"
-    if gpu is not None and sum(1 for s in w if s["game"]["igpu"] > 30 and s["game"]["gpu"] < 5) >= 0.8 * len(w):
+    # A laptop's own chip also passes the picture on to the screen, which can outweigh the card in a menu, but not tenfold
+    if gpu is not None and sum(1 for s in w if s["game"]["igpu"] > max(30, 10 * s["game"]["gpu"])) >= 0.8 * len(w):
         return "wrong_gpu", "high"
     if not w[-1]["ac"]:
         return "battery", "high"
@@ -262,18 +271,25 @@ def limiter(ss, facts, base=None):
     # On some cards NVIDIA's "thermal" counter is a copy of its power counter, so it proves no heat by
     # itself: the temperature must agree, and a card that uses its full power is not held back by heat.
     power, therm = held(w, "power"), held(w, "swtherm")
-    lim, watts = med(w, "gpu_lim"), med(w, "gpu_w")
-    known = bool(lim) and watts is not None
+    use = of_limit(w)
     # In a real game the counters stayed at 0 with the card at its limit (96 to 100% of it): the watts tell.
-    at_limit = known and watts >= 0.93 * lim
-    if held(w, "hwtherm") >= 0.02 or (gpu_c >= heat_at(w) and therm >= 0.2 and not at_limit and (gpu or 0) >= 85):
+    at_limit = use is not None and use >= 0.93
+    # A laptop can also cool the card by lowering its limit. Then the card is at that limit, but because of heat:
+    # the thermal counter runs without the other one, and the limit is well below what it was.
+    cooled = therm > power + 0.1 and med(w, "gpu_lim", 0) < 0.85 * (base.get("gpu_lim") or 0)
+    hot = gpu_c >= heat_at(w) and therm >= 0.2 and (not at_limit or cooled) and (gpu or 0) >= 85
+    if hot and use is not None and use >= 0.85 and power >= therm - 0.1 and gpu_c < heat_at(w) + 2:
+        hot = False                                     # only the copy, just below the limit of either: that is its power
+    if hot or held(w, "hwtherm") >= 0.02:
         return "gpu_heat", "high"
-    total = med(w, "vram_total")
-    shared_now = med(w, "shared", 0, True)
+    total, used, shared_now = med(w, "vram_total"), med(w, "vram", 0), med(w, "shared", 0, True)
     grown = shared_now - base.get("shared", shared_now)
-    if total and med(w, "vram", 0) >= 0.95 * total and (grown >= 300e6 or (med(w, "vram", 0) >= 0.96 * total and shared_now >= 1.5e9)):
+    if total and (used >= 0.95 * total and grown >= 300e6 or used >= max(0.85 * total, total - 0.8e9) and grown >= 1e9):   # small cards spill sooner
         return "vram", "high"
-    if med(w, "ram_free") < 0.05 * w[-1]["ram_total"] and mean(vals(w, "pages_in")) >= 1000:
+    if total and used >= 0.96 * total and shared_now >= 1.5e9:
+        return "vram", "medium"                         # it may have spilled while loading, or keep that much there anyway
+    ram = w[-1]["ram_total"]
+    if med(w, "ram_free") < min(1.5 * GB, max(0.8 * GB, 0.05 * ram)) and mean(vals(w, "pages_in")) >= 1000:
         return "paging", "high"
 
     thread, cpu = med(w, "thread", 0, True), med(w, "cpu", 0)
@@ -297,7 +313,7 @@ def limiter(ss, facts, base=None):
             return "bg_gpu", "medium"
         # Intel counts the chip's watts alone, while its limit may be the whole card's: too few watts then prove nothing
         part = facts.get("gpu_source") == "igcl"
-        if (therm >= 0.2 or power >= 0.5 and not part) and known and watts < 0.85 * lim:
+        if (therm >= 0.2 or power >= 0.5 and not part) and use is not None and use < 0.85:
             return "gpu_held", "medium"                 # slowed below both its heat and its power limit
         if power >= 0.5 or at_limit:
             return "gpu_power", conf
@@ -349,7 +365,9 @@ def contributors(ss, facts, base=None, code=None):
     if slow:
         out.append("slow_mode")
     cut_by = max(8, round(0.075 * top)) if top else 10
-    if busy and lim and base.get("gpu_lim") and lim <= base["gpu_lim"] - cut_by:
+    if not w[-1]["ac"]:
+        pass                                            # on battery every limit is low, and the battery is named already
+    elif busy and lim and base.get("gpu_lim") and lim <= base["gpu_lim"] - cut_by:
         out.append("budget_cut")
     elif busy and lim and top and lim <= 0.75 * top and not slow:
         out.append("low_budget")
@@ -493,20 +511,22 @@ def explain(code, ss, facts, base=None):
             n("cpu_w"), "G-Helper's mode " + mode["name"] if mode else "G-Helper", cap, n("gpu"))
         # a mode without a limit of its own gets the laptop's, which is only sure to be high in Turbo
         better = other_modes(ss, facts, lambda m: m["cpu_w"] > n("cpu_lim") if m["cpu_w"] else m["base"] == 1)
-        advice = "In G-Helper, raise the limit under Fans + Power%s. This makes more heat." % (", or choose " + better if better else "")
+        advice = "In G-Helper, raise the limit under Fans + Power%s. This makes more heat and can leave the card less power." % (", or choose " + better if better else "")
     elif code == "boost_off":
-        detail = "No processor core may run faster than its rated %.1f GHz (fastest core: %.1f). Games that wait for one core, as many do at high frame rates, lose frames. In return the laptop stays cooler and quieter, and the graphics card keeps more of the power that both share." % (
-            n("cpu_base") / 1000, n("cpu_top") / 1000)
+        detail = "No processor core may run faster than its rated %.1f GHz%s. Games that wait for one core, as many do at high frame rates, lose frames. In return the laptop stays cooler and quieter, and the graphics card keeps more of the power that both share." % (
+            n("cpu_base") / 1000, " (fastest core: %.1f)" % (n("cpu_top") / 1000) if ss and ss[-1].get("game") else "")      # idle cores are slow anyway
         better = other_modes(ss, facts, lambda m: m["boost"])
-        advice = "Check your laptop's control app or Windows power plan." if not mode else (
+        advice = "Look for processor boost in the laptop's own app. Windows' power plan has the setting too, but hides it." if not mode else (
             ("G-Helper's mode %s keeps boost off. " % mode["name"] if mode["boost"] == 0 else "") + "For more frames, set CPU Boost to Enabled in G-Helper under Fans + Power"
             + (", or choose %s, where it is on." % better if better else "."))
     elif code == "wrong_gpu":
         detail = "The game is running on the processor's built-in graphics, not on the %s." % (facts.get("gpu_name") or "graphics card")
         advice = "Windows Settings > System > Display > Graphics: add the game and pick High performance."
     elif code == "battery":
+        now = [s for s in ss if not s["ac"]]            # not the seconds before the charger was unplugged
+        both = med(now, "gpu_w"), med(now, "cpu_w")
         detail = "On battery the laptop allows the graphics card and processor far less power%s." % (
-            " (now %.0f W and %.0f W)" % (watts, n("cpu_w")) if watts and n("cpu_w") else "")
+            " (now %.0f W and %.0f W)" % both if all(both) else "")
         advice = "Plug in the laptop's own charger."
     elif code == "gpu_brake":
         detail = "The hardware is cutting the graphics card's speed sharply because of its power supply."
@@ -545,7 +565,7 @@ def explain(code, ss, facts, base=None):
         if top and lim >= 0.9 * top and lim > base.get("gpu_lim", 0) - 10:
             title = "Graphics card running at full power"
             detail = "The graphics card is %.0f%% busy and %s the %.0f W this laptop allows. This is normal full-power operation." % (n("gpu"), uses, lim)
-            advice = "This is as fast as this laptop's card goes. For more frames, lower the graphics settings or use DLSS / FSR."
+            advice = "This is as fast as this laptop's card goes. For more frames, lower the graphics settings or use DLSS, FSR or XeSS."
         elif not lim:                                   # Intel's library says that power is the limit, but not always how much
             detail = "The graphics card is %.0f%% busy%s, and its power limit sets the speed." % (n("gpu"), " and uses %.0f W" % watts if watts else "")
             advice = "Choose the fastest performance mode in %s, with the original charger. Lower graphics settings also help." % (
@@ -568,14 +588,17 @@ def explain(code, ss, facts, base=None):
     elif code == "gpu_full":
         if facts.get("gpu_source") == "pdh" or not (has("gpu_w") or has("gpu_c")):
             detail = "The graphics card is %.0f%% busy. Power and heat can't be read on this graphics chip without admin drivers." % n("gpu")
-            advice = "For more frames, lower the graphics settings or use DLSS / FSR. If speed feels low, check airflow and power mode."
+            advice = "For more frames, lower the graphics settings or use DLSS, FSR or XeSS. If speed feels low, check airflow and power mode."
         elif not (has("gpu_w") and has("gpu_c") and has("gpu_mhz")):
             bits = [fmt % n(key) for key, fmt in (("gpu_mhz", "%.0f MHz"), ("gpu_w", "%.0f W"), ("gpu_c", "%.0f °C")) if has(key)]
             detail = "The graphics card is %.0f%% busy%s." % (n("gpu"), " (%s)" % ", ".join(bits) if bits else "")
-            advice = "For more frames, lower the graphics settings or use DLSS / FSR. Some sensors aren't exposed on this graphics chip."
+            advice = "For more frames, lower the graphics settings or use DLSS, FSR or XeSS. Some sensors aren't exposed on this graphics chip."
+        elif facts.get("gpu_source") == "adlx":         # AMD's library names no reason, so none must not be claimed
+            detail = "The graphics card is %.0f%% busy at %.0f MHz (%.0f W, %.0f °C). AMD's driver doesn't say whether power or heat holds it back." % (n("gpu"), n("gpu_mhz"), watts, n("gpu_c"))
+            advice = "For more frames, lower the graphics settings or use DLSS, FSR or XeSS. If speed feels low, check airflow and power mode."
         else:
             detail = "The graphics card is %.0f%% busy at %.0f MHz and nothing is holding it back (%.0f W, %.0f °C)." % (n("gpu"), n("gpu_mhz"), watts, n("gpu_c"))
-            advice = "This is the healthy case. For more frames, lower the graphics settings or use DLSS / FSR."
+            advice = "This is the healthy case. For more frames, lower the graphics settings or use DLSS, FSR or XeSS."
     elif code == "bg_gpu":
         detail = "Other apps use the graphics card while you play: %s." % (listing(top_apps(ss, "gpu", 1), lambda v: "%.0f%%" % v) or "%.0f%% together" % others(ss, "gpu"))
         advice = "Close them, or pause videos and recording."
@@ -587,10 +610,10 @@ def explain(code, ss, facts, base=None):
         advice = _close_cpu(ss)
     elif code == "cpu_full":
         detail = "All processor cores are busy (%.0f%%), and the graphics card waits for them (%.0f%% busy)." % (n("cpu"), n("gpu"))
-        advice = "Lower settings that load the processor: crowds, view distance, physics, ray tracing. In-game DLSS or FSR Frame Generation can help."
+        advice = "Lower settings that load the processor: crowds, view distance, physics, ray tracing. In-game DLSS or FSR Frame Generation can help, but adds a little input delay."
     elif code == "cpu_thread":
         detail = "The game relies mostly on one processor core (%.0f%%), so other cores can sit idle while the graphics card waits (%.0f%% busy). More cores would not help." % (100 * n("thread", True), n("gpu"))
-        advice = "Lower view distance, crowds, shadows, or physics. Lower resolution or texture quality won't help here. In-game DLSS or FSR Frame Generation can."
+        advice = "Lower view distance, crowds, shadows, or physics. Lower resolution or texture quality won't help here. In-game DLSS or FSR Frame Generation can, but adds a little input delay."
         if not vals(ss, "fps", True):
             detail += " The frame rate can't be read here, and a frame cap can look the same."
         if boost_off(ss):
@@ -640,7 +663,7 @@ def explain(code, ss, facts, base=None):
         advice = "Windows Settings > System > Power: choose Best performance while you play."
         if ss and ss[-1]["saver"]:                      # stays on whatever the mode
             detail = "Windows' energy saver is on."
-            advice = "Windows Settings > System > Power & battery: turn off Energy saver while you play."
+            advice = "Windows Settings > System > Power & battery: turn off Energy saver (Battery saver on older versions) while you play."
         elif mode and mode["power_mode"] == "Best power efficiency":    # G-Helper would set it back
             advice = "G-Helper sets this with its mode %s. Choose %s there while you play." % (
                 mode["name"], other_modes(ss, facts, lambda m: m["power_mode"] != "Best power efficiency") or "another mode")
@@ -661,31 +684,6 @@ def busy_cpu_threshold(facts):
     return max(20.0, min(55.0, round(0.27 * top))) if top else BUSY_CPU
 
 
-def power_share(ss):
-    """Measures whether gpu_lim drops as cpu_w rises across `ss`. Returns a dict or None if unclear."""
-    pairs = [(s["cpu_w"], s["gpu_lim"]) for s in ss if s.get("cpu_w") is not None and s.get("gpu_lim")]
-    if len(pairs) < 20:
-        return None
-    xs, ys = [p[0] for p in pairs], [p[1] for p in pairs]
-    dx_span, dy_span = max(xs) - min(xs), max(ys) - min(ys)
-    if dx_span < 8 or dy_span < 4:
-        return None
-    mx, my = mean(xs), mean(ys)
-    vx = sum((x - mx) ** 2 for x in xs)
-    vy = sum((y - my) ** 2 for y in ys)
-    if vx <= 0 or vy <= 0:
-        return None
-    cov = sum((x - mx) * (y - my) for x, y in pairs)
-    r = cov / (vx * vy) ** 0.5
-    slope = cov / vx
-    if r > -0.5 or slope > -0.25:
-        return None
-    return {"slope": round(slope, 2), "r": round(r, 2),
-            "cpu_low": round(min(xs), 1), "cpu_high": round(max(xs), 1),
-            "lim_high": round(max(ys), 1), "lim_low": round(min(ys), 1),
-            "drop": round(max(ys) - min(ys), 1)}
-
-
 def _more_watts(ss, facts, mode, lim):
     """How to give the graphics card more power, without naming a mode that would change nothing."""
     watts, boost = med(ss, "cpu_w", 0) or 0, vals(ss, "boost")
@@ -695,7 +693,7 @@ def _more_watts(ss, facts, mode, lim):
         if max_w and watts >= busy_w and boost and boost[-1] and 0.75 * max_w <= lim <= max_w - max(5, round(0.04 * max_w)):
             return ("The processor uses %.0f W, which may be taking power from the card's %.0f W envelope. "
                     "When a game fills the graphics card like this, try disabling processor boost or switching modes "
-                    "in the laptop's own app, with the original charger." % (watts, max_w))
+                    "in the laptop's own app, with the original charger. Switch it back on for games that wait for the processor." % (watts, max_w))
         return "Choose the fastest performance mode in the laptop's own app, with the original charger."
     allowed = mode["gpu_w"] or facts.get("gpu_max_w") or 0
     margin = max(5, round(0.04 * allowed)) if allowed else 5
@@ -703,7 +701,8 @@ def _more_watts(ss, facts, mode, lim):
         # On laptops with shared CPU+GPU budgets, CPU boost pulls watts off the card's allowed limit.
         cool = other_modes(ss, facts, lambda m: m["boost"] == 0 and (m["gpu_w"] or 0) >= lim + 5)
         return ("The processor uses %.0f W, and that comes off the card's share. When a game fills the graphics card like this, "
-                "processor boost is better off: in G-Helper, set CPU Boost to Disabled under Fans + Power%s." % (
+                "processor boost is better off: in G-Helper, set CPU Boost to Disabled under Fans + Power%s. "
+                "Switch it back on for games that wait for the processor." % (
                     watts, ", or choose %s" % cool if cool else ""))
     if mode["gpu_w"] and mode["gpu_w"] >= lim + 5:
         return ("G-Helper's mode %s already allows %.0f W, so the laptop itself is holding the card lower. Heat, a busy processor "
@@ -756,7 +755,8 @@ def precheck(ss, facts):
     else:
         add("ok", "Processor is free", "%.0f%% busy." % cpu)
 
-    gpu = vals(w, "gpu")
+    off = w[-1].get("eco") and not vals(w[-5:], "gpu")  # what was read before it was switched off says nothing now
+    gpu = [] if off else vals(w, "gpu")
     if gpu:
         g, draws = mean(gpu), med(w, "gpu_w")
         apps = listing(top_apps(w, "gpu", 1), lambda v: "%.0f%%" % v)
@@ -770,7 +770,7 @@ def precheck(ss, facts):
         if total:
             if used >= 0.25 * total or used >= 4e9:
                 add("bad" if used >= 0.45 * total else "warn", "%s of video memory already taken" % gb(used),
-                    "Leaves %s of %s for the game. %s" % (gb(total - used), gb(total), _vram_apps(w)),
+                    "Leaves %s of %s for the game. %s" % (gb(max(0, total - used)), gb(total), _vram_apps(w)),
                     "Close browsers and other apps with large windows.")
             else:
                 add("ok", "Video memory is free", "%s of %s in use." % (gb(used), gb(total)))
@@ -793,7 +793,7 @@ def precheck(ss, facts):
     now = w[old:]
     mode, slow = mode_now(now, facts), slow_mode(now, facts)
     told = lambda code: add(*[explain(code, now, facts)[k] for k in ("level", "title", "detail", "advice")])
-    if last.get("eco") and not vals(now, "gpu"):
+    if off:
         told("gpu_off")
     if slow:
         told("slow_mode")
@@ -816,7 +816,7 @@ def precheck(ss, facts):
         text = ", ".join("%s %.0f °C" % h for h in heat)
         add("warn", "Already hot", "%s, before the game has started." % (text[0].upper() + text[1:]),
             "Let it cool for a few minutes and check the vents.")
-    if any(s["zone_reason"] or s["zone_passive"] < 100 for s in w[-5:]):
+    if cpu_slowed(w[-WINDOW:]):
         add("bad", "Processor is being slowed down", "Windows reports throttling right now.", "Let the laptop cool down first.")
     hz = facts.get("refresh")
     if hz and hz[2] < 0.9 * hz[3]:

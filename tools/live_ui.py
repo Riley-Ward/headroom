@@ -7,5 +7,5 @@ sys.path.insert(0,HERE); from app import ui
 errs=[]; d=tempfile.mkdtemp(); a=ui.App(d); a.root.report_callback_exception=lambda *e: errs.append(e)
 t0=time.process_time(); w0=time.monotonic()
 a.root.after(9000,a.quit); a.run()
-print("closed after",round(time.monotonic()-w0,1),"s; cpu",round((time.process_time()-t0)/(time.monotonic()-w0)*100/16,2),"% of the PC; errors",errs,"| error text:",repr(a.error))
+print("closed after",round(time.monotonic()-w0,1),"s; cpu",round((time.process_time()-t0)/(time.monotonic()-w0)*100/(os.cpu_count() or 1),2),"% of the PC; errors",errs,"| error text:",repr(a.error))
 print(a.tracker.view["mode"],a.tracker.view["check"]["title"],len(a.tracker.idle),"samples; threads left",[t.name for t in threading.enumerate()]); shutil.rmtree(d)

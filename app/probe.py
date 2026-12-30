@@ -1,8 +1,14 @@
-"""Read-only sensor capability summary and anonymized hardware probe (no usernames, paths, or app names)."""
+"""What this PC has and what can be read from it, for Settings and for the hardware report that people can share.
+No usernames, paths, programs or games: whatever is added here is shown to the user and may end up on a public page."""
 import sys
 import time
 
-from . import __version__, sampler, winapi
+from . import __version__, sampler, vendors, winapi
+
+
+MAKERS = (0x10DE, 0x1002, 0x8086, 0x5143)             # NVIDIA, AMD, Intel, Qualcomm
+READINGS = ("ac", "gpu", "gpu_w", "gpu_lim", "gpu_c", "gpu_target", "gpu_mhz", "vram", "vram_total",
+            "cpu", "cpu_w", "cpu_c", "cpu_top", "cpu_base", "cpu_limit", "batt_w")
 
 
 def capabilities(facts, sample):
@@ -54,16 +60,17 @@ def snapshot(facts, sample):
     hz = facts.get("refresh")
     modes = facts.get("ghelper") or []
     return {
-        "schema": 1,
+        "schema": 2,
         "version": __version__,
         "os": "%d.%d.%d" % (wv.major, wv.minor, wv.build) if wv else "",
         "cpu_name": facts.get("cpu_name") or "",
         "cores": sample.get("cores") or facts.get("cores"),
-        "gpu_name": facts.get("gpu_name") or "",
+        "gpu_name": (facts.get("gpu_name") or "") if facts.get("gpu_vendor") in (None, *MAKERS) else "",        # see `details`
         "gpu_driver": facts.get("gpu_driver") or "",
         "gpu_max_w": facts.get("gpu_max_w"),
         "gpu_max_mhz": facts.get("gpu_max_mhz"),
         "display": {"w": hz[0], "h": hz[1], "hz": hz[2], "max_hz": hz[3]} if hz else None,
+        "memory_gb": round(sample["ram_total"] / 2 ** 30, 1) if sample.get("ram_total") else None,
         "power_mode": facts.get("power_mode") or "",
         "ghelper": {"running": bool(modes), "mode_count": len(modes),
                     "has_cpu_limits": any(m.get("cpu_w") for m in modes),
@@ -87,6 +94,8 @@ def snapshot(facts, sample):
             "batt_w": sample.get("batt_w") is not None,
         },
         "capabilities": dict(capabilities(facts, sample)),
+        # the numbers themselves: a wrong unit or the wrong card shows only in them
+        "readings": dict({k: sample.get(k) for k in READINGS}, game_open=bool(sample.get("game"))),
     }
 
 
@@ -106,14 +115,21 @@ def _engine_types(raw_pdh):
             luids.add("%s_%s" % (parts[3], parts[4]))
         if "_engtype_" in name:
             kinds.add(name.split("_engtype_", 1)[1][:32])
-    return {"adapter_count": len(luids), "types": sorted(kinds)}
+    return {"adapter_count": len(luids), "types": sorted(kinds - {""})}
 
 
 def details(s):
     """What Windows and the driver offer beyond the readings in use, from a running sampler. Asks the card nothing."""
-    raw, held = s.raw, (s.prev or {}).get("held") or {}
+    raw, held, nv = s.raw, (s.prev or {}).get("held") or {}, getattr(s, "nv", None)
     return {
-        "adapters": [{"vendor_hex": "0x%04X" % a["vendor"], "vram_gb": round(a["vram"] / (2 ** 30), 1), "soft": a["soft"]}
+        "model": winapi.model(),
+        "gpu_library": {
+            "in_use": (getattr(nv, "source", "nvml") if nv and nv.ok else ""),
+            "has": [vendors.ADLX_NAMES[n] for n in sorted(getattr(nv, "has", ()))] if nv and nv.ok else [],
+            "crashed": [getattr(c, "source", "nvml") for c in (winapi.Nvidia, vendors.AmdGpu, vendors.IntelGpu) if c.broken],
+        },
+        # a virtual screen counts as a card too, and its name would tell which program made it
+        "adapters": [{"name": a["name"] if a["vendor"] in MAKERS else "", "vendor_hex": "0x%04X" % a["vendor"], "vram_gb": round(a["vram"] / (2 ** 30), 1), "soft": a["soft"]}
                      for a in winapi.adapters()],
         "pdh": {
             "counters_present": sorted(s.pdh.c.keys()),
@@ -129,12 +145,75 @@ def details(s):
 
 
 def report(facts, sample, running=None):
-    """The whole sensor check: the same from --probe as from the button in Settings."""
+    """The whole hardware report: the same from --probe as from the page in the window."""
     return dict(snapshot(facts, sample), **(details(running) if running else {}))
 
 
+def lines(d):
+    """The report in words: [(title, [(name, value)])]. The window shows exactly what it copies, so both come from here."""
+    def num(v, unit, digits=0):
+        return "" if v is None else "%.*f%s" % (digits, v, unit)
+
+    def of(a, b, joint=" of "):
+        return a + joint + b if a and b else a or b
+
+    r, shown, helper = d["readings"], d["display"], d["ghelper"]
+    gb = lambda v: None if v is None else v / 2 ** 30
+    pdh, lib, held = d.get("pdh") or {}, d.get("gpu_library") or {}, d.get("nvml_field_check") or {}
+    cards = ["%s (%s GB, maker %s)" % (a["name"] or "unnamed", a["vram_gb"], a["vendor_hex"]) for a in d.get("adapters", ()) if not a["soft"]]
+    engines = pdh.get("gpu_engines") or {}
+    out = [
+        ("This PC", [
+            ("Model", d.get("model")),
+            ("Windows", d["os"]),
+            ("Processor", of(d["cpu_name"], "%d threads" % d["cores"] if d["cores"] else "", ", ")),
+            ("Memory", num(d["memory_gb"], " GB", 1)),
+            ("Graphics", "; ".join(cards) or d["gpu_name"]),
+            ("Card in use", of(d["gpu_name"], "driver " + d["gpu_driver"] if d["gpu_driver"] else "", ", ")),
+            ("Its maximum", of(num(d["gpu_max_w"], " W"), num(d["gpu_max_mhz"], " MHz"), ", ")),
+            ("Screen", "%s x %s, %s Hz of %s Hz" % (shown["w"], shown["h"], shown["hz"], shown["max_hz"]) if shown else ""),
+            ("Power mode", d["power_mode"]),
+            ("G-Helper", "%d modes; own limits for: %s" % (helper["mode_count"], ", ".join(
+                t for k, t in (("has_cpu_limits", "processor"), ("has_gpu_limits", "graphics card"), ("has_boost", "boost"))
+                if helper[k]) or "nothing") if helper["running"] else "not found")]),
+        ("Readings at that moment", [
+            ("Game open", "yes" if r["game_open"] else "no"),
+            ("Power", "" if r["ac"] is None else "plugged in" if r["ac"] else "on battery"),
+            ("Card load", num(r["gpu"], "%")),
+            ("Card power", of(num(r["gpu_w"], " W", 1), num(r["gpu_lim"], " W"))),
+            ("Card temp", of(num(r["gpu_c"], " °C"), num(r["gpu_target"], " °C"))),
+            ("Card clock", num(r["gpu_mhz"], " MHz")),
+            ("Video memory", of(num(gb(r["vram"]), " GB", 1), num(gb(r["vram_total"]), " GB", 1))),
+            ("Processor load", num(r["cpu"], "%")),
+            ("Processor power", num(r["cpu_w"], " W", 1)),
+            ("Processor temp", num(r["cpu_c"], " °C")),
+            ("Fastest core", of(num(r["cpu_top"], " MHz"), num(r["cpu_base"], " MHz"), ", rated ")),
+            ("Speed limit", num(r["cpu_limit"], "%")),
+            ("Battery", num(r["batt_w"], " W", 1))]),
+        ("What Headroom can read", list(d["capabilities"].items())),
+        ("For fixing problems", [
+            ("Headroom", "%s, report format %d" % (d["version"], d["schema"])),
+            ("Driver library", of(lib.get("in_use", ""), ", ".join(lib.get("has", ())), ": ") or ("none" if lib else "")),
+            ("Crashed", ", ".join(lib.get("crashed", ()))),
+            ("Missing sensors", ", ".join(k for k, v in d["sensors"].items() if v is False) or "none"),
+            ("Slowdown timers", ", ".join(held.get("fields_ok") or d["sensors"]["nvml_held_keys"])
+             + (" (heat and power say the same)" if held.get("swtherm_equals_power") else "")),
+            ("Counters", ", ".join(pdh.get("counters_present", ()))),
+            ("Energy meters", ", ".join(pdh.get("energy_instances", ())) or ("none" if pdh else "")),
+            ("Heat sensors", ", ".join("%.1f °C" % z for z in pdh.get("thermal_zones_c", ())) or ("none" if pdh else "")),
+            ("Card engines", "%d adapter%s: %s" % (engines["adapter_count"], "" if engines["adapter_count"] == 1 else "s", ", ".join(engines["types"])) if engines.get("adapter_count") else "")]),
+    ]
+    return [(title, [(a, b) for a, b in rows if b]) for title, rows in out]
+
+
+def text(shown):
+    """What `lines` returns, as the text that is copied."""
+    return "Headroom hardware report\n" + "".join(
+        "\n%s\n%s" % (title, "".join("  %s: %s\n" % row for row in rows)) for title, rows in shown)
+
+
 def run_probe(seconds=3.0):
-    """Samples this PC for a few seconds and returns an anonymized compatibility report dict."""
+    """Samples this PC for a few seconds and returns the hardware report as a dict."""
     s = sampler.Sampler()
     try:
         s.read()

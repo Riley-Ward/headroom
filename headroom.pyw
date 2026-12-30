@@ -3,7 +3,7 @@
     headroom.pyw                        the window
     headroom.pyw --check [s]            the check before a game, as text (default 15 seconds)
     headroom.pyw --watch [s]            follow the game that is open, as text (default 60 seconds)
-    headroom.pyw --probe [file] [--json]  anonymized sensor capability summary (writes JSON if file is given)
+    headroom.pyw --probe [file] [--json]  the hardware report, as text or JSON (a file always gets JSON)
     headroom.pyw --version                print the version and exit
 """
 import ctypes
@@ -27,7 +27,7 @@ def data_dir(here=None):
     in_temp = any(real(here).startswith(real(t)) for t in (os.environ.get("TEMP"), os.environ.get("TMP")) if t)
     candidate = os.path.join(here, "data")
     target = candidate if os.path.isdir(candidate) else here
-    if not in_temp:
+    if not in_temp and (os.path.isdir(candidate) or not os.path.exists(candidate)):        # not if a file has that name
         try:
             probe_f = os.path.join(target, ".write_test")
             with open(probe_f, "w", encoding="utf-8") as f:
@@ -58,22 +58,24 @@ def text_mode(kind, seconds):
         sys.stdout.reconfigure(encoding="utf-8")
     _dpi_aware()
     winapi.lower_own_priority()
-    s, ss, base, end, last = sampler.Sampler(), [], {}, time.monotonic() + seconds, None
+    s, ss, end, last = sampler.Sampler(), [], time.monotonic() + seconds, None
+    tracker = session.Tracker()                         # judges as the window does, and records nothing
     while time.monotonic() < end:
         x = s.read()
         if x:
             ss.append(x)
             if kind == "--watch":
-                code, conf = rules.limiter(ss[-60:], s.facts(), base)
-                g = x["game"]
+                v, g = tracker.add(x, s.facts()), x["game"]
+                playing = v["mode"] == "game"
                 print("%s  %-18s %-8s fps %-6s gpu %3s%% %5s/%s W %s °C  cpu %4.1f%% %s W %s °C %s MHz  thread %s  held %s  mode %s" % (
-                    time.strftime("%H:%M:%S"), g["name"][:18] if g else "no game", conf if g else "", g and g["fps"], x["gpu"],
+                    time.strftime("%H:%M:%S"), g["name"][:18] if g else "no game", v["conf"] if playing else "", g and g["fps"], x["gpu"],
                     x["gpu_w"], x["gpu_lim"], x["gpu_c"], x["cpu"], x["cpu_w"], x["cpu_c"], x["cpu_top"],
                     g and g["thread"], x["held"], x["mode"]))
-                if code != last:
-                    last = code
-                    e = rules.explain(code, ss[-rules.CAP_WINDOW:], s.facts(), base)
-                    print("   >> %s. %s %s" % (e["title"], e["detail"], e["advice"]))
+                now = [v["main"]] + v["also"] if playing else []
+                if [e["code"] for e in now] != last:
+                    last = [e["code"] for e in now]
+                    for i, e in enumerate(now):
+                        print("   %s %s%s. %s %s" % ("also:" if i else ">>", e["title"], " (probably)" if not i and v["conf"] == "medium" else "", e["detail"], e["advice"]))
         time.sleep(1)
     if kind == "--check":
         g = ss[-1]["game"] if ss else None
@@ -104,18 +106,7 @@ def probe_mode(args):
     if want_json:
         print(out_json)
         return
-    print("Headroom v%s sensor probe (anonymized: no usernames, paths, or app names)" % data["version"])
-    print("  OS: %s | CPU: %s (%s threads)" % (data["os"], data["cpu_name"] or "unknown", data["cores"]))
-    print("  GPU: %s%s" % (data["gpu_name"] or "none via NVML", " (driver %s)" % data["gpu_driver"] if data["gpu_driver"] else ""))
-    for label, val in data["capabilities"].items():
-        print("  %-18s %s" % (label + ":", val))
-    print("  PDH counters:      %d present | Energy: %s | Thermal zones: %s" % (
-        len(data["pdh"]["counters_present"]),
-        ", ".join(data["pdh"]["energy_instances"]) or "none",
-        ", ".join("%.1f °C" % z for z in data["pdh"]["thermal_zones_c"]) or "none"))
-    if data["nvml_field_check"]["fields_ok"]:
-        print("  NVML held fields:  %s (swtherm==power: %s)" % (
-            ", ".join(data["nvml_field_check"]["fields_ok"]), data["nvml_field_check"]["swtherm_equals_power"]))
+    print(probe.text(probe.lines(data)))
     if path:
         print("Saved JSON probe to %s" % path)
 
@@ -136,7 +127,11 @@ def main():
         probe_mode(sys.argv[2:])
         return
     if len(sys.argv) > 1 and sys.argv[1] in ("--check", "--watch"):
-        text_mode(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else (15 if sys.argv[1] == "--check" else 60))
+        try:
+            seconds = float(sys.argv[2]) if len(sys.argv) > 2 else 15 if sys.argv[1] == "--check" else 60
+        except ValueError:
+            sys.exit("%s takes a number of seconds, such as: headroom.pyw %s 30" % (sys.argv[1], sys.argv[1]))
+        text_mode(sys.argv[1], seconds)
         return
     k, u = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.windll.user32
     k.CreateMutexW.restype = ctypes.c_void_p

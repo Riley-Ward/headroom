@@ -12,23 +12,30 @@ from . import winapi
 NOT_GAMES = {
     "explorer", "dwm", "applicationframehost", "searchhost", "startmenuexperiencehost", "shellexperiencehost",
     "textinputhost", "lockapp", "systemsettings", "taskmgr", "photos", "python", "pythonw", "headroom",
-    "chrome", "msedge", "msedgewebview2", "brave", "firefox", "opera", "vivaldi", "arc",
+    "chrome", "msedge", "msedgewebview2", "brave", "firefox", "opera", "vivaldi", "arc", "zen", "librewolf", "floorp",
+    "waterfox", "thorium", "chromium",
     "steam", "steamwebhelper", "steamservice", "gameoverlayui", "epicgameslauncher", "epicwebhelper",
     "eosoverlayrenderer-win64-shipping", "battle.net", "agent", "riotclientservices", "riotclientux",
     "riotclientuxrender", "riot client", "leagueclient", "leagueclientux", "leagueclientuxrender",
     "eadesktop", "ealauncher", "ubisoftconnect", "upc", "galaxyclient", "minecraftlauncher", "minecraft",
     "xboxpcapp", "xboxpcappft", "gamebar", "gamebarftserver", "xboxgamebarwidgets", "gameinputsvc",
-    "nvidia app", "nvidia overlay", "nvcontainer", "nvidia share", "obs64", "discord", "spotify", "vlc",
-    "mpv", "potplayer64", "mpc-hc64", "kodi", "plex", "furmark", "3dmark", "cinebench", "losslessscaling", "lively",
+    "nvidia app", "nvidia overlay", "nvcontainer", "nvidia share", "obs64", "obs32", "discord", "discordptb", "discordcanary",
+    "overwolf", "overwolfbrowser", "modrinth app", "robloxstudiobeta", "spotify", "vlc", "mpv", "potplayer64", "potplayermini64",
+    "mpc-hc64", "mpc-be64", "kodi", "plex", "video.ui", "microsoft.media.player", "microsoft.photos",
+    "furmark", "3dmark", "cinebench", "occt", "superposition", "heaven", "valley", "msi-kombustor-x64", "losslessscaling", "lively",
+    "parsec", "parsecd", "moonlight", "geforcenow", "mstsc", "msrdc",       # what they show is drawn by another PC
     "wallpaper32", "wallpaper64", "webwallpaper32", "webwallpaper64", "ui32", "vrcompositor", "vrserver",
     "vrmonitor", "vgtray", "vgc", "easyanticheat", "easyanticheat_eos", "beservice",
     "crashreportclient", "crashpad_handler", "unitycrashhandler64", "unitycrashhandler32", "curseforge",
     "code", "claude", "windowsterminal", "powerpnt", "winword", "excel", "zoom", "ms-teams",
-    "blender", "resolve", "photoshop", "capcut", "adobe premiere pro", "afterfx",
+    "blender", "resolve", "photoshop", "capcut", "adobe premiere pro", "afterfx", "lightroom", "krita", "gimp", "gimp-2.10",
+    "gimp-3", "gimp-3.0", "maya", "3dsmax", "houdini", "houdinifx", "unity", "unrealeditor", "ue4editor", "slack", "webex",
 }
 # A launcher shares its folder with games; these words give it away.
-HELPER = re.compile(r"launcher|crash(report|handler|pad)|helper|install|setup|updat|anticheat|anti-cheat|redist|service|overlay"
-                    r"|bootstrap|webview|cefprocess|report", re.I)
+HELPER = re.compile(r"launcher|(crash|bug|error)_?-?(report|handler|pad)|helper|install|setup|updat|anticheat|anti-cheat|redist|overlay"
+                    r"|bootstrap|webview|cefprocess", re.I)
+# Java runs many things; in these folders it runs a game
+JAVA_GAMES = re.compile(r"minecraft|curseforge|prismlauncher|multimc|modrinth|atlauncher|gdlauncher|lunarclient|badlion|feather", re.I)
 
 
 def stem(name):
@@ -51,7 +58,7 @@ def _reg_games():
     return out
 
 
-MAKERS = re.compile(r"blizzard|riot games|ubisoft|electronic arts|gog\.com", re.I)
+MAKERS = re.compile(r"blizzard|riot games|ubisoft|electronic arts|activision|gog\.com", re.I)
 LAUNCHERS = {"battle.net", "riot client", "riot vanguard", "ubisoft connect", "ea app", "gog galaxy"}
 
 
@@ -79,9 +86,12 @@ def _installed():
 def _libraries():
     """(folders in which a program is most likely a game, {a game's own folder: its name})."""
     names = _installed()
-    dirs = [r"C:\Program Files\Epic Games", r"C:\Program Files\EA Games"]
+    programs, programs86 = os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    dirs = [programs + f for f in (r"\Epic Games", r"\EA Games", r"\Rockstar Games", r"\HoYoPlay\games")]
+    if os.environ.get("LOCALAPPDATA"):
+        names[os.environ["LOCALAPPDATA"] + r"\Roblox\Versions"] = "Roblox"
     dirs += [d + f for d in winapi.fixed_drives() for f in ("XboxGames", "Riot Games", "GOG Games", "Games")]
-    steam = r"C:\Program Files (x86)\Steam"
+    steam = programs86 + r"\Steam"
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
             steam = winreg.QueryValueEx(k, "SteamPath")[0].replace("/", "\\")
@@ -98,11 +108,13 @@ def _libraries():
         try:
             with open(item, encoding="utf-8") as f:
                 d = json.load(f)
-            names[d.get("InstallLocation") or ""] = d.get("DisplayName") or ""
+            names[str(d.get("InstallLocation") or "")] = str(d.get("DisplayName") or "")
         except (OSError, ValueError, AttributeError):
             pass
     tidy = lambda d: os.path.normpath(d).lower().rstrip("\\") + "\\"
     names = {tidy(d): re.sub("[\u00ae\u2122]", "", n).strip() for d, n in names.items() if len(d) > 3}
+    for much in (programs, programs86):                 # an entry that names no folder of its own would make everything a game
+        names.pop(tidy(much), None)
     return sorted({tidy(d) for d in dirs if d} | set(names)), {d: n for d, n in names.items() if n}
 
 
@@ -153,12 +165,12 @@ class Finder:
         if name in never or name in NOT_GAMES or HELPER.search(name):
             return False
         path = self.path(p).lower()
-        if name in ("javaw", "java"):                   # Java is only a game when it is Minecraft's
-            return "minecraft" in path or "curseforge" in path or path in self.known
-        return path in self.known or any(path.startswith(d) for d in self.libs)
+        return (path in self.known or any(path.startswith(d) for d in self.libs)
+                or name in ("javaw", "java") and bool(JAVA_GAMES.search(path)))
 
-    def find(self, procs, gpu3d, vram, fg_pid, fg_covers, now):
-        """The game's Proc, or None. gpu3d and vram are per pid."""
+    def find(self, procs, gpu3d, vram, fg_pid, fg_covers, now, memory=None):
+        """The game's Proc, or None. gpu3d and vram are per pid; memory is, too: all that a program uses to draw."""
+        memory = vram if memory is None else memory
         with self._lock:
             never, always, wanted_name = set(self.never), set(self.always), self.wanted
         wanted = wanted_name if wanted_name and any(
@@ -192,7 +204,7 @@ class Finder:
                 if kept:                                # a small tool's window is not the next game
                     fits, wait = ahead and load >= (3 if fg_covers else 10), self.HOLD
             else:
-                fits = (ahead and fg_covers and load >= 25 and mem >= 400e6
+                fits = (ahead and fg_covers and load >= 25 and memory.get(pid, 0) >= 400e6
                         and name not in NOT_GAMES and name not in never)
                 score, wait = load, self.LONG if kept else self.HOLD
             if not fits:
@@ -205,6 +217,9 @@ class Finder:
             self.paths.clear()
         if best:
             self.current, self.since = (best[1].pid, best[1].created), {}
+            with self._lock:
+                if self.wanted and self.wanted == stem(best[1].name).lower():
+                    self.wanted = None                  # chosen; it must not come back over a later game
             return best[1]
         return kept
 

@@ -1,7 +1,9 @@
 """Smooth lines for the window's chart. Tk draws slanted lines jagged, so GDI+, a part of Windows, draws them into a picture."""
 import ctypes as C
 
-_g = C.WinDLL("gdiplus")
+from .winapi import system
+
+_g = system("gdiplus")
 _RGB24, _PIXEL, _SMOOTH, _HALF, _ROUND = 0x21808, 2, 4, 4, 2
 
 
@@ -21,7 +23,7 @@ for _name, _args in {
         "GdipDrawLines": (_P, _P, _P, _I), "GdipDeletePen": (_P,), "GdipDeleteGraphics": (_P,), "GdipDisposeImage": (_P,)}.items():
     getattr(_g, _name).argtypes = _args
 _token = C.c_size_t()
-READY = _g.GdiplusStartup(C.byref(_token), C.byref(_Start(1)), None) == 0
+_g.GdiplusStartup(C.byref(_token), C.byref(_Start(1)), None)      # if this fails, so does every picture
 
 
 def _color(hexa):

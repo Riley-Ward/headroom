@@ -11,12 +11,20 @@ import struct
 import uuid
 import winreg
 
-ntdll = C.WinDLL("ntdll")
-kernel32 = C.WinDLL("kernel32", use_last_error=True)
-user32 = C.WinDLL("user32")
-gdi32 = C.WinDLL("gdi32")
-pdh = C.WinDLL("pdh")
-powrprof = C.WinDLL("powrprof")
+
+
+def system(name, kind="WinDLL", **how):
+    """One of Windows' or the graphics driver's libraries, from System32 only: a file of the same name that lies
+    beside Headroom is never loaded instead."""
+    return getattr(C, kind)(name, winmode=0x800, **how)
+
+
+ntdll = system("ntdll")
+kernel32 = system("kernel32", use_last_error=True)
+user32 = system("user32")
+gdi32 = system("gdi32")
+pdh = system("pdh")
+powrprof = system("powrprof")
 
 user32.GetForegroundWindow.restype = W.HWND
 user32.GetWindowThreadProcessId.argtypes = [W.HWND, C.POINTER(W.DWORD)]
@@ -212,19 +220,28 @@ class Nvidia:
     # NVML's counters of how long each limit has held the clocks down, in nanoseconds
     FIELDS = (("power", 74), ("swtherm", 269), ("hwtherm", 270), ("brake", 271))
 
+    broken = False                                      # it crashed once: not tried again until the next start
+
     def __init__(self):
-        self.ok, self.n = False, None
+        self.ok, self.n, self.h = False, None, C.c_void_p()
+        self.name, self.driver, self.max_w, self.base_w, self.max_mhz = "", "", None, None, None
+        if self.broken:
+            return
         try:
-            self.n = C.WinDLL("nvml.dll")
+            self.n = system("nvml.dll")
             if self.n.nvmlInit_v2():
                 return
-            self.h = C.c_void_p()
+            self.ok = True                              # from here on there is something to end
             if self.n.nvmlDeviceGetHandleByIndex_v2(0, C.byref(self.h)):
-                self.n.nvmlShutdown()                   # no card now; there may be one at the next try
+                self.close()                            # no card now; there may be one at the next try
                 return
+            self._about()
+        except AttributeError:                          # a library without a function that every card needs
+            self.close()
         except OSError:
-            return
-        self.ok = True
+            self.ok, type(self).broken = False, self.n is not None      # a crash inside it, or it isn't there at all
+
+    def _about(self):
         name = C.create_string_buffer(96)
         self.n.nvmlDeviceGetName(self.h, name, 96)
         self.name = name.value.decode(errors="replace").replace("NVIDIA GeForce ", "")
@@ -237,7 +254,7 @@ class Nvidia:
         try:
             self.driver = drv.value.decode(errors="replace") if self.n.nvmlSystemGetDriverVersion(drv, 80) == 0 else ""
         except AttributeError:
-            self.driver = ""
+            pass
 
     def _u(self, fn, *args):
         v = C.c_uint()
@@ -251,21 +268,33 @@ class Nvidia:
         arr = (_Field * len(self.FIELDS))()
         for i, (_, fid) in enumerate(self.FIELDS):
             arr[i].id = fid
-        if self.n.nvmlDeviceGetFieldValues(self.h, len(self.FIELDS), arr):
+        try:
+            if self.n.nvmlDeviceGetFieldValues(self.h, len(self.FIELDS), arr):
+                return {}
+        except AttributeError:                          # older drivers; `reasons` still says what holds it now
             return {}
         return {k: arr[i].val for i, (k, _) in enumerate(self.FIELDS) if arr[i].ret == 0}
 
     def read(self):
         if not self.ok:
             return {}
+        try:
+            return self._read()
+        except (OSError, AttributeError):               # a crash inside the driver's library, or half of it is missing: Windows' counters take over
+            self.ok, type(self).broken = False, True
+            return {}
+
+    def _read(self):
         util, mem = (C.c_uint * 2)(), (C.c_ulonglong * 3)()
         ur = self.n.nvmlDeviceGetUtilizationRates(self.h, util)
         mr = self.n.nvmlDeviceGetMemoryInfo(self.h, mem)
-        reasons = C.c_ulonglong()
-        try:
-            rr = self.n.nvmlDeviceGetCurrentClocksEventReasons(self.h, C.byref(reasons))
-        except AttributeError:                          # older drivers
-            rr = self.n.nvmlDeviceGetCurrentClocksThrottleReasons(self.h, C.byref(reasons))
+        reasons, rr = C.c_ulonglong(), 1
+        for fn in ("nvmlDeviceGetCurrentClocksEventReasons", "nvmlDeviceGetCurrentClocksThrottleReasons"):      # new and old name
+            try:
+                rr = getattr(self.n, fn)(self.h, C.byref(reasons))
+                break
+            except AttributeError:
+                pass
         mw = self._u("nvmlDeviceGetPowerUsage")
         lim = self._u("nvmlDeviceGetEnforcedPowerLimit")
         return {
@@ -285,8 +314,11 @@ class Nvidia:
 
     def close(self):
         if self.ok:
-            self.n.nvmlShutdown()
             self.ok = False
+            try:
+                self.n.nvmlShutdown()
+            except (OSError, AttributeError):
+                pass
 
 
 # ---------------------------------------------------------------- adapters, displays
@@ -305,7 +337,7 @@ def adapters():
     """[{name, vendor, vram, luid, soft}] from DXGI, released again at once."""
     out = []
     try:
-        dxgi = C.WinDLL("dxgi")
+        dxgi = system("dxgi")
         iid = (C.c_ubyte * 16).from_buffer_copy(
             struct.pack("<IHH", 0x770AAE78, 0xF26F, 0x4DBA) + bytes([0xA8, 0x29, 0x25, 0x3C, 0x83, 0xD1, 0xB3, 0x87]))
         fac = C.c_void_p()
@@ -400,6 +432,7 @@ class FrameCounter:
         struct.pack_into("<IIi", buf, 0, 7, s[0], s[1])
         struct.pack_into("<I", buf, 800, s[2])
         if gdi32.D3DKMTQueryStatistics(buf):
+            self.where.pop(device, None)                # the screen has moved to another adapter: look again next time
             return None
         return struct.unpack_from("<I", buf, 24)[0]
 
@@ -412,10 +445,12 @@ class _DevMode(C.Structure):
 
 
 def refresh(device=None):
-    """(width, height, current Hz, highest Hz at this resolution)."""
+    """(width, height, current Hz, highest Hz at this resolution), or None if Windows doesn't say."""
     d = _DevMode()
     d.size = C.sizeof(d)
     if not user32.EnumDisplaySettingsW(device, -1, C.byref(d)):
+        return None
+    if d.hz <= 1:                                       # "the default", as some virtual and remote screens say
         return None
     w, h, hz, best, i = d.w, d.h, d.hz, d.hz, 0
     while user32.EnumDisplaySettingsW(device, i, C.byref(d)):
@@ -456,7 +491,8 @@ class _Battery(C.Structure):
 
 def power():
     s, b = _Power(), _Battery()
-    kernel32.GetSystemPowerStatus(C.byref(s))
+    if not kernel32.GetSystemPowerStatus(C.byref(s)):
+        s.ac = s.pct = 255                              # unknown, which is not the same as an empty battery
     r = powrprof.CallNtPowerInformation(5, None, 0, C.byref(b), C.sizeof(b))
     known = r == 0 and b.present and b.rate not in (0, -2147483648)
     return {"ac": s.ac != 0, "batt": s.pct if s.pct <= 100 else None, "saver": bool(s.saver),
@@ -539,6 +575,17 @@ def reg(root, path, name, default=None):
             return winreg.QueryValueEx(k, name)[0]
     except OSError:
         return default
+
+
+def model():
+    """Maker and model of this PC, as its firmware tells Windows. The serial number isn't among these."""
+    said = [str(reg(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\BIOS", n, "") or "").strip()
+            for n in ("SystemManufacturer", "SystemProductName", "SystemFamily")]
+    out = []
+    for s in said:                                      # some makers put the model's name only in the family
+        if s and s.lower() not in " ".join(out).lower():
+            out.append(s)
+    return " ".join(out)[:120]
 
 
 def settings():

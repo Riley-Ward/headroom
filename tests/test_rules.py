@@ -233,19 +233,11 @@ class Precheck(unittest.TestCase):
     def test_measuring(self):
         self.assertEqual(rules.precheck(run(3, game=False), FACTS)["level"], "wait")
 
-    def test_adaptive_cpu_threshold_and_power_share(self):
+    def test_adaptive_cpu_threshold(self):
         self.assertEqual(rules.busy_cpu_threshold({"gpu_max_w": 60}), 20.0)
         self.assertEqual(rules.busy_cpu_threshold({"gpu_max_w": 130}), 35.0)
         self.assertEqual(rules.busy_cpu_threshold({"gpu_max_w": 175}), 47.0)
         self.assertEqual(rules.busy_cpu_threshold({}), rules.BUSY_CPU)
-        shared = run(30, cpu_w=lambda i: 20 + i, gpu_lim=lambda i: 125 - 0.8 * i)
-        info = rules.power_share(shared)
-        self.assertIsNotNone(info)
-        self.assertLess(info["r"], -0.9)
-        self.assertLess(info["slope"], -0.5)
-        self.assertGreater(info["drop"], 15)
-        self.assertIsNone(rules.power_share(run(30, cpu_w=25.0, gpu_lim=130.0)))
-        self.assertIsNone(rules.power_share(run(10, cpu_w=lambda i: 20 + i, gpu_lim=lambda i: 125 - i)))
         # Non-G-Helper laptop with high CPU draw reducing GPU limit
         ss = run(20, mode=None, boost=6, cpu_w=46.0, gpu_lim=100.0, gpu_w=98.0)
         x = rules.explain("gpu_power", ss, dict(FACTS, ghelper=None))
@@ -311,6 +303,74 @@ class Precheck(unittest.TestCase):
         text = rules.explain("cpu_capped", slow, FACTS)["detail"]
         self.assertIn("now 2.2 GHz of its rated 2.9", text)
         self.assertNotIn("100%", text)
+
+    def test_a_copied_heat_counter_is_no_heat(self):
+        both = {"swtherm": 0.9, "power": 0.9}
+        self.assertEqual(code(run(held=both, gpu_c=84, gpu_w=118.0)), "gpu_power")          # 91% of its limit, 3 degrees to go
+        self.assertEqual(code(run(held=both, gpu_c=87, gpu_w=118.0)), "gpu_heat")
+        self.assertEqual(code(run(held={"swtherm": 0.9}, gpu_c=84, gpu_w=118.0)), "gpu_heat")       # no copy: it means heat
+
+    def test_a_limit_that_was_lowered_to_cool_the_card(self):
+        before, hot = {"gpu_lim": 130.0}, dict(gpu_c=86, gpu_target=87, gpu_w=65.0, gpu_lim=69.0)
+        said = lambda base=before, **kw: rules.limiter(run(**dict(hot, held={"swtherm": 0.9}, **kw)), FACTS, base)[0]
+        self.assertEqual(said(), "gpu_heat")
+        self.assertEqual(said(base={"gpu_lim": 70.0}), "gpu_power")             # a quiet mode's limit was that low before
+        self.assertEqual(said(base={}), "gpu_power")
+        self.assertEqual(rules.limiter(run(**dict(hot, gpu_c=70), held={"swtherm": 0.9}), FACTS, before)[0], "gpu_power")
+        self.assertEqual(rules.limiter(run(**hot, held={"swtherm": 0.9, "power": 0.9}), FACTS, before)[0], "gpu_power")     # may be only a copy
+
+    def test_a_limit_that_has_just_been_raised(self):
+        up = lambda i: 80.0 if i < 20 else 130.0        # the card uses all it may, before and after
+        w = run(25, held={"power": 0.9}, gpu_lim=up, gpu_w=lambda i: 0.97 * up(i) if i != 20 else 90.0)
+        self.assertEqual(code(w), "gpu_power")
+
+    def test_small_cards_spill_before_they_are_full(self):
+        spill = lambda total, part, more: code(run(vram=part * total * rules.GB, vram_total=total * rules.GB, g={"shared": 3e8 + more}), base={"shared": 3e8})
+        self.assertEqual((spill(8, .925, 2e9), spill(6, .89, 1.2e9)), ("vram", "vram"))
+        for total, part, more in ((8, .925, 4e8), (8, .8, 2e9), (16, .925, 2e9)):
+            self.assertNotEqual(spill(total, part, more), "vram", (total, part, more))
+        full = run(vram=15.5e9, vram_total=16e9, g={"shared": 2e9})
+        self.assertEqual(rules.limiter(full, FACTS, {"shared": 2e9}), ("vram", "medium"))   # nothing has grown: only probably
+
+    def test_reading_back_memory_by_the_size_of_the_pc(self):
+        for total, free, slow in ((64, 3.0, False), (64, 1.2, True), (32, 1.4, True), (16, .7, True), (16, 1.2, False), (8, .55, True)):
+            w = run(ram_total=total * rules.GB, ram_free=free * rules.GB, pages_in=3000)
+            self.assertEqual(code(w) == "paging", slow, (total, free))
+
+    def test_a_laptops_own_chip_passes_the_picture_on(self):
+        chip = lambda card, own: code(run(gpu=card, g={"gpu": card, "igpu": own, "thread": 0.3}))
+        self.assertNotEqual(chip(4, 32), "wrong_gpu")
+        self.assertEqual((chip(6, 90), chip(0, 60)), ("wrong_gpu", "wrong_gpu"))
+
+    def test_a_boosting_processor_is_not_capped(self):
+        busy = dict(gpu=97, cpu=45.0, cpu_limit=99, cpu_base=2900, mode=None)
+        self.assertNotIn("cpu_capped", rules.contributors(run(15, cpu_top=4500, **busy), FACTS, {}, "gpu_full"))
+        self.assertIn("cpu_capped", rules.contributors(run(15, cpu_top=2900, **busy), FACTS, {}, "gpu_full"))
+
+    def test_amds_driver_gives_no_reason(self):
+        text = rules.explain("gpu_full", run(gpu=98, gpu_w=30.0, gpu_lim=None, gpu_c=99), dict(FACTS, gpu_source="adlx"))["detail"]
+        self.assertNotIn("nothing is holding it back", text)
+        self.assertIn("30 W, 99 °C", text)
+
+    def test_on_battery(self):
+        w = run(9, gpu_w=115.0, cpu_w=42.0) + run(1, 109, ac=False, gpu_w=31.0, cpu_w=14.0, gpu_lim=45.0)
+        self.assertIn("(now 31 W and 14 W)", rules.explain("battery", w, FACTS)["detail"])
+        low = run(15, ac=False, gpu_lim=45.0)
+        self.assertEqual({"low_budget", "budget_cut"} & set(rules.contributors(low, FACTS, {"gpu_lim": 130.0}, "battery")), set())
+
+    def test_the_check_and_the_verdict_agree(self):
+        titles = lambda **kw: [i["title"] for i in rules.precheck(run(15, game=False, **kw), FACTS)["items"]]
+        slowed = "Processor is being slowed down"
+        self.assertNotIn(slowed, titles(zone_reason=2))
+        self.assertNotIn(slowed, titles(zone_reason=lambda i: int(i == 12)))
+        self.assertIn(slowed, titles(zone_reason=1))
+        gone = titles(eco=True, gpu=lambda i: 3 if i < 10 else None)                        # switched off a moment ago
+        self.assertIn("Graphics card switched off", gone)
+        self.assertNotIn("Graphics card is free", gone)
+        idle = rules.precheck(run(15, game=False, boost=0, cpu_top=1200), FACTS)["items"]
+        self.assertNotIn("fastest core", " ".join(i["detail"] for i in idle))               # it has nothing to do
+        full = rules.precheck(run(15, game=False, vram=16.5e9, vram_total=16e9), FACTS)["items"]
+        self.assertNotIn("Leaves -", " ".join(i["detail"] for i in full))
 
     def test_what_cant_be_read_is_not_called_zero(self):
         chip = dict(gpu_w=None, gpu_lim=None, gpu_c=None, gpu_mhz=None, gpu_target=None, vram=None, vram_total=None, mode=None)

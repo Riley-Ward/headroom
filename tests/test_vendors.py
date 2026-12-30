@@ -195,7 +195,7 @@ class AmdVtableMock(unittest.TestCase):
         self.assertFalse(vendors.AmdGpu.broken)         # only missing: the driver may still be installed later
         self.assertEqual([vendors.AmdGpu(loader=Lib).ok for _ in range(3)], [False] * 3)
         self.assertEqual((Lib.tried, vendors.AmdGpu.broken), (1, True))
-        with unittest.mock.patch.object(vendors.C, "CDLL", lambda name: Lib()):
+        with unittest.mock.patch.object(vendors.C, "CDLL", lambda name, **how: Lib()):
             self.assertEqual([vendors.IntelGpu().ok for _ in range(3)], [False] * 3)
         self.assertEqual((Lib.tried, vendors.IntelGpu.broken), (2, True))
 
@@ -287,7 +287,7 @@ class _FakeCtl:
 class IntelFake(unittest.TestCase):
     def card(self, **kw):
         lib, real = _FakeCtl(**kw), vendors.C.CDLL
-        vendors.C.CDLL = lambda name: lib
+        vendors.C.CDLL = lambda name, **how: lib
         try:
             g = vendors.IntelGpu()
         finally:
@@ -325,11 +325,92 @@ class IntelFake(unittest.TestCase):
         self.assertEqual((self.card()[0].integrated, self.card(integrated=True)[0].integrated), (False, True))
         self.assertEqual(self.card()[0].driver, "32.0.101.6868")
 
+    def test_the_heat_limit_is_the_chips_own(self):
+        class Two(_FakeCtl):                            # first all sensors together, then the chip's
+            def ctlEnumTemperatureSensors(self, _, count, out):
+                self._at(count, C.c_uint32).value = 2
+                if out is not None:
+                    out[0], out[1] = 7, 8
+                return 0
+
+            def ctlTemperatureGetProperties(self, h, p):
+                d = self._at(p, vendors._CtlTempProps)
+                d.type, d.maxTemperature = (0, 110.0) if h.value == 7 else (vendors._CTL_TEMP_SENSORS_GPU, 95.0)
+                return 0
+        with unittest.mock.patch.object(vendors.C, "CDLL", lambda name, **how: Two()):
+            self.assertEqual(vendors.IntelGpu().temp_target, 95)
+
     def test_a_crash_in_the_driver_ends_it_quietly(self):
         g, _ = self.card()
         g.lib.ctlPowerTelemetryGet = AmdVtableMock.boom
         self.assertEqual((g.read(), g.ok, g.read()), ({}, False, {}))
         self.assertFalse(vendors.IntelGpu().ok)
+
+
+class _FakeNvml:
+    """nvml.dll with one card. `without` names functions it lacks, `crash` those that crash."""
+
+    def __init__(self, without=(), crash=()):
+        self.without, self.crash, self.said = without, crash, []
+
+    def __getattr__(self, name):
+        if name in self.without or not name.startswith("nvml"):
+            raise AttributeError(name)
+
+        def call(*a):
+            self.said.append(name)
+            if name in self.crash:
+                raise OSError("access violation")
+            if name == "nvmlDeviceGetName":
+                a[1].value = b"NVIDIA GeForce RTX 5080 Laptop GPU"
+            elif name == "nvmlDeviceGetUtilizationRates":
+                a[1][0] = 42
+            elif name == "nvmlDeviceGetCurrentClocksThrottleReasons":
+                C.cast(a[1], C.POINTER(C.c_ulonglong))[0] = winapi.R_POWER
+            return 0
+        return call
+
+
+class NvidiaFake(unittest.TestCase):
+    def card(self, **kw):
+        self.addCleanup(setattr, winapi.Nvidia, "broken", False)
+        lib = _FakeNvml(**kw)
+        with unittest.mock.patch.object(winapi.C, "WinDLL", lambda name, **how: lib):
+            return winapi.Nvidia(), lib
+
+    def test_an_old_driver_still_reads(self):
+        g, _ = self.card(without=("nvmlDeviceGetFieldValues", "nvmlDeviceGetCurrentClocksEventReasons", "nvmlSystemGetDriverVersion"))
+        x = g.read()
+        self.assertEqual((x["gpu"], x["held"], x["reasons"], g.name, g.driver), (42, {}, winapi.R_POWER, "RTX 5080 Laptop GPU", ""))
+
+    def test_a_crash_in_the_driver_ends_it_quietly(self):
+        g, lib = self.card()
+        lib.crash = ("nvmlDeviceGetMemoryInfo",)
+        self.assertEqual((g.read(), g.ok, g.read()), ({}, False, {}))
+        g.close()
+        self.assertNotIn("nvmlShutdown", lib.said)      # what has crashed is left alone
+        self.assertFalse(self.card()[0].ok)             # and not started again
+        winapi.Nvidia.broken = False
+        g, lib = self.card(crash=("nvmlDeviceGetName",))
+        self.assertEqual((g.ok, winapi.Nvidia.broken), (False, True))
+
+    def test_half_a_library_ends_it_quietly(self):
+        g, _ = self.card(without=("nvmlDeviceGetMemoryInfo",))
+        self.assertEqual((g.read(), g.ok, g.read()), ({}, False, {}))
+
+    def test_what_was_started_is_ended(self):
+        g, lib = self.card(without=("nvmlDeviceGetName",))
+        self.assertEqual((g.ok, winapi.Nvidia.broken, lib.said[-1]), (False, False, "nvmlShutdown"))
+        g, lib = self.card(crash=("nvmlShutdown",))
+        g.close()                                       # must not raise: the search for the card comes after it
+        self.assertFalse(g.ok)
+
+    def test_libraries_come_from_windows_own_folder(self):
+        seen = []
+        with unittest.mock.patch.object(winapi.C, "WinDLL", lambda name, **how: seen.append((name, how)) or _FakeNvml()):
+            winapi.Nvidia()
+        self.assertEqual(seen, [("nvml.dll", {"winmode": 0x800})])
+        self.assertTrue(winapi.system("pdh").PdhOpenQueryW)
 
 
 if __name__ == "__main__":

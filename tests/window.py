@@ -44,6 +44,9 @@ folder = tempfile.mkdtemp()
 os.startfile = opened.append
 a = ui.App(folder, start=False)
 a.root.report_callback_exception = lambda *e: faults.append(e)
+copied = []                                             # the clipboard belongs to whoever runs this
+a.root.clipboard_clear, a.root.clipboard_append = copied.clear, copied.append
+PAGES = [p for p, _ in ui.PAGES] + ["share"]
 facts = dict(FACTS, ghelper=MODES)
 
 
@@ -97,7 +100,7 @@ def look_everywhere(state):
         a.show(page)
         settle()
 
-    for page, _ in ui.PAGES:
+    for page in PAGES:
         show(page)
         check(state, page)
         for view in (a.head, a.body):
@@ -158,15 +161,15 @@ def draw():
         for dots in (96, 144):
             a.dots = lambda n=dots: n
             a.rescale()
-            for wide in (560, 610, 660, 720, 780, 853, 900, 960, 1010, 1060, 1200, 1900, 2560):
-                a.root.geometry("%dx%d" % (wide * dots / 96, 700 * dots / 96))
-                for page, _ in ui.PAGES:
+            for wide, high in [(560, 440), (1060, 440)] + [(x, 700) for x in (560, 610, 660, 720, 780, 853, 900, 960, 1010, 1060, 1200, 1900, 2560)]:
+                a.root.geometry("%dx%d" % (wide * dots / 96, high * dots / 96))
+                for page in PAGES:
                     for a.below in ("recent", "also", "before") if page == "now" and state == "game" and wide in (560, 853, 1060) else ("recent",):
                         if page == "reports" and wide == 2560:
                             a._sort_reports("fps")
                         a.show(page)
                         settle()
-                        check(state, page, a.below, wide, dots)
+                        check(state, page, a.below, wide, high, dots)
                         if page == "programs":
                             point(a.body, next(x[4] for x in a.body.hits if x[4].startswith("app ")))
                             check(state, page, "pointing at the first", wide, dots)
@@ -271,6 +274,7 @@ def act():
             settle()
             expect(not a.sure_report, "first report delete click survived leaving")
     point(a.body, rdel, "<Button-1>")
+    settle()
     expect(not os.path.exists(rep) and not os.path.exists(rep[:-5] + ".json") and not os.path.exists(rep[:-5] + ".jsonl.gz"),
            "two clicks didn't delete the report and its sidecars")
 
@@ -307,6 +311,82 @@ def act():
     feed(run(8, 540, apps=APPS, g={"pid": 9004, "name": "Game C", "fg": False, "fps": None}))
     expect("Just before" in say() and "In use now" not in say(), "old numbers are shown as those of now")
     feed(run(4, 550, game=False))
+
+    a.show("settings")                                  # the hardware report: all of it on the page before any of it is copied
+    settle()
+    point(a.body, "share", "<Button-1>")
+    page = say()
+    expect(a.page == "share" and not copied, "the report was copied before it was read")
+    point(a.body, "share copy", "<Button-1>")
+    expect(copied and all(v in page and v in copied[0] for _, rows in a.shared for row in rows for v in row), "copied isn't what was shown")
+    feed(run(1, 560, game=False, cpu=77.0))
+    point(a.body, "share copy", "<Button-1>")
+    expect("77%" not in say() + copied[0], "the report changed while it was being read")
+    point(a.body, "share form", "<Button-1>")
+    expect(opened[-1] == "https://github.com/Riley-Ward/headroom/issues/new?template=hardware.yml", "the form's link has something in it")
+    a._escape(None)
+    settle()
+    expect(a.page == "settings", "Escape doesn't lead back from the hardware report")
+    a.show("share")
+    settle()
+    a.root.event_generate("<Control-Tab>")              # its tab is Settings, so the next one is the first
+    settle()
+    expect(a.page == ui.PAGES[0][0], "the keyboard is stuck on the hardware report")
+
+    for n in range(2):
+        feed(run(90, 700 + 100 * n, apps=APPS, g={"pid": 9100 + n, "name": "By key %d" % n}))
+        feed(run(4, 790 + 100 * n, game=False))
+    a.show("reports")                                   # the same by keyboard
+    settle()
+    first, second = [s["report"] for s in a.rows[:2]]
+    a._delete(None)
+    expect(not a.sure_report, "Delete does something without a chosen report")
+    a.focused, hits, a.body.hits = "open " + first, a.body.hits, []             # chosen, but not on the page yet
+    a._delete(None)
+    a.focused, a.body.hits = None, hits
+    expect(not a.sure_report, "Delete works on a row that isn't on the page")
+    while a.focused != "open " + first:
+        a._focus(1)
+    a._delete(None)
+    settle()
+    expect(a.sure_report == first and os.path.exists(first) and ("Click again" in say() or "Again?" in say()), "one key deleted a report")
+    a._escape(None)
+    settle()
+    expect(not a.sure_report and a.page == "reports", "Escape doesn't take it back")
+    while a.focused != "open " + first:
+        a._focus(1)
+    a._delete(None)
+    settle()
+    a._delete(None)
+    settle()
+    expect(not os.path.exists(first) and os.path.exists(second), "the key deleted the wrong thing")
+    expect(a.focused == "open " + second, "the keyboard lost its place")
+    a._delete(None)
+    a._delete(None)
+    a._escape(None)
+    rows, a.rows = a.rows, [dict(a.rows[0], report="x%d.html" % n) for n in range(ui.MOST + 5)]
+    a.later()
+    settle()
+    expect("%d saved games, %d shown" % (ui.MOST + 5, ui.MOST) in say(), "reports are left out without a word")
+    a.rows = rows
+
+    a.config.d["always"] = ["known%02d" % n for n in range(15)]
+    a.show("programs")
+    settle()
+    expect("3 more in Settings" in say(), "corrections are left out without a word")
+    a.config.d["always"] = []
+
+    def broken(*_):
+        raise OSError("GDI+ made no picture")
+    works, ui.ink.picture = ui.ink.picture, broken      # the chart without GDI+
+    feed(run(90, 1000, apps=APPS, g={"pid": 9200, "name": "Plain"}))
+    a.show("now")
+    settle()
+    lines = [i for i in a.body.find_all() if a.body.type(i) == "line"]
+    expect(a.drawn[1] is None and len(lines) >= 4, "no chart without GDI+")
+    check("plain chart")
+    ui.ink.picture = works
+    feed(run(4, 1090, game=False))
 
     a.root.report_callback_exception = a._fault         # a failing page leaves a trace, but only one
     a.draw_settings = lambda *_: 1 / 0

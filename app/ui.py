@@ -10,8 +10,9 @@ import tkinter.font as tkfont
 import traceback
 import winreg
 
-from . import __version__, compare, games, ink, look, probe, report, rules, sampler, session, winapi
+from . import HOME, __version__, compare, games, ink, look, probe, report, rules, sampler, session, winapi
 
+dwmapi = winapi.system("dwmapi")
 EDGE = 28               # least space left and right of a page
 WIDEST = 2160           # a page gets no wider than the report: centred with balanced margins on 2560x1440
 PAGES = (("now", "Now"), ("programs", "Programs"), ("reports", "Reports"), ("settings", "Settings"))
@@ -21,6 +22,7 @@ METRICS = (             # name, share of the width, unit, fixed top, [(label, co
     ("Temperature", 1.1, " °C", None, [("Card", "gpu", "gpu_c", False), ("Processor", "cpu", "cpu_c", False)], None),
     ("Load", 1, "%", 100, [("Card", "gpu", "gpu", False), ("Processor", "cpu", "cpu", False)], None))
 SPAN = 300              # seconds the chart shows
+MOST = 200              # reports in the list; all of them are in the folder
 COLUMNS = (("cpu", "Processor"), ("gpu", "Graphics card"), ("vram", "Video memory"), ("ram", "Memory"), ("io", "Reads and writes"))
 
 
@@ -29,12 +31,13 @@ class Config:
         self.path, self.d = path, {}
         try:
             with open(path, encoding="utf-8") as f:
-                self.d.update(json.load(f))
-        except (OSError, ValueError, TypeError):
+                found = json.load(f)
+            self.d = found if isinstance(found, dict) else {}
+        except (OSError, ValueError):
             pass
         for k in ("never", "always"):
-            if not isinstance(self.d.get(k), list):
-                self.d[k] = []
+            names = self.d.get(k)
+            self.d[k] = [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
         if self.d.get("theme") not in ("light", "dark"):
             self.d["theme"] = "windows"
         if "geo" in self.d and (not isinstance(self.d["geo"], str) or not re.match(r"^\d+x\d+[+-]-?\d+[+-]-?\d+$", self.d["geo"])):
@@ -43,11 +46,18 @@ class Config:
             self.d.pop("max", None)
 
     def save(self):
-        """Returns what went wrong, or ""."""
+        """Returns what went wrong, or "". The old file stays until the new one is complete."""
+        new = self.path + ".new"
         try:
-            with open(self.path, "w", encoding="utf-8") as f:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            with open(new, "w", encoding="utf-8") as f:
                 json.dump(self.d, f, indent=1)
+            os.replace(new, self.path)
         except OSError as e:
+            try:
+                os.remove(new)
+            except OSError:
+                pass
             return "Your choice holds until Headroom closes; it could not be saved: %s" % (e.strerror or e)
         return ""
 
@@ -201,8 +211,9 @@ class App:
         self.ui = self.layout(1060)
         self._head_h = self.ui["head_h"]
         self.page, self.below, self.metric, self.order, self.order_names = "now", "recent", 0, "cpu", []
-        self.metric_auto, self.report_order, self.records_info, self.copied_at, self.probe_copied_at = True, "started", None, 0.0, 0.0
+        self.metric_auto, self.report_order, self.records_info, self.copied_at, self.shared_at = True, "started", None, 0.0, 0.0
         self.compare_mode, self.picked, self.compared = False, [], False
+        self.shared = None                              # the hardware report on the page: only this is ever copied
         self.comparisons = os.path.join(folder, "comparisons")
         self.rows, self.colors, self.focused, self.waiting, self.fonts, self.drawn = [], {}, None, False, {}, (None, None)
         self.root = r = tk.Tk()
@@ -318,7 +329,7 @@ class App:
         try:
             w = C.c_void_p(int(self.root.wm_frame(), 16))
             for what, value in ((20, int(dark)), (35, ref(colors["ground"])), (36, ref(colors["ink"]))):
-                C.windll.dwmapi.DwmSetWindowAttribute(w, what, C.byref(C.c_int(value)), 4)
+                dwmapi.DwmSetWindowAttribute(w, what, C.byref(C.c_int(value)), 4)
         except (OSError, ValueError):
             pass
         return True
@@ -365,20 +376,27 @@ class App:
             r.bind(key, lambda e, n=n: self._scroll(n))
         for i, p in enumerate(names):
             r.bind("<Control-Key-%d>" % (i + 1), lambda e, p=p: self.show(p))
-        r.bind("<Control-Tab>", lambda e: self.show(names[(names.index(self.page) + 1) % len(names)]))
-        r.bind("<Control-Shift-Tab>", lambda e: self.show(names[names.index(self.page) - 1]))
+        r.bind("<Control-Tab>", lambda e: self.show(names[(names.index(self._tab()) + 1) % len(names)]))
+        r.bind("<Control-Shift-Tab>", lambda e: self.show(names[names.index(self._tab()) - 1]))
         r.bind("<Tab>", lambda e: self._focus(1))
         r.bind("<Shift-Tab>", lambda e: self._focus(-1))
         r.bind("<Escape>", self._escape)
         r.bind("<F5>", self._refresh)
         r.bind("<Return>", self._press)
         r.bind("<space>", self._press)
+        r.bind("<Delete>", self._delete)
+
+    def _tab(self):
+        """The hardware report is a page of its own, reached from Settings."""
+        return "settings" if self.page == "share" else self.page
 
     def _escape(self, e):
         if self.focused or self.sure or self.sure_report or self.compare_mode:
             self.focused = self.sure = self.sure_report = None
             self.compare_mode, self.picked = False, []
             self.later()
+        elif self.page == "share":
+            self.show("settings")
 
     def _refresh(self, e):
         if self.page == "reports":
@@ -386,6 +404,9 @@ class App:
             self.later()
         elif self.page == "settings":
             self.records_info = self._scan_records()
+            self.later()
+        elif self.page == "share":
+            self.shared = None
             self.later()
 
     def _scroll(self, n):
@@ -417,6 +438,17 @@ class App:
             spot[6]()
             self.later()
 
+    def _delete(self, e):
+        """The key, on the chosen report. Like the link, it asks once more first."""
+        s = next((s for s in self.rows if self.focused == "open " + s["report"]), None)
+        keys = [h[4] for h in self.body.hits if h[4].startswith("open ")]
+        if s and self.focused in keys and self.page == "reports" and not self.compare_mode:
+            at = keys.index(self.focused)
+            self._delete_report(s)
+            if s["report"] not in [x["report"] for x in self.rows]:
+                self.focused = (keys[at + 1:] + keys[:at][::-1] + [None])[0]        # the next one, else the one before
+            self.later()
+
     # ---- refreshing
 
     def show(self, page):
@@ -426,6 +458,8 @@ class App:
             self.rows = session.sessions(self.records)
         elif page == "settings":
             self.records_info = self._scan_records()
+        elif page == "share":
+            self.shared = None
         self.order_names = []
         self.body.yview_moveto(0)
         self.later()
@@ -748,7 +782,7 @@ class App:
         bottom = m["head_h"] - 1
         tab_y = round((bottom - m["body"] * 1.38) / 2)
         stat_y = round((bottom - m["sm"] * 1.38) / 2)
-        end = self.tabs(c, edge, tab_y, PAGES, self.page, self.show, bottom)
+        end = self.tabs(c, edge, tab_y, PAGES, self._tab(), self.show, bottom)
         c.rule(0, w, bottom)
         v = self.tracker.view
         s = v["sample"] or {}
@@ -1109,8 +1143,16 @@ class App:
             trace(key, own, self.colors[color], line_w, None)
         key = self.metric, W, H, end, len(ss), self.colors["ground"], self.scale, grid_n
         if key != self.drawn[0]:                        # the pointer moves far more often than the readings change
-            self.drawn = key, tk.PhotoImage(master=self.root, data=ink.picture(W, H, self.colors["ground"], paths)[1], format="ppm")
-        c.create_image(px(left), px(t) - pad, image=self.drawn[1], anchor="nw")
+            try:
+                self.drawn = key, tk.PhotoImage(master=self.root, data=ink.picture(W, H, self.colors["ground"], paths)[1], format="ppm")
+            except OSError:
+                self.drawn = key, None
+        if self.drawn[1]:
+            c.create_image(px(left), px(t) - pad, image=self.drawn[1], anchor="nw")
+        else:                                           # jagged lines are better than no page
+            for color, width, dash, run in paths:
+                if len(run) > 1:
+                    c.create_line([(px(left) + x, px(t) - pad + y) for x, y in run], fill=color, width=width, dash=tuple(map(round, dash or ())))
         if not every:
             c.text(left + 14, t + 12, "This can't be read on this PC." if self.metric else "The frame rate can't be read. It can be only while the game fills the screen.",
                    fs, "soft", width=right - left - 28)
@@ -1169,6 +1211,26 @@ class App:
                     if mend - lx > self.wide(mname, xs) + 10:
                         c.text(lx, y + high + 8, mname, xs, "soft")
         return leg_y + xs + 8
+
+    def corrections(self, c, x, y, w, known, most=12):
+        """What the user has said about programs: [(name, what)]."""
+        fs, sm = self.ui["body"], self.ui["sm"]
+        if not known:
+            return y
+        y += 18
+        c.rule(x, x + w, y)
+        y = c.text(x, y + 20, "Your corrections", fs, bold=True) + 10
+        fx = x + w - self.wide("Forget", sm) - 8
+        for n, what in known[:most]:
+            txt = self.fit(n, max(60, fx - x - 14 - self.wide(what, sm)), sm)
+            c.text(x, y, txt, sm)
+            c.text(x + self.wide(txt, sm) + 6, y, what, sm, "soft")
+            hot = c.hit(fx - 4, y - 4, x + w, y + sm + 8, "pforget " + n, lambda n=n: self._forget(n))
+            c.text(x + w, y, "Forget", sm, "ink" if hot else "soft", right=True)
+            y += sm + 14
+        if len(known) > most:
+            y = c.text(x, y, "%d more in Settings" % (len(known) - most), sm, "soft") + 14
+        return y
 
     def draw_programs(self, c, y, w, h):
         m, v, edge = self.ui, self.tracker.view, self.edge
@@ -1256,37 +1318,13 @@ class App:
             ry += 18
             c.rule(rail_x, rail_x + rail_w, ry)
             ry = self.specs(c, rail_x, ry + 20, rail_w, "Background total", bg_rows)
-            if known:
-                ry += 18
-                c.rule(rail_x, rail_x + rail_w, ry)
-                ry = c.text(rail_x, ry + 20, "Your corrections", fs, bold=True) + 10
-                fw = self.wide("Forget", sm) + 8
-                fx = rail_x + rail_w - fw
-                for n, what in known[:12]:
-                    txt = self.fit(n, max(60, fx - rail_x - 14 - self.wide(what, sm)), sm)
-                    c.text(rail_x, ry, txt, sm)
-                    c.text(rail_x + self.wide(txt, sm) + 6, ry, what, sm, "soft")
-                    hot_f = c.hit(fx - 4, ry - 4, rail_x + rail_w, ry + sm + 8, "pforget " + n, lambda n=n: self._forget(n))
-                    c.text(rail_x + rail_w, ry, "Forget", sm, "ink" if hot_f else "soft", right=True)
-                    ry += sm + 14
+            ry = self.corrections(c, rail_x, ry, rail_w, known)
             bottom = max(ly, ry)
             c.vrule(edge + tw + gap // 2, y, bottom)
             return bottom
         ly += 22
         ly = self.specs(c, edge, ly, tw, "Background total", bg_rows)
-        if known:
-            ly += 18
-            c.rule(edge, edge + tw, ly)
-            ly = c.text(edge, ly + 20, "Your corrections", fs, bold=True) + 10
-            fw = self.wide("Forget", sm) + 8
-            fx = edge + tw - fw
-            for n, what in known[:12]:
-                txt = self.fit(n, max(60, fx - edge - 14 - self.wide(what, sm)), sm)
-                c.text(edge, ly, txt, sm)
-                c.text(edge + self.wide(txt, sm) + 6, ly, what, sm, "soft")
-                hot_f = c.hit(fx - 4, ly - 4, edge + tw, ly + sm + 8, "pforget " + n, lambda n=n: self._forget(n))
-                c.text(edge + tw, ly, "Forget", sm, "ink" if hot_f else "soft", right=True)
-                ly += sm + 14
+        ly = self.corrections(c, edge, ly, tw, known)
         return ly
 
     def _sort(self, key):
@@ -1379,7 +1417,8 @@ class App:
                 self.link(c, right - cancel_w - self.wide(old_txt, sm) - 22, y, old_txt,
                           lambda: self._start(self.comparisons, "The folder"), size=sm, key="compare folder")
         else:
-            summary = "%d saved game%s · click a row to open its report" % (total_n, "" if total_n == 1 else "s")
+            games_txt = "%d saved game%s" % (total_n, "" if total_n == 1 else "s") + (", %d shown" % MOST if total_n > MOST else "")
+            summary = games_txt + " · click a row to open its report"
             open_txt = "Open the folder"
             open_w = self.wide(open_txt, sm)
             cmp_txt = "Compare"
@@ -1388,7 +1427,7 @@ class App:
             if self.wide(summary, sm) + right_need + 32 < w:
                 c.text(edge, y, summary, sm, "soft")
             else:
-                c.text(edge, y, "%d saved game%s" % (total_n, "" if total_n == 1 else "s"), sm, "soft")
+                c.text(edge, y, games_txt, sm, "soft")
             self.link(c, right - open_w, y, open_txt, lambda: self._start(self.records, "The folder"), size=sm, key="reports folder")
             if cmp_w:
                 self.link(c, right - right_need, y, cmp_txt, self._toggle_compare, size=sm, key="compare toggle")
@@ -1404,7 +1443,7 @@ class App:
             "cpu_w": lambda s: -1 if s.get("cpu_w") is None else s["cpu_w"],
         }
         order = self.report_order if self.report_order in sort_key else "started"
-        rows = sorted(self.rows, key=sort_key[order], reverse=True)[:200]
+        rows = sorted(self.rows, key=sort_key[order], reverse=True)[:MOST]
         find_w = 450 if w >= 1650 else 380 if w >= 1280 else 330 if w >= 780 else 200
         limit, cols, space = right - find_w, [], 0
         col_gap = 50 if w >= 1650 else 38 if w >= 1280 else 28
@@ -1507,7 +1546,7 @@ class App:
             if x:
                 c.box(limit, y + sq_off, limit + sq, y + sq_off + sq, rules.part(x["code"]) or "mute")
                 c.text(right, y + text_off, report.share(x["share"]), fs, "soft", right=True)
-                c.text(limit + sq + 7, y + text_off, self.fit(rules.NAME.get(x["code"], x["title"]), right - limit - sq - 7 - share_pad, fs), fs)
+                c.text(limit + sq + 7, y + text_off, self.fit(x["title"], right - limit - sq - 7 - share_pad, fs), fs)
             else:
                 c.text(limit + sq + 7, y + text_off, "Too short to judge", fs, "soft")
             c.rule(edge, right, y + rep_h)
@@ -1582,7 +1621,6 @@ class App:
         ly += fs + 34
         s = self.tracker.view["sample"]
         facts = self.tracker.view.get("facts") or {}
-        probe_lbl = "Copied sensor check" if time.monotonic() - self.probe_copied_at < 2.0 else "Copy sensor check"
         sys_rows = self.system_rows(facts, s)
         about = "Headroom v%s only reads: it changes no setting, touches no game and sends nothing anywhere." % __version__ + (
             " It now uses %.1f%% of the processor itself." % (100 * s["own_cpu"] / s["cores"]) if s else "")
@@ -1590,7 +1628,7 @@ class App:
             c.rule(edge, edge + lw, ly)
             ly = section(ly + 24, "About")
             ly = c.text(at, ly, about, fs, "soft", width=min(620, edge + lw - at)) + 6
-            ly = self.link(c, at, ly, probe_lbl, lambda: self._copy_probe(facts, s), size=sm, key="copy probe") + 22
+            ly = self.contact(c, at, ly) + 22
             if sys_rows:
                 c.rule(edge, edge + lw, ly)
                 ly = self.specs(c, edge, ly + 20, lw, "This PC", sys_rows) + 18
@@ -1603,7 +1641,7 @@ class App:
         rail_x = edge + lw + gap
         ry = c.text(rail_x, y, "About", fs, bold=True) + 10
         ry = c.text(rail_x, ry, about, sm, "soft", width=rail_w) + 6
-        ry = self.link(c, rail_x, ry, probe_lbl, lambda: self._copy_probe(facts, s), size=sm, key="copy probe") + 16
+        ry = self.contact(c, rail_x, ry) + 16
         if sys_rows:
             c.rule(rail_x, rail_x + rail_w, ry)
             ry = self.specs(c, rail_x, ry + 20, rail_w, "This PC", sys_rows)
@@ -1617,13 +1655,54 @@ class App:
         c.vrule(edge + lw + gap // 2, y, bottom)
         return bottom + 8
 
-    def _copy_probe(self, facts, sample):
+    def contact(self, c, x, y):
+        sm = self.ui["sm"]
+        y = self.link(c, x, y, "Report a bug or suggest something", lambda: self._start(HOME + "/issues/new/choose", "GitHub"),
+                      size=sm, key="contact") + 8
+        return self.link(c, x, y, "Share your hardware info", lambda: self.show("share"), size=sm, key="share")
+
+    def draw_share(self, c, y, w, h):
+        """The hardware report, in full, before anyone decides to share it."""
+        m, edge = self.ui, self.edge
+        fs, sm, s = m["body"], m["sm"], self.tracker.view["sample"]
+        if self.shared is None and s:
+            self.shared = probe.lines(probe.report(self.tracker.view.get("facts"), s, self.loop and self.loop.sampler))
+        y = self.link(c, edge, y, "Back to Settings", lambda: self.show("settings"), size=sm, key="share back") + 20
+        y = c.text(edge, y, "Share your hardware info", fs, bold=True) + 8
+        y = c.text(edge, y, "This helps Headroom work on more laptops, most of all ones with AMD or Intel Arc graphics. Everything in the report is "
+                   "on this page. It leaves out your name, your files, and your programs and games.", fs, "soft", width=min(720, w)) + 8
+        y = c.text(edge, y, "Nothing has been sent, and Headroom won't send it. If you want to share it, copy it and paste it into the form. "
+                   "The form is on GitHub: it needs a free account, and anyone can read what you post.", fs, "soft", width=min(720, w)) + 8
+        if s and not s.get("game"):
+            y = c.text(edge, y, "It says the most while a game is open, because the graphics card is awake then.", fs, "soft", width=min(720, w)) + 8
+        y += 6
+        if self.shared is None:
+            return c.text(edge, y, "Taking the first reading…", fs, "soft")
+        x = edge
+        for text, fn, key in (("Copied" if time.monotonic() - self.shared_at < 2.0 else "Copy the report", self._copy_shared, "share copy"),
+                              ("Open the form", lambda: self._start(HOME + "/issues/new?template=hardware.yml", "GitHub"), "share form"),
+                              ("Read again", lambda: self.show("share"), "share again")):
+            end = self.link(c, x, y, text, fn, size=fs, key=key)
+            x += self.wide("Copy the report" if key == "share copy" else text, fs) + 26
+        y = end + 22
+        c.rule(edge, edge + w, y)
+        y += 20
+        two = w >= 900
+        gap = m["gap"] if two else 0
+        cw = (w - gap) / 2 if two else w
+        ends = [y, y]
+        for i, (title, rows) in enumerate(self.shared):
+            side = i // 2 if two else 0
+            ends[side] = self.specs(c, edge + side * (cw + gap), ends[side], cw, title, rows) + 18
+        return max(ends)
+
+    def _copy_shared(self):
         try:
             self.root.clipboard_clear()
-            self.root.clipboard_append(json.dumps(probe.report(facts, sample, self.loop and self.loop.sampler), indent=2))
-            self.probe_copied_at = time.monotonic()
+            self.root.clipboard_append(probe.text(self.shared))
+            self.shared_at = time.monotonic()
         except tk.TclError:
-            self.oops = "The sensor check could not be copied to the clipboard."
+            self.oops = "The report could not be copied to the clipboard."
 
     def _copy_records(self):
         try:

@@ -141,6 +141,50 @@ class Sampler(unittest.TestCase):
         self.assertEqual([self.second_later(s)["game"]["fps"] is None for _ in range(2)], [True, False])
         self.assertFalse(self.play(True, 21)[2]["game"]["fg"])
 
+    def test_a_touch_of_the_card_does_not_hide_load_elsewhere(self):
+        s, _, _ = self.play(True)
+        asked = []
+        s.finder.find = lambda *a: asked.append(a)
+        chip, card = (0, 9), LUID
+        s.pdh.read = lambda: {"gpu_engine": [(engine(12, "3D", chip), 95.0), (engine(12, "3D", card), 0.1), (engine(13, "3D", card), 7.0)],
+                              "gpu_mem": [(engine(12, "x", chip), 1e8), (engine(12, "x", card), 2e7)],
+                              "gpu_shared": [(engine(12, "x", chip), 7e8), (engine(12, "x", card), 5e8)]}
+        self.second_later(s)
+        self.assertEqual(asked[0][1], {12: 95.0, 13: 7.0})
+        self.assertEqual(asked[0][6], {12: 1e8 + 2e7 + 7e8})            # a real card's shared memory is not its own
+        s.nv, s.built_in, s.nv_luid = Off(), True, chip                 # the built-in graphics are all there is
+        self.assertEqual(s._memory_by_pid(s.pdh.read())[12], 1e8 + 7e8 + 2e7 + 5e8)
+
+    def test_more_than_64_threads(self):
+        s, _, _ = self.play(True)
+        real, s.cores, idle = winapi.processes, 128, [0]
+
+        def procs(t=None):                              # 32 of the 128 threads are busy
+            idle[0] += int(96 * 1e7)
+            return {**real(t), 0: winapi.Proc(0, "Idle", idle[0], 0, 0, 0, None)}
+        self.patch(processes=procs, cpu_times=lambda: (0, idle[0]))
+        self.second_later(s)
+        self.assertAlmostEqual(self.second_later(s)["cpu"], 25, delta=0.5)
+
+    def test_of_two_nvidia_cards_the_one_that_is_read(self):
+        other = {"name": "NVIDIA GeForce RTX 2060", "vendor": 0x10DE, "vram": 6 * 2 ** 30, "luid": (0, 7), "soft": False}
+        mine = dict(self.RTX, name="NVIDIA GeForce RTX")                # the library calls it "RTX"
+        for cards in ([other, mine], [mine, other]):
+            self.assertEqual(self.laptop(cards, nvidia=Card)[0].nv_luid, LUID)
+        self.assertEqual(self.laptop([other], nvidia=Card)[0].nv_luid, (0, 7))      # named otherwise, but the only one
+
+    def test_what_windows_does_not_say_is_unknown(self):
+        self.patch(kernel32=mock.Mock(GetSystemPowerStatus=lambda p: 0))
+        x = winapi.power()
+        self.assertEqual((x["ac"], x["batt"], x["saver"]), (True, None, False))
+        self.patch(user32=mock.Mock(EnumDisplaySettingsW=lambda device, i, p: i == -1))
+        self.assertIsNone(winapi.refresh("x"))          # a remote screen at "0 Hz" isn't one below its top rate
+
+    def test_a_screen_that_moved_is_looked_up_again(self):
+        f, opened = winapi.FrameCounter(), []
+        self.patch(gdi32=mock.Mock(D3DKMTOpenAdapterFromGdiDisplayName=lambda p: opened.append(1) or 0, D3DKMTQueryStatistics=lambda b: 1))
+        self.assertEqual([f.count("S"), f.count("S"), len(opened)], [None, None, 2])
+
     def test_a_card_switched_on_later_is_found(self):
         self.addCleanup(setattr, vendors, "AmdGpu", vendors.AmdGpu)
         self.addCleanup(setattr, vendors, "IntelGpu", vendors.IntelGpu)
