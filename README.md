@@ -1,8 +1,10 @@
 # Headroom
 
-Headroom is a small Windows program that tells you what's keeping a game from running faster on your laptop.
+Headroom is a small Windows program that shows you what's limiting your laptop's performance in games, so you don't have to guess.
 
-Task Manager can show you that your graphics card is only half busy. It can't tell you what the card is waiting for, and that's the part I wanted to know. In one of my Overwatch sessions it turned out to be a single processor core, for about 90% of the time I played, while the graphics card sat at 46%. I could have kept turning the resolution down and gotten nothing for it.
+I made it because I was annoyed. Getting good fps in Overwatch meant tweaking things in [G-Helper](https://github.com/seerge/g-helper), like CPU boost and the power limits, and basically guessing and checking: change something, play a bit, see if it helped, try something else. I just wanted to see what was actually holding my laptop back.
+
+In one of my sessions, it turned out to be a single processor core. That was the limit for about 90% of the time I played, while the graphics card sat at 46% and wasn't even using all the power it was allowed. So giving the card a higher power limit wouldn't have done anything. CPU boost was the setting worth looking at.
 
 It started as something just for my own laptop, and I've since cleaned it up so it should be useful on other people's too.
 
@@ -79,9 +81,9 @@ The AMD and Arc support is based on what those companies publish about their dri
 
 ### If you use G-Helper
 
-I use [G-Helper](https://github.com/seerge/g-helper) on my ASUS laptop, so Headroom knows about it. It reads G-Helper's settings file, which lets it tell you when a mode is slowing your game down and which of your other modes would do better. It never changes anything in there, and everything else works fine without G-Helper.
+G-Helper is a control app for ASUS laptops, and since tweaking it is what got me started on this, Headroom knows about it. It reads G-Helper's settings file, so it can tell you when a mode is slowing your game down and which of your other modes would do better. It never changes anything in there, and everything else works fine without G-Helper.
 
-Here's an example from that same Overwatch session. My Balanced mode has processor boost turned off, and the slowest moments were around 128 fps. After I switched to Turbo, which has boost on, they were around 182. The processor also went from 84 to 99 °C, so it isn't a free win. It wasn't the same scene both times either, so don't take the exact numbers too seriously.
+That same Overwatch session shows what CPU boost can do. My Balanced mode has it turned off, and the slowest moments were around 128 fps. After I switched to Turbo, which has it on, they were around 182. The processor also went from 84 to 99 °C, so it isn't a free win. Turbo also changes more than just boost, and it wasn't the same scene both times, so don't take the exact numbers too seriously.
 
 ## Good to know
 
