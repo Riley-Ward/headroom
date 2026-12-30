@@ -1,0 +1,137 @@
+"""Tests for anonymized sensor capability summary, probe snapshot, version, and frozen path handling."""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import app as headroom_pkg
+from app import probe
+from tests.fake import FACTS, app, sample
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+class Probe(unittest.TestCase):
+    def test_capabilities_full_nvidia(self):
+        f = dict(FACTS, gpu_driver="581.08", ghelper=[{"name": "Balanced", "cpu_w": None, "gpu_w": 130, "boost": 0}])
+        caps = dict(probe.capabilities(f, sample(0)))
+        self.assertIn("NVML (581.08)", caps["GPU load"])
+        self.assertEqual(caps["GPU power"], "Yes")
+        self.assertEqual(caps["CPU power"], "Yes")
+        self.assertEqual(caps["CPU temp"], "Motherboard zone only")
+        self.assertEqual(caps["Mode reader"], "G-Helper")
+
+    def test_capabilities_missing_sensors_amd_or_intel_gpu(self):
+        bare_s = sample(0, gpu=None, gpu_w=None, gpu_lim=None, gpu_c=None, gpu_mhz=None, vram=None, vram_total=None,
+                        cpu_w=None, cpu_c=None, boost=None)
+        caps = dict(probe.capabilities(dict(FACTS, gpu_name="", ghelper=None), bare_s))
+        self.assertIn("Unavailable", caps["GPU load"])
+        self.assertEqual(caps["GPU power"], "Unavailable")
+        self.assertIn("Energy Meter", caps["CPU power"])
+        self.assertEqual(caps["CPU temp"], "Unavailable")
+        self.assertEqual(caps["Mode reader"], "None (Windows power mode)")
+
+    def test_capabilities_pdh_fallback(self):
+        s = sample(0, gpu=68.0, gpu_w=None, gpu_lim=None, gpu_c=None, gpu_mhz=None)
+        caps = dict(probe.capabilities(dict(FACTS, gpu_source="pdh", ghelper=None), s))
+        self.assertEqual(caps["GPU load"], "PDH (load & VRAM only)")
+        self.assertEqual(caps["GPU power"], "Unavailable")
+
+    def test_capabilities_vendor_backends(self):
+        s_amd = sample(0, gpu=80.0, gpu_w=90.0, gpu_lim=None, gpu_c=74, gpu_mhz=2200)
+        c_amd = dict(probe.capabilities(dict(FACTS, gpu_source="adlx", ghelper=None), s_amd))
+        self.assertEqual(c_amd["GPU load"], "ADLX (AMD)")
+        self.assertEqual(c_amd["GPU power"], "Yes (no limit reported)")
+        s_int = sample(0, gpu=45.0, gpu_w=12.0, gpu_lim=None, gpu_c=None, gpu_mhz=1400)
+        c_int = dict(probe.capabilities(dict(FACTS, gpu_source="igcl", ghelper=None), s_int))
+        self.assertEqual(c_int["GPU load"], "IGCL (Intel)")
+        self.assertEqual(c_int["GPU power"], "Yes (no limit reported)")
+        self.assertEqual(c_int["GPU temp"], "Unavailable")
+
+    def test_snapshot_contains_no_user_or_app_data(self):
+        secret = "SecretAppName"
+        f = dict(FACTS, display=r"\\.\DISPLAY5", ghelper=[{"name": "MyPrivateMode", "cpu_w": 55, "gpu_w": 130, "boost": 1}])
+        s = sample(0, apps=[app(secret, cpu=2.0)], game={"pid": 9, "exe": "SecretGame.exe", "name": "SecretGame",
+                                                         "fg": True, "covers": True, "shared": 0})
+        text = json.dumps(probe.snapshot(f, s))
+        self.assertNotIn(secret, text)
+        self.assertNotIn("SecretGame", text)
+        self.assertNotIn("MyPrivateMode", text)
+        self.assertNotIn("DISPLAY5", text)
+        self.assertNotIn("C:\\", text)
+
+    def test_engine_types_strips_pids(self):
+        raw = {"gpu_engine": [
+            ("pid_12345_luid_0x00000000_0x00004b21_phys_0_eng_0_engtype_3D", 12.0),
+            ("pid_99999_luid_0x00000000_0x00004b22_phys_0_eng_1_engtype_Compute", 5.0),
+        ]}
+        out = probe._engine_types(raw)
+        self.assertEqual(out, {"adapter_count": 2, "types": ["3D", "Compute"]})
+        self.assertNotIn("12345", json.dumps(out))
+
+    def test_the_button_copies_the_same_as_the_command(self):
+        class Running:                                  # a sampler after its first readings
+            raw = {"energy": [("RAPL_Package0_PKG", 1.0)], "zone_temp": [("THRM", 3281.0)],
+                   "gpu_engine": [("pid_12345_luid_0x00000000_0x00004b21_phys_0_eng_0_engtype_3D", 12.0)]}
+            prev = {"held": {"power": 5, "swtherm": 5}}
+            pdh = mock.Mock(c={"energy": 1, "zone_temp": 2})
+        x = probe.report(FACTS, sample(0), Running)
+        self.assertEqual(x["pdh"]["energy_instances"], ["RAPL_Package0_PKG"])
+        self.assertAlmostEqual(x["pdh"]["thermal_zones_c"][0], 55, delta=0.1)
+        self.assertEqual(x["nvml_field_check"], {"fields_ok": ["power", "swtherm"], "swtherm_equals_power": True})
+        self.assertIn("adapters", x)
+        self.assertNotIn("12345", json.dumps(x))
+        self.assertEqual(probe.report(FACTS, sample(0)), probe.snapshot(FACTS, sample(0)))      # before the first reading
+
+    def test_a_card_that_is_off_is_called_off(self):
+        off = sample(0, eco=True, gpu=None, gpu_w=None, gpu_c=None, gpu_mhz=None, vram=None, vram_total=None)
+        self.assertIn("switched off", dict(probe.capabilities(dict(FACTS, gpu_source=""), off))["GPU load"])
+
+    def test_a_resting_card_is_not_called_unreadable(self):
+        caps = dict(probe.capabilities(FACTS, sample(0, asleep=True, gpu=0.0, gpu_w=None, gpu_c=None, gpu_mhz=None)))
+        self.assertIn("Resting on battery", caps["GPU sensors"])
+        self.assertNotIn("Unavailable", " ".join(v for k, v in caps.items() if k.startswith("GPU")))
+
+    def test_snapshot_includes_version(self):
+        snap = probe.snapshot(FACTS, sample(0))
+        self.assertEqual(snap["version"], headroom_pkg.__version__)
+        self.assertRegex(headroom_pkg.__version__, r"^\d+\.\d+\.\d+$")
+
+    def test_cli_version_and_frozen_base_dir(self):
+        entry = os.path.join(HERE, "headroom.pyw")
+        r = subprocess.run([sys.executable, entry, "--version"], capture_output=True, text=True, check=True)
+        self.assertEqual(r.stdout.strip(), "Headroom v%s" % headroom_pkg.__version__)
+        loader = importlib.machinery.SourceFileLoader("headroom_entry_test", entry)
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        self.assertEqual(mod.base_dir(), HERE)
+        fake_exe = os.path.join(HERE, "dist", "Headroom.exe")
+        with mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(sys, "executable", fake_exe):
+            self.assertEqual(mod.base_dir(), os.path.dirname(fake_exe))
+        temp_here = os.path.join(os.environ.get("TEMP", r"C:\Temp"), "headroom_zip_extract")
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": r"C:\LocalMock"}, clear=False):
+            self.assertEqual(mod.data_dir(temp_here), os.path.join(r"C:\LocalMock", "Headroom", "data"))
+
+        with tempfile.TemporaryDirectory() as root:     # the same folder under two names, as with short 8.3 paths
+            real, other = os.path.join(root, "Temporary Files"), os.path.join(root, "Other name")
+            app_dir = os.path.join(real, "Headroom")
+            os.makedirs(app_dir)
+            subprocess.run(["cmd", "/c", "mklink", "/J", other, real], capture_output=True, check=True)
+            try:
+                for temp, fallback in ((other, True), (None, False), (os.path.join(root, "Temp"), False)):
+                    env = {k: v for k, v in os.environ.items() if k not in ("TEMP", "TMP")}
+                    env.update({"LOCALAPPDATA": r"C:\LocalMock"}, **({"TEMP": temp} if temp else {}))
+                    with mock.patch.dict(os.environ, env, clear=True):
+                        self.assertEqual(mod.data_dir(app_dir).startswith(r"C:\LocalMock"), fallback, temp)
+            finally:
+                os.rmdir(other)                         # the link only
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+{{mark}}
+<title>{{game}}, {{date}}</title>
+<style>
+:root { color-scheme: light; {{light}} }
+@media (prefers-color-scheme: dark) { :root { color-scheme: dark; {{dark}} } }
+* { box-sizing: border-box; min-width: 0 }
+html { scrollbar-gutter: stable }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif }
+h1, h2, h3, p, dl, dd { margin: 0 }
+h1, h2, h3, b { font-weight: 600 }
+.wide { max-width: 1128px; margin: 0 auto; padding: 0 28px }
+
+header { border-bottom: 1px solid var(--line) }
+.title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; padding: 20px 0 11px }
+h1 { font-size: 16px }
+.title p { color: var(--soft); font-size: 13px }
+nav { display: flex; flex-wrap: wrap; gap: 0 26px }
+nav a { color: var(--soft); text-decoration: none; padding: 7px 0 10px; border-bottom: 2px solid transparent; margin-bottom: -1px }
+nav a:hover { color: var(--ink) }
+nav a[aria-selected=true] { color: var(--ink); border-color: var(--ink) }
+:focus-visible { outline: 2px solid var(--gpu); outline-offset: 2px }
+
+section { padding: 34px 0 56px }
+h2 { font: 600 27px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; letter-spacing: -.01em; text-wrap: balance }
+h3 { font-size: 14px }
+.soft, .note { color: var(--soft) }
+.note { font-size: 13px; max-width: 78ch; margin-top: 14px }
+
+/* overview: stacked neatly on compact screens, two-zone with hairline rail on wide & large screens */
+.overview-grid { display: flex; flex-direction: column; gap: 32px }
+.overview-main, .overview-rail { display: contents }
+.found { order: 1; display: flex; flex-direction: column }
+.room { order: 2 }
+.limits-wrap { order: 3 }
+.also { order: 4 }
+.no-check { order: 5; margin-top: 0 }
+.details { order: 6; padding-top: 20px; border-top: 1px solid var(--line) }
+
+.found .soft { margin-top: 6px }
+dl { display: flex; flex-direction: column; gap: 10px; margin-top: 20px; max-width: 74ch }
+.pair { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 14px }
+dt { color: var(--soft) }
+.details h3 { margin-bottom: 12px }
+.kv { margin-top: 0; gap: 8px; font-size: 13px }
+.kv .pair { grid-template-columns: 118px minmax(0, 1fr); gap: 10px }
+
+.room div { display: flex; justify-content: space-between; margin-top: 11px; color: var(--soft); line-height: 1.35 }
+.room div span { font-variant-numeric: tabular-nums }
+.room i { display: block; height: 4px; margin-top: 5px; background: var(--track) }
+.room i::before { content: ""; display: block; height: 100%; width: var(--w); background: var(--mute) }
+.room .full { color: var(--ink); font-weight: 600 }
+.room .full + i::before { background: var(--c) }
+
+.figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 24px; margin-top: auto; padding-top: 28px }
+.figures span { display: block; color: var(--soft); font-size: 13px }
+.figures b { font-size: 19px; line-height: 1.4; font-variant-numeric: tabular-nums }
+
+.split { display: flex; gap: 2px; height: 10px; margin: 12px 0 8px }
+.split i { background: var(--c); flex: var(--w) 0 3px }
+details { border-bottom: 1px solid var(--line) }
+.line { display: grid; grid-template-columns: 10px minmax(0, 1fr) 104px 52px 12px; gap: 12px; align-items: center; padding: 10px 0 }
+.line b { font-weight: 400 }
+div.line { border-bottom: 1px solid var(--line) }
+summary { cursor: pointer; list-style: none }
+summary::-webkit-details-marker { display: none }
+summary:hover { background: var(--hover); box-shadow: -10px 0 var(--hover), 10px 0 var(--hover) }
+.line span, .num { text-align: right; font-variant-numeric: tabular-nums }
+.line span:first-of-type { color: var(--soft) }
+summary::after { content: ""; width: 6px; height: 6px; border: solid var(--soft); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) translate(-2px, -2px) }
+details[open] summary::after { transform: rotate(225deg) translate(-2px, -2px) }
+details dl { margin: 2px 0 18px 22px }
+.sw { width: 10px; height: 10px; background: var(--c); display: inline-block }
+.also h3 { padding-bottom: 8px; border-bottom: 1px solid var(--line) }
+.also .line { grid-template-columns: minmax(0, 1fr) 100px 52px 12px }
+.also details dl { margin-left: 0 }
+
+.strip { display: grid; grid-template-columns: .7fr 1.25fr 1.1fr 1fr; gap: 2px }
+.strip button { all: unset; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-start; cursor: pointer; padding: 10px 14px 12px }
+.strip button:hover { background: var(--hover) }
+.strip button:focus-visible { outline: 2px solid var(--gpu); outline-offset: -2px }
+.strip button[aria-pressed=true] { background: var(--track) }
+.strip em { font-style: normal; color: var(--soft); font-size: 13px; display: block }
+.strip [aria-pressed=true] em { color: var(--ink) }
+.strip div { display: flex; gap: 0 18px; font-size: 14px; line-height: 26px; font-variant-numeric: tabular-nums; white-space: nowrap }
+.strip b { font-size: 17px }
+.strip .sw { margin-right: 7px; width: 9px; height: 9px }
+#at { margin: 14px 0 4px; color: var(--soft); font-size: 13px; min-height: 20px; font-variant-numeric: tabular-nums }
+svg { display: block; width: 100%; touch-action: pan-y; overflow: visible }
+svg text { fill: var(--soft); font: 12px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif }
+.key { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 8px 0 32px; font-size: 13px; color: var(--soft) }
+.key .sw { margin-right: 7px }
+#ring i { display: inline-block; width: 9px; height: 9px; border: 2px solid var(--ink); border-radius: 50%; margin-right: 7px }
+#dash i { display: inline-block; width: 18px; border-top: 2px dashed var(--soft); margin: 0 7px 4px 0 }
+
+.scroll { overflow: auto }
+table { border-collapse: collapse; width: 100% }
+th { color: var(--soft); font-weight: 400; font-size: 13px; text-align: left }
+th, td { padding: 9px 20px 9px 0; border-bottom: 1px solid var(--line); vertical-align: top }
+.num { white-space: nowrap }
+.drops { margin-top: 6px }
+.drops tbody tr { cursor: pointer }
+.drops tbody tr:hover, .drops tr.on { background: var(--hover) }
+
+.modes-grid { display: flex; flex-direction: column; gap: 36px; margin-top: 4px }
+.modes-main h3, .modes-block h3, .mode-timeline h3 { margin-bottom: 10px }
+.modes { width: auto; min-width: 520px }
+.modes th[scope=col] { color: var(--ink); font-weight: 600; font-size: 14px; padding-bottom: 12px }
+.mode-sub { display: block; color: var(--soft); font-weight: 400; font-size: 12px; margin-top: 2px }
+.modes th, .modes td { padding-right: 44px }
+.mval { display: block; font-variant-numeric: tabular-nums }
+.mbar { display: block; height: 4px; margin-top: 6px; width: 120px; max-width: 100%; background: var(--track); position: relative }
+.mbar::before { content: ""; display: block; height: 100%; width: var(--w); background: var(--c) }
+.modes-rail { display: flex; flex-direction: column; gap: 28px }
+.mode-summary { color: var(--ink); max-width: 68ch; line-height: 1.55; padding-bottom: 20px; border-bottom: 1px solid var(--line) }
+.mode-split, .mode-budget { margin-top: 16px }
+.mode-split-h { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: 13px; margin-bottom: 5px; font-variant-numeric: tabular-nums }
+.mode-split-h span { color: var(--soft) }
+.mode-split .split { margin: 0 0 8px }
+.mode-keys { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--soft); margin-top: 8px }
+.mode-keys .sw { width: 9px; height: 9px; margin-right: 6px; vertical-align: -1px }
+.budget-bar { position: relative; display: flex; height: 12px; background: var(--track); width: 100% }
+.budget-bar .b-cpu { display: block; height: 100%; width: var(--w); background: var(--cpu) }
+.budget-bar .b-gpu { display: block; height: 100%; width: var(--w); background: var(--gpu) }
+.budget-bar .tick { position: absolute; top: -3px; bottom: -3px; left: var(--x); width: 2px; margin-left: -1px; background: var(--ink) }
+.tick-key i { display: inline-block; width: 2px; height: 11px; background: var(--ink); margin-right: 6px; vertical-align: -2px }
+.mode-timeline { margin-top: 38px; padding-top: 28px; border-top: 1px solid var(--line) }
+.mstrip { display: flex; gap: 2px; height: 24px }
+.mseg { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; padding: 0 10px; font-size: 12px; color: var(--ink); white-space: nowrap; overflow: hidden }
+.mseg:hover { outline: 1px solid var(--ink); outline-offset: -1px }
+.mseg:focus-visible { outline: 2px solid var(--gpu); outline-offset: 1px }
+.t0 { background: var(--track); box-shadow: inset 0 -2px 0 var(--soft) }
+.t1 { background: var(--ground); box-shadow: inset 0 0 0 1px var(--line), inset 0 -2px 0 var(--ink) }
+.t2 { background: var(--hover); box-shadow: inset 0 0 0 1px var(--line), inset 0 -2px 0 var(--mute) }
+.t3 { background: var(--line); box-shadow: inset 0 -2px 0 var(--soft) }
+
+.data { border-bottom: 1px solid var(--line) }
+body.fit { height: 100vh; min-height: 420px; display: flex; flex-direction: column }
+.fit main { flex: 1 1 0; width: 100%; display: flex; flex-direction: column }
+.fit #tab-data { flex: 1 1 0; display: flex; flex-direction: column; padding-bottom: 20px }
+.fit .data { flex: 1 1 0 }
+.data table { font-size: 13px }
+.data th { position: sticky; top: 0; background: var(--ground); box-shadow: 0 1px var(--line) }
+.data th, .data td { padding-top: 6px; padding-bottom: 6px }
+
+.checks { margin-top: 18px }
+.check { display: grid; grid-template-columns: 250px minmax(0, 72ch); gap: 6px 32px; padding: 16px 0; border-bottom: 1px solid var(--line) }
+.check-head { display: none }
+.check small { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--soft); margin-top: 3px }
+.check small i { width: 7px; height: 7px; background: var(--c) }
+.check .advice { color: var(--soft); grid-column: 2; margin-top: 2px }
+.check .advice:empty { display: none }
+
+/* wide screens: 1280px+ (laptops and 1080p) */
+@media (min-width: 1280px) {
+  body { font-size: 15px }
+  .wide { max-width: 1840px; padding: 0 44px }
+  .title { padding: 24px 0 12px; gap: 4px 18px }
+  h1 { font-size: 18px }
+  .title p, nav a, th, .note, .kv, .strip em, #at, .key, .figures span, .check small { font-size: 14px }
+  nav { gap: 0 30px }
+  nav a { padding: 8px 0 12px }
+  section { padding: 40px 0 60px }
+  h2 { font-size: 32px }
+  h3 { font-size: 15px }
+
+  .overview-grid { display: grid; grid-template-columns: minmax(0, 1fr) 440px; gap: 0; align-items: stretch }
+  .overview-main { display: flex; flex-direction: column; gap: 42px; padding-right: 44px }
+  .overview-rail { display: flex; flex-direction: column; gap: 28px; padding-left: 44px; border-left: 1px solid var(--line) }
+  .found, .room, .limits-wrap, .also, .no-check, .details { order: initial }
+  .found dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 36px; max-width: none; margin-top: 24px }
+  .found .pair { grid-template-columns: 98px minmax(0, 1fr); gap: 12px }
+  .figures { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line); gap: 14px 32px }
+  .figures b { font-size: 23px }
+  .room div { margin-top: 14px }
+  .room i { height: 5px; margin-top: 6px }
+  .split { height: 12px; margin: 14px 0 10px }
+  .line { grid-template-columns: 10px minmax(0, 1fr) 118px 58px 12px; padding: 12px 0 }
+  .details { padding-top: 24px }
+  .kv { gap: 10px }
+  .kv .pair { grid-template-columns: 126px minmax(0, 1fr) }
+
+  .strip button { padding: 12px 18px 14px }
+  .strip div { font-size: 15px; line-height: 28px; gap: 0 22px }
+  .strip b { font-size: 21px }
+  #at { margin: 16px 0 6px; min-height: 22px }
+  .key { margin: 10px 0 36px; gap: 6px 24px }
+  th, td { padding: 12px 24px 12px 0 }
+
+  .modes-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(360px, 460px); gap: 0; align-items: stretch; margin-top: 0 }
+  .modes-main { padding-right: 44px }
+  .modes-rail { padding-left: 44px; border-left: 1px solid var(--line); gap: 30px }
+  .modes { width: 100%; min-width: 640px }
+  .modes th[scope=col] { font-size: 15px }
+  .mode-sub { font-size: 13px }
+  .modes th, .modes td { padding-right: 36px; padding-top: 10px; padding-bottom: 10px }
+  .mbar { width: 170px; height: 5px }
+  .mode-split-h, .mode-keys { font-size: 13.5px }
+  .budget-bar { height: 14px }
+  .mstrip { height: 28px }
+  .mseg { font-size: 13px }
+  #tab-data .note { max-width: 140ch }
+
+  .check { grid-template-columns: minmax(220px, 25%) minmax(0, 1fr) minmax(0, 0.9fr); gap: 8px 36px; padding: 20px 0 }
+  .check-head { display: grid; padding: 0 0 12px; color: var(--soft); font-size: 14px }
+  .check .advice { grid-column: auto; margin-top: 0 }
+  .check .advice:empty { display: block }
+  .data table { font-size: 13.5px }
+  .data th, .data td { padding-top: 7px; padding-bottom: 7px }
+}
+
+/* large screens: 1840px+ (27-inch 2560x1440 monitor) */
+@media (min-width: 1840px) {
+  body { font-size: 16px }
+  .wide { max-width: 2288px; padding: 0 64px }
+  .title { padding: 26px 0 13px }
+  h1 { font-size: 19px }
+  .title p, nav a, th, .note, .kv, .strip em, #at, .key, .figures span, .check small { font-size: 14.5px }
+  nav { gap: 0 34px }
+  section { padding: 44px 0 64px }
+  h2 { font-size: 36px }
+  h3 { font-size: 15.5px }
+
+  .overview-grid { grid-template-columns: minmax(0, 1fr) 540px }
+  .overview-main { gap: 48px; padding-right: 52px }
+  .overview-rail { gap: 32px; padding-left: 52px }
+  .found dl { gap: 20px 48px; margin-top: 28px }
+  .found .pair { grid-template-columns: 106px minmax(0, 1fr) }
+  .figures { margin-top: 32px; padding-top: 26px }
+  .figures b { font-size: 26px }
+  .room div { margin-top: 16px }
+  .split { height: 14px; margin: 16px 0 12px }
+  .line { grid-template-columns: 11px minmax(0, 1fr) 128px 64px 14px; padding: 14px 0 }
+  .sw { width: 11px; height: 11px }
+
+  .strip button { padding: 14px 20px 16px }
+  .strip div { font-size: 16px; line-height: 30px; gap: 0 26px }
+  .strip b { font-size: 24px }
+  svg text { font-size: 13px }
+  .key { margin: 12px 0 40px; gap: 6px 28px }
+  th, td { padding: 13px 28px 13px 0 }
+
+  .modes-grid { grid-template-columns: minmax(0, 1fr) 540px }
+  .modes-main { padding-right: 52px }
+  .modes-rail { padding-left: 52px; gap: 34px }
+  .modes { min-width: 960px }
+  .modes th[scope=col] { font-size: 16px }
+  .mbar { width: 240px }
+  .mode-split-h, .mode-keys { font-size: 14px }
+  .mstrip { height: 32px }
+
+  .check { padding: 22px 0; gap: 8px 44px }
+  .data table { font-size: 14px }
+  .data th, .data td { padding-top: 8px; padding-bottom: 8px }
+}
+
+@media (min-width: 861px) and (max-width: 1279px) {
+  .overview-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 36px 56px; align-items: start }
+  .overview-main, .overview-rail { display: contents }
+  .found { grid-column: 1; grid-row: 1 }
+  .room { grid-column: 2; grid-row: 1 }
+  .limits-wrap { grid-column: 1 / -1; grid-row: 2 }
+  .also { grid-column: 1 / -1; grid-row: 3 }
+  .no-check { grid-column: 1 / -1; grid-row: 4 }
+  .details { grid-column: 1 / -1; grid-row: 5 }
+}
+@media (max-width: 1100px) { .strip div { flex-direction: column } }
+@media (max-width: 860px) {
+  .figures { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)) }
+  .strip { grid-template-columns: 1fr 1fr }
+  .check { grid-template-columns: minmax(0, 1fr) }
+  .check .advice { grid-column: auto }
+}
+@media (max-width: 520px) {
+  .wide { padding: 0 16px }
+  .pair { grid-template-columns: minmax(0, 1fr); gap: 2px }
+  .kv .pair { grid-template-columns: 108px minmax(0, 1fr) }
+  #at { min-height: 40px }
+  .modes { min-width: 0 }
+  .modes th, .modes td { padding-right: 18px }
+}
+@media print {
+  * { print-color-adjust: exact }
+  nav, #at { display: none }
+  section { break-inside: avoid-page }
+  #tab-data { break-before: page; break-inside: auto }
+  .overview-grid, .modes-grid { display: block }
+  .overview-rail, .modes-rail { border-left: 0; padding-left: 0; margin-top: 24px }
+  .overview-main, .modes-main { padding-right: 0 }
+  svg { height: auto }
+}
+</style>
+</head>
+<body>
+<header><div class="wide">
+  <div class="title"><h1>{{game}}</h1><p>{{meta}}</p></div>
+  <nav role="tablist" aria-label="Parts of the report">{{tabs}}</nav>
+</div></header>
+<main class="wide">
+
+<section id="tab-overview">
+  <div class="overview-grid">
+    <div class="overview-main">
+      <div class="found"><h2>{{say}}</h2><p class="soft">{{share}}</p>{{why}}<div class="figures">{{figures}}</div></div>
+      <div class="limits-wrap">{{limits}}</div>
+    </div>
+    <aside class="overview-rail">
+      <div class="room"><h3>In use during that time</h3>{{room}}</div>
+      {{also}}
+      {{details}}
+    </aside>
+  </div>
+</section>
+
+<section id="tab-timeline">
+  <div class="strip" id="strip"></div>
+  <p id="at" aria-live="polite"></p>
+  <div id="plot"></div>
+  <div class="key">{{key}}</div>
+  {{drops}}
+</section>
+
+{{modes}}
+
+{{before}}
+
+<section id="tab-data">
+  <div class="scroll data" tabindex="0"><table><thead><tr><th>Time<th class="num">Frame rate<th class="num">Card load<th class="num">Card power<th class="num">Card limit<th class="num">Card temperature<th class="num">Processor temperature<th class="num">Processor power<th class="num">Processor load<th>Limited by</tr></thead><tbody>{{table}}</tbody></table></div>
+  <p class="note">{{every}} The frame rate is an estimate: frames that reached the screen, as Windows counts them. There is none while the game is in a window. The 5% low is what the slowest 5% of seconds stayed under. The processor's temperature comes from the laptop's own sensor, not from the cores.</p>
+</section>
+
+</main>
+<script type="application/json" id="blob">{{blob}}</script>
+<script>
+{
+const $ = id => document.getElementById(id), { points, names, parts, modes, drops, every, usual } = JSON.parse($('blob').textContent);
+const make = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e };
+const clock = s => { const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(Math.floor(s % 60)).padStart(2, '0'); return h ? h + ':' + String(m).padStart(2, '0') + ':' + x : m + ':' + x };
+
+/* tabs; without a script the page is simply long. The ids differ from the links, or the browser would scroll to them */
+const tabs = [...document.querySelectorAll('nav a')], sections = tabs.map(a => $('tab-' + a.hash.slice(1)));
+function open(id) {
+  const n = Math.max(0, tabs.findIndex(a => a.hash === '#' + id));
+  tabs.forEach((a, i) => { a.setAttribute('aria-selected', i === n); a.tabIndex = i === n ? 0 : -1; sections[i].hidden = i !== n });
+  document.body.className = tabs[n].hash === '#data' ? 'fit' : '';
+  if (tabs[n].hash === '#timeline') draw();
+}
+tabs.forEach((a, i) => {
+  a.setAttribute('role', 'tab'); a.setAttribute('aria-controls', sections[i].id); sections[i].setAttribute('role', 'tabpanel');
+  a.addEventListener('keydown', e => {
+    const move = { ArrowRight: (i + 1) % tabs.length, ArrowLeft: (i - 1 + tabs.length) % tabs.length, Home: 0, End: tabs.length - 1 }[e.key];
+    if (move != null) { e.preventDefault(); const t = tabs[move]; location.hash = t.hash; t.focus() }
+  });
+});
+addEventListener('hashchange', () => { open(location.hash.slice(1)); scrollTo(0, 0) });
+addEventListener('beforeprint', () => { document.body.className = ''; sections.forEach(s => s.hidden = false); cursor = null; draw() });
+addEventListener('afterprint', () => open(location.hash.slice(1)));
+
+/* the timeline: one chart; the row of numbers above it chooses what it shows and is its legend */
+const CARD = '--gpu', CPU = '--cpu';
+const METRICS = [
+  { name: 'Frame rate', unit: ' fps', lines: [[1, '', '--ink']] },
+  { name: 'Power', unit: ' W', lines: [[3, 'Card', CARD, 4], [7, 'Processor', CPU]], limit: 4 },
+  { name: 'Temperature', unit: ' °C', lines: [[5, 'Card', CARD], [6, 'Processor', CPU]] },
+  { name: 'Load', unit: '%', top: 100, lines: [[2, 'Card', CARD], [8, 'Processor', CPU]] }];
+const color = c => 'var(' + ({ cpu: CPU, gpu: CARD }[parts[c]] || '--mute') + ')';
+const has = m => m.lines.some(l => points.some(p => p[l[0]] != null));
+let shown = Math.max(0, METRICS.findIndex(has)), cursor = null;
+const holds = t => Math.max(0, points.findLastIndex(p => p[0] <= t)), dropAt = k => drops.find(d => holds(d[0]) === k);
+const buttons = METRICS.map((m, i) => { const b = make('button', { type: 'button', onclick() { shown = i; draw() } }, make('em', { textContent: m.name }), make('div')); $('strip').append(b); return b });
+
+function read(k) {                                  /* the numbers at a moment, or the usual ones */
+  const p = k == null ? null : points[k];
+  METRICS.forEach((m, i) => {
+    buttons[i].setAttribute('aria-pressed', i === shown);
+    buttons[i].lastChild.replaceChildren(...m.lines.map(([j, name, c, l]) => {
+      const v = (p || usual)[j], most = l && v != null && (p || usual)[l], text = v == null ? '–' : Math.round(v) + m.unit;
+      if (!name) return make('b', { textContent: text });
+      const s = make('i', { className: 'sw' }); s.style.setProperty('--c', 'var(' + c + ')');
+      return make('span', {}, s, name + ' ' + (most ? text.replace(m.unit, ' of ' + Math.round(most) + m.unit) : text)) }));
+  });
+  const mode = p && modes.length > 1 ? modes.filter(m => m[0] <= p[0]).pop() : null, drop = p && dropAt(k), code = p && (drop ? drop[2] : p[9]);
+  $('at').textContent = !p ? 'Usual values. Point at the chart to read a moment.'
+    : [(drop ? 'Drop at ' + clock(drop[3]) : 'At ' + clock(p[0])), code ? 'limited by: ' + (names[code] || code).toLowerCase() : 'not judged', mode && 'G-Helper in ' + mode[1]].filter(Boolean).join(' · ');
+}
+
+const NS = 'http://www.w3.org/2000/svg';
+const put = (to, tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; to.append(e); return e };
+const step = (most, n) => { const r = most / n, p = 10 ** Math.floor(Math.log10(r)); return [1, 2, 2.5, 5, 10].map(k => k * p).find(s => s >= r) };
+let width = 0, viewH = 0;
+
+function draw() {
+  read(cursor);
+  const box = $('plot'); box.replaceChildren(); width = box.clientWidth; viewH = innerHeight;
+  if (!width || points.length < 2) { if (width) box.append(make('p', { className: 'soft', textContent: 'Too short for a chart.' })); return }
+  const m = METRICS[shown];
+  $('dash').hidden = !m.limit; if ($('ring')) $('ring').hidden = shown !== 0;
+  if (!has(m)) { box.append(make('p', { className: 'soft', textContent: shown ? 'This could not be read on this PC.' : 'The frame rate could not be read. It can be only while the game fills the screen.' })); return }
+  const H = Math.round(Math.min(620, Math.max(316, innerHeight * 0.43)));
+  const L = width >= 1280 ? 48 : 40, R = width - 4, T = 26, B = H - 60, barH = H >= 440 ? 14 : 10;
+  const ticks = H >= 500 ? 6 : H >= 400 ? 5 : 4;
+  const last = points[points.length - 1][0] + every;
+  const all = m.lines.map(l => l[0]).concat(m.limit || []).flatMap(i => points.map(p => p[i])).filter(v => v != null);
+  const by = m.top ? 25 : step(Math.max(...all, 4), ticks), top = m.top || Math.ceil(Math.max(...all, 4) / by) * by;
+  const X = t => L + (R - L) * t / last, Y = v => B - (B - T) * v / top;
+  const svg = put(box, 'svg', { viewBox: `0 0 ${width} ${H}`, height: H, tabindex: 0, role: 'img', 'aria-label': m.name + ' over time. Left and right arrow keys read it.' });
+  for (let v = 0; v <= top + 1e-6; v += by) {
+    put(svg, 'line', { x1: L, x2: R, y1: Y(v), y2: Y(v), stroke: 'var(--line)' });
+    put(svg, 'text', { x: L - 10, y: Y(v) + 4, 'text-anchor': 'end' }, +v.toFixed(1));
+  }
+  const every_t = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200].find(s => (R - L) / (last / s) >= 74) || 14400;
+  for (let t = 0; t <= last; t += every_t) if (X(t) < R - 18 || !t) put(svg, 'text', { x: X(t), y: H - 6, 'text-anchor': t ? 'middle' : 'start' }, clock(t));
+  if (modes.length > 1) modes.forEach(([t, name], i) => {
+    if (i) put(svg, 'line', { x1: X(t), x2: X(t), y1: 6, y2: B, stroke: 'var(--mute)' });
+    const end = i + 1 < modes.length ? X(modes[i + 1][0]) : R;
+    if (end - X(t) > 12 + 7 * name.length) put(svg, 'text', { x: X(t) + (i ? 6 : 0), y: 14 }, name);
+  });
+  const path = i => { let d = '', pen = false; for (const p of points) { if (p[i] == null) { pen = false; continue } d += (pen ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[i]).toFixed(1); pen = true } return d };
+  if (m.limit && points.some(p => p[m.limit] != null)) {
+    put(svg, 'path', { d: path(m.limit), fill: 'none', stroke: 'var(--soft)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4' });
+  }
+  const lw = H >= 460 ? 2 : 1.75;
+  m.lines.forEach(([i, , c]) => put(svg, 'path', { d: path(i), fill: 'none', stroke: `var(${c})`, 'stroke-width': lw, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  if (!shown) drops.map(d => points[holds(d[0])]).filter(p => p[1] != null).forEach(p => put(svg, 'circle', { cx: X(p[0]), cy: Y(p[1]), r: 5, fill: 'var(--ground)', stroke: 'var(--ink)', 'stroke-width': 2 }));
+  /* what limited the frame rate, on the same time axis */
+  put(svg, 'rect', { x: L, y: B + 18, width: R - L, height: barH, fill: 'var(--track)' });
+  for (let a = 0, k = 1; k <= points.length; k++) if (k === points.length || points[k][9] !== points[a][9]) {
+    const end = k < points.length ? X(points[k][0]) : R;
+    if (points[a][9]) put(svg, 'rect', { x: X(points[a][0]), y: B + 18, width: Math.max(1, end - X(points[a][0])), height: barH, fill: color(points[a][9]) });
+    a = k;
+  }
+  const line = put(svg, 'line', { y1: T, y2: B + 18 + barH, stroke: 'var(--ink)', visibility: 'hidden' });
+  const dots = m.lines.map(([, , c]) => put(svg, 'circle', { r: 4.5, fill: `var(${c})`, stroke: 'var(--ground)', 'stroke-width': 2, visibility: 'hidden' }));
+  const point = k => {
+    cursor = k; read(k); line.setAttribute('visibility', k == null ? 'hidden' : 'visible');
+    document.querySelectorAll('.drops tbody tr').forEach(r => r.classList.toggle('on', k != null && holds(drops[r.dataset.n][0]) === k));
+    if (k != null) { line.setAttribute('x1', X(points[k][0])); line.setAttribute('x2', X(points[k][0])) }
+    dots.forEach((d, n) => { const v = k == null ? null : points[k][m.lines[n][0]]; d.setAttribute('visibility', v == null ? 'hidden' : 'visible'); if (v != null) { d.setAttribute('cx', X(points[k][0])); d.setAttribute('cy', Y(v)) } });
+  };
+  svg.addEventListener('pointermove', e => { const t = (e.clientX - svg.getBoundingClientRect().left - L) / (R - L) * last; point(nearest(t)) });
+  svg.addEventListener('pointerleave', () => point(null));
+  svg.addEventListener('keydown', e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); point(Math.min(points.length - 1, Math.max(0, cursor == null ? 0 : cursor + d))) } if (e.key === 'Escape') point(null) });
+  point(cursor);
+}
+const nearest = t => { let b = 0; points.forEach((p, i) => { if (Math.abs(p[0] - t) < Math.abs(points[b][0] - t)) b = i }); return b };
+document.querySelectorAll('.drops tbody tr').forEach(r => {
+  const go = () => { shown = 0; cursor = holds(drops[r.dataset.n][0]); draw(); $('strip').scrollIntoView({ block: 'nearest' }) };
+  r.tabIndex = 0; r.addEventListener('click', go); r.addEventListener('keydown', e => { if (e.key === 'Enter') go() });
+});
+document.querySelectorAll('.mseg').forEach(b => {
+  b.addEventListener('click', () => { cursor = holds(+b.dataset.at); location.hash = '#timeline'; open('timeline'); $('strip').scrollIntoView({ block: 'nearest' }) });
+});
+open(location.hash.slice(1));
+new ResizeObserver(() => { if (!$('tab-timeline').hidden && $('plot').clientWidth !== width) draw() }).observe($('plot'));
+addEventListener('resize', () => { if (!$('tab-timeline').hidden && (Math.abs(innerHeight - viewH) >= 8 || $('plot').clientWidth !== width)) draw() });
+}
+</script>
+</body>
+</html>

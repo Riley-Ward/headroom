@@ -1,0 +1,410 @@
+"""Follows the PC from "no game" to "playing" and back, and keeps each game's record."""
+import gzip
+import json
+import os
+import re
+import threading
+import time
+from collections import Counter, deque
+
+from . import games, rules
+
+QUIET = {"none", "away", "starting", "reading"}         # seconds that say nothing about the game
+KEEP_APPS = dict(cpu=0.1, gpu=1, vram=3e8, ram=5e8, io=5e6)
+GONE = 3                                                # seconds without the game before it counts as closed
+SHORT = 60                                              # shorter plays are not worth a report
+NEAR = 90                                               # seconds before the game that count as "before"
+STILL = 300                                             # seconds a check holds for a game that restarts itself
+
+
+def slim(s):
+    """The sample without apps that hardly do anything."""
+    apps = [a for a in s["apps"] if any(a[k] >= v for k, v in KEEP_APPS.items())]
+    return dict(s, apps=apps)
+
+
+class Tracker:
+    """Feed it samples; read `view` for what to show. Thread-safe for UI reads and discard updates."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        os.makedirs(folder, exist_ok=True)
+        self._lock = threading.Lock()
+        self.idle, self.recent = deque(maxlen=60), deque(maxlen=300)
+        self.game = self.file = self.path = None
+        self.base, self.started, self.played, self.missing, self.mode = {}, 0, 0, 0, None
+        self.limits, self.pre, self.closed, self.wall, self.facts = [], None, None, 0, None
+        self.checked = 0                                # when the check before the game was made
+        self.last = None                                # program of the last game that closed
+        self.finished = None                            # path of the newest finished record
+        self.discard = None                             # process id of a "game" the user says is none
+        self.last_active = None                         # last non-quiet verdict, kept visible while Alt-Tabbed
+        self.problem = ""                               # why something could not be saved, for the window
+        self.view = {"mode": "pre", "check": rules.precheck([], {}), "sample": None, "facts": {}, "idle_recent": ()}
+
+    def set_discard(self, pid):
+        with self._lock:
+            self.discard = pid
+
+    def add(self, s, facts):
+        with self._lock:
+            return self._add_locked(s, facts)
+
+    def _add_locked(self, s, facts):
+        g = s["game"]
+        if self.game and (not g or g["pid"] != self.game["pid"]):
+            self.missing += 1
+            if self.missing < GONE and not g:
+                return self.view
+            self._close_locked()
+        if g and not self.game:
+            self._open(s, facts)
+        if not g:
+            self.idle.append(s)
+            idle_snap = tuple(self.idle)
+            self.view = {"mode": "pre", "check": rules.precheck(list(idle_snap), facts), "sample": s,
+                         "facts": facts, "idle_recent": idle_snap}
+            return self.view
+        self.missing = 0
+        if s.get("mode") != self.mode:                  # another G-Helper mode has other limits: learn them anew
+            self.mode, self.limits = s.get("mode"), []
+            self.base.pop("gpu_lim", None)
+        # time is counted from the readings themselves: sleep and a changed clock are not play
+        self.wall = s["t"]
+        self.played += s["dt"]
+        played = self.played
+        s = dict(s, t=round(self.started + played, 2))
+        self.recent.append(s)
+        if played <= 60:
+            self.base["shared"] = min(self.base.get("shared", g["shared"]), g["shared"])
+        if (s["gpu"] or 0) >= 85 and s["gpu_lim"] and len(self.limits) < 60:
+            self.limits.append(s["gpu_lim"])
+            if len(self.limits) == 60:                  # what the laptop allowed when the game was fresh
+                self.base["gpu_lim"] = sorted(self.limits)[30]
+        ss = list(self.recent)
+        code, conf = rules.limiter(ss, facts, self.base)
+        if played < rules.SETTLE and code not in ("away", "wrong_gpu", "battery"):
+            code, conf = "starting", "low"
+        also = [] if code in QUIET else rules.contributors(ss, facts, self.base, code)
+        s = dict(s, code=code, conf=conf, also=also)
+        self.recent[-1] = s
+        w = seen = ss[-rules.WINDOW:]
+        if code == "cap":
+            seen = ss[-rules.REST:] if rules.resting(ss[-rules.REST:], facts) else ss[-rules.CAP_WINDOW:]
+        main = rules.explain(code, seen, facts, self.base)
+        also_ex = [rules.explain(c, w, facts, self.base) for c in also]
+        if code not in QUIET:
+            self.last_active = {"code": code, "conf": conf, "main": main, "also": also_ex, "recent": list(w)}
+        self.view = {"mode": "game", "sample": s, "facts": facts, "played": played, "code": code, "conf": conf,
+                     "main": main, "also": also_ex, "recent": list(self.recent), "pre": self.pre,
+                     "last_active": self.last_active}
+        if facts != self.facts:                         # settings can change during a game
+            self.facts = facts
+            self._write({"facts": facts})
+        self._write(slim(s))
+        return self.view
+
+    def _write(self, d):
+        """One line of the record. A full disk ends the record, not the judging."""
+        if not self.file:
+            return
+        try:
+            self.file.write(json.dumps(d, separators=(",", ":")) + "\n")
+        except OSError as e:
+            self.problem = "This game can't be recorded any further: %s" % (e.strerror or e)
+            self._shut()
+
+    def _shut(self):
+        f, self.file = self.file, None
+        try:
+            if f:
+                f.close()
+        except OSError:
+            pass                                        # what could not be written is lost, the rest is on the disk
+
+    def _open(self, s, facts):
+        self.game, self.started, self.played = s["game"], s["t"], -s["dt"]
+        self.base, self.limits, self.missing, self.last_active = {}, [], 0, None
+        self.recent.clear()
+        # Only what was measured shortly before the game appeared counts as "before", and nothing from
+        # when the game was already running but not recognised yet: it would be blamed for itself.
+        mine = games.stem(self.game["exe"])
+        before = [x for x in self.idle if s["t"] - x["t"] < NEAR and not any(a["name"] == mine for a in x["apps"])]
+        if len(before) >= 5:
+            self.pre, self.checked = rules.precheck(before, facts), s["t"]
+        elif self.last != self.game["exe"] or self.closed is None or not 0 <= s["t"] - self.closed < NEAR \
+                or not 0 <= s["t"] - self.checked < STILL:
+            self.pre = None                             # else the game restarted itself: the last check still holds
+        self.idle.clear()
+        name = re.sub(r"[^\w\- ]+", "", self.game["name"]).strip()[:40] or "game"
+        stamp = time.strftime("%Y-%m-%d_%H%M%S", time.localtime(self.started))
+        self.path = os.path.join(self.folder, "%s_%s.jsonl" % (stamp, name.replace(" ", "-")))
+        self.problem, self.facts = "", facts
+        try:
+            os.makedirs(self.folder, exist_ok=True)
+            self.file = open(self.path, "w", encoding="utf-8", buffering=1)
+        except OSError as e:
+            self.file = None
+            self.problem = "This game can't be recorded: %s" % (e.strerror or e)
+        self._write({"head": 1, "game": self.game["name"], "exe": self.game["exe"], "start": self.started,
+                     "facts": facts, "pre": self.pre})
+
+    def close(self):
+        """Ends the record of the current game, if there is one."""
+        with self._lock:
+            return self._close_locked()
+
+    def _close_locked(self):
+        if not self.game:
+            return None
+        self._shut()
+        path, game, self.game, self.missing, self.last_active = self.path, self.game, None, 0, None
+        self.closed, self.last = self.wall, game["exe"]
+        self.recent.clear()
+        try:
+            if game["pid"] == self.discard:
+                self.closed = self.discard = None
+                os.remove(path)
+            else:
+                self.finished = finish(path) or self.finished
+        except FileNotFoundError:
+            pass                                        # never written, or removed by the user
+        except OSError as e:
+            self.problem = "The report could not be saved (%s). Headroom tries again at its next start." % (e.strerror or e)
+        return self.finished
+
+
+# ---------------------------------------------------------------- records on disk
+
+def load(path):
+    """(head, samples); a line cut off by a crash is skipped. Each sample carries the settings of its time."""
+    op = gzip.open if path.endswith(".gz") else open
+    head, facts, ss, seen = None, {}, [], {}
+    same = lambda f: seen.setdefault(json.dumps(f, sort_keys=True), f)      # settings that come back count together
+    with op(path, "rt", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if "head" in d:
+                head, facts = d, same(d["facts"])
+            elif "facts" in d:
+                facts = same(d["facts"])
+            else:
+                ss.append(dict(d, facts=facts))
+    return head, ss
+
+
+def finish(path):
+    """Turns a plain record into summary, report and compressed data. None if it was too short to keep."""
+    from . import report
+    head, ss = load(path)
+    if not head or not ss or played(ss) < SHORT:
+        os.remove(path)
+        return None
+    stem = path[:-len(".jsonl")]
+    summary = summarize(head, ss)
+    with open(stem + ".html", "w", encoding="utf-8") as f:
+        f.write(report.html(summary, ss))
+    with gzip.open(stem + ".jsonl.gz", "wt", encoding="utf-8") as z, open(path, encoding="utf-8") as f:
+        z.write(f.read())
+    with open(stem + ".json", "w", encoding="utf-8") as f:
+        json.dump(summary, f)
+    os.remove(path)
+    return stem + ".html"
+
+
+def current(s):
+    """Path of a finished game's report; made anew from its record first if an older Headroom wrote it."""
+    from . import report
+    path = s["report"]
+    try:
+        with open(path, encoding="utf-8") as f:
+            if report.MARK in f.read(600):
+                return path
+    except OSError:
+        pass
+    stem = os.path.splitext(path)[0]
+    try:
+        head, ss = load(stem + ".jsonl.gz")
+        new = summarize(head, ss)
+        # each is complete before it takes the old one's place; the report last, as it says that all is done
+        for name, text in ((stem + ".json", json.dumps(new)), (path, report.html(new, ss))):
+            with open(name + ".new", "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(name + ".new", name)
+    except (OSError, EOFError, ValueError, KeyError, TypeError):
+        for name in (stem + ".json.new", path + ".new"):
+            if os.path.exists(name):
+                os.remove(name)                         # the old report is still better than none
+    return path
+
+
+def played(ss):
+    return sum(s["dt"] for s in ss)
+
+
+def recover(folder):
+    """Finishes records left open by a crash or a power cut."""
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if name.endswith(".jsonl"):
+            try:
+                finish(os.path.join(folder, name))
+            except (OSError, ValueError, KeyError):
+                pass
+
+
+_known = {}                                             # path of a summary: (its file's stamp, the summary)
+
+
+def sessions(folder):
+    """Summaries of the finished games, newest first. Only files that are new or changed are read again."""
+    out = []
+    for name in sorted(os.listdir(folder), reverse=True) if os.path.isdir(folder) else []:
+        if name.endswith(".json"):
+            path = os.path.join(folder, name)
+            try:
+                st = os.stat(path)
+                stamp = st.st_mtime_ns, st.st_size, st.st_ino       # a file replaced within one tick differs by the last
+                if _known.get(path, (None,))[0] != stamp:
+                    with open(path, encoding="utf-8") as f:
+                        _known[path] = stamp, json.load(f)
+            except (OSError, ValueError):
+                _known.pop(path, None)
+                continue
+            out.append(dict(_known[path][1], report=path[:-5] + ".html"))
+    return out
+
+
+def summarize(head, ss):
+    """The whole game in a few numbers and findings."""
+    judged = [s for s in ss if s["code"] not in QUIET]
+
+    def facts(part):                                    # the settings that were in force for most of it
+        ids = Counter(id(s["facts"]) for s in part)
+        return next((s["facts"] for s in reversed(part) if ids[id(s["facts"])] == max(ids.values())), head["facts"])
+
+    time_on = Counter(s["code"] for s in judged)
+    def base(part):                                     # the highest limit in the same G-Helper modes
+        modes = {s.get("mode") for s in part}
+        return {"gpu_lim": max(rules.vals([s for s in judged if s.get("mode") in modes], "gpu_lim"), default=0),
+                "shared": min(rules.vals(ss[:60], "shared", True), default=0)}
+    total = len(judged) or 1
+    def main_mode_part(part):
+        modes = Counter(s.get("mode") for s in part)
+        if len(modes) <= 1:
+            return part
+        top_mode = modes.most_common(1)[0][0]
+        return [s for s in part if s.get("mode") == top_mode]
+
+    limits = []
+    for code, n in time_on.most_common():
+        part = [s for s in judged if s["code"] == code]
+        # explain using the dominant mode so gpu_w and gpu_lim stay consistent across mode switches
+        fit = main_mode_part(part)
+        x = rules.explain(code, fit, facts(fit), base(fit))
+        if sum(s["conf"] == "medium" for s in part) > n / 2:
+            x["title"] += " (probably)"
+        x["share"], x["room"] = n / total, rules.room(fit)      # the same seconds as in the text
+        limits.append(x)
+    also = []
+    for code, n in Counter(c for s in judged for c in s["also"]).most_common():
+        if n >= max(10, 0.05 * total):
+            part = [s for s in judged if code in s["also"]]
+            fit = main_mode_part(part)
+            x = rules.explain(code, fit, facts(fit), base(fit))
+            x["share"], x["room"] = n / total, rules.room(fit)
+            also.append(x)
+    rank = {"bad": 0, "warn": 1, "info": 2, "ok": 3}
+    also.sort(key=lambda x: (rank[x["level"]], -x["share"]))
+
+    def judge(run):                                     # a drop's own cause; a cap shows only over 15 real seconds
+        f, b = facts(run), base(run)
+        v = [x for x in rules.vals(run, "fps", True) if x > 0]
+        slower = bool(v) and min(v) < 0.75 * rules.median(v)            # coming from a menu is faster than the menu, not slower
+        if rules.resting(run, f, 0.8 if slower else 0.6) or sum(s["code"] == "cap" for s in run) > len(run) / 2:
+            return "cap"
+        if len(run) >= 15:
+            return rules.limiter(run[-20:], f, b)[0]
+        busy = (rules.med(run, "gpu") or 0) >= 80 or rules.med(run, "thread", 0, True) >= 0.8
+        if len(run) >= 5 and not busy:                  # a short cutscene: only a flat, well-known rate with room to spare
+            long = (run * 3)[:15]
+            cap = rules.find_cap(long, f)
+            if cap and cap[2] and rules.limiter(long, f, b) == ("cap", "high"):
+                return "cap"
+        return rules.limiter((run * 5)[:10], f, b)[0]   # too few for a cap to be seen in them
+
+    drops, menus = dips(judged, judge)
+    play = [s for s in judged if id(s) not in menus]
+    fps = sorted(rules.vals(play, "fps", True))
+    return {
+        "game": head["game"], "exe": head["exe"], "start": head["start"], "seconds": played(ss),
+        "judged": len(judged), "facts": facts(ss), "pre": head["pre"], "limits": limits, "also": also,
+        "fps": rules.median(fps) if fps else None, "fps_low": fps[int(0.05 * len(fps))] if fps else None,
+        "gpu_c": max(rules.vals(judged, "gpu_c"), default=None), "cpu_c": max(rules.vals(judged, "cpu_c"), default=None),
+        "gpu_w": rules.med(play, "gpu_w"), "cpu_w": rules.med(play, "cpu_w"), "gpu": rules.med(play, "gpu"),
+        "usual": {k: rules.med(play, k) for k in ("gpu", "gpu_w", "gpu_lim", "gpu_c", "cpu_c", "cpu_w", "cpu")},
+        "dips": drops, "modes": by_mode(play),
+    }
+
+
+def by_mode(ss):
+    """What the game did in each G-Helper mode, in the order of use; empty without G-Helper.
+    A mode in which the user switched processor boost on or off counts as two."""
+    parts, on = {}, lambda s: bool(s["boost"]) if s.get("boost") is not None else None
+    many = Counter((s.get("mode"), on(s)) for s in ss)                      # a few seconds are only the change itself
+    both = {m for m, _ in many if min(many[m, True], many[m, False]) >= 10}
+    for s in ss:
+        if s.get("mode"):
+            name = s["mode"] + (", boost %s" % ("on" if on(s) else "off") if s["mode"] in both else "")
+            parts.setdefault(name, []).append(s)
+    return [{"name": name, "seconds": len(p), "fps": rules.med(p, "fps", None, True), "gpu_w": rules.med(p, "gpu_w"),
+             "cpu_w": rules.med(p, "cpu_w"), "cpu_top": rules.med(p, "cpu_top"), "gpu_lim": rules.med(p, "gpu_lim"),
+             "cpu_c": max(rules.vals(p, "cpu_c"), default=None), "code": Counter(s["code"] for s in p).most_common(1)[0][0]}
+            for name, p in parts.items()]
+
+
+def dips(ss, judge):
+    """(up to five moments when the frame rate fell well below its usual level, and what was going on;
+    ids of the samples in menus and other capped stretches, which are no drops).
+
+    `judge` names the limit for a few samples. The recorded verdict looks back over ten seconds, so
+    during a short drop it still tells of the time before.
+    """
+    near, step = 300, 10                                # five minutes each way, or a long drop becomes the usual
+    out, run, menus, gap = [], [], set(), False
+    level = []
+    for i in range(0, len(ss), step):
+        around = rules.vals(ss[max(0, i - near):i + near], "fps", True)
+        level.append(rules.median(around) if len(around) >= 20 else None)
+
+    def flush():
+        if len(run) >= 2:
+            low = min(run, key=lambda s: s["game"]["fps"])
+            apps = [a for a in low["apps"] if a["cpu"] >= 1.0]
+            code, before = judge(run), ss[max(0, first - 60):first]
+            if code == "cap":
+                menus.update(map(id, run))
+            else:                                       # what was there before the drop as well doesn't explain it
+                old = {c for c, n in Counter(c for s in before for c in s["also"]).items() if n >= len(before) / 2}
+                out.append({"t": run[0]["t"], "end": run[-1]["t"], "low": low["t"], "seconds": len(run), "fps": low["game"]["fps"],
+                            "usual": usual, "code": code, "also": [c for c in low["also"] if c != code and c not in old],
+                            "app": max(apps, key=lambda a: a["cpu"])["name"] if apps else None})
+        run.clear()
+
+    usual = first = 0
+    for i, s in enumerate(ss):
+        f, usual_now = s["game"]["fps"], level[i // step]
+        if f is not None and usual_now and usual_now >= 25 and f < 0.6 * usual_now:
+            if not run:
+                usual, first = usual_now, i
+            run.append(s)
+            gap = False
+        elif run and not gap:
+            gap = True                                  # one good second doesn't end a drop
+        else:
+            flush()
+    flush()
+    out.sort(key=lambda d: d["fps"] / d["usual"])
+    return sorted(out[:5], key=lambda d: d["t"]), menus

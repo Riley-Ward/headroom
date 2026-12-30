@@ -1,0 +1,335 @@
+"""Opens the window on a hidden desktop with made-up samples. test_look runs this in processes of its own, because a
+program can't leave a desktop on which it has a window:
+
+    python -m tests.window click 1060 760       every page in every state, and a click on all there is to click
+    python -m tests.window draw                 every page at many widths and two screen scales: no text may touch another
+    python -m tests.window act                  what the pointer, the wheel, the keyboard and errors do
+"""
+import ctypes as C
+import os
+import random
+import shutil
+import sys
+import tempfile
+import tkinter as tk
+
+u = C.WinDLL("user32", use_last_error=True)
+u.CreateDesktopW.restype = C.c_void_p
+assert u.SetThreadDesktop(C.c_void_p(u.CreateDesktopW("HeadroomTest" + "".join(sys.argv[1:]), None, None, 0, 0x10000000, None)))
+
+from app import games, ui                               # noqa: E402 - only after the desktop has changed
+from tests.fake import FACTS, app, run                  # noqa: E402
+from tests.test_ghelper import MODES                    # noqa: E402
+
+LONG = "Call of Duty: Modern Warfare III - Campaign Remastered Edition"
+APPS = [app("HandBrake", cpu=3.8, ram=2e9, io=9e8), app("brave", cpu=.4, gpu=18, vram=2.1e9, ram=5e9), app("battle.net", cpu=.2, ram=4e8),
+        app("AVeryLongProgramNameThatNobodyShortened", cpu=.1, ram=3e8, vram=1e9, gpu=3)]
+SIZE = "%sx%s" % tuple(sys.argv[2:4]) if len(sys.argv) > 3 else "1060x760"
+
+
+def create_text(view, *at, text="", **how):
+    i = tk.Canvas.create_text(view, *at, text=text, **how)
+    view.written.append((i, text))
+    return i
+
+
+def delete(view, *what):
+    view.written = []
+    tk.Canvas.delete(view, *what)
+
+
+ui.View.create_text, ui.View.delete = create_text, delete       # remembers what is written: asking Tk for it is slow
+faults, opened, clicked = [], [], set()
+folder = tempfile.mkdtemp()
+os.startfile = opened.append
+a = ui.App(folder, start=False)
+a.root.report_callback_exception = lambda *e: faults.append(e)
+facts = dict(FACTS, ghelper=MODES)
+
+
+def settle():
+    a.root.update()
+
+
+def feed(ss):
+    for s in ss:
+        a.tracker.add(s, facts)
+    a.tick()
+    settle()
+
+
+def words(view):
+    return [(view.bbox(i), text) for i, text in view.written]
+
+
+def check(*where):
+    """No text may run over another or out of the window."""
+    for view in (a.head, a.body):
+        found, wide = sorted(words(view), key=lambda x: x[0][1]), view.winfo_width()
+        if not found:
+            faults.append((*where, "nothing drawn"))
+        for i, (p, s) in enumerate(found):
+            if p[0] < 0 or p[2] > wide:
+                faults.append((*where, "leaves the window", s))
+            for q, r in found[i + 1:]:
+                if q[1] >= p[3] - 3:
+                    break
+                if min(p[2], q[2]) - max(p[0], q[0]) > 1:
+                    faults.append((*where, "touch", s, r))
+
+
+def point(view, key, what="<Motion>"):
+    """Brings a spot into view as a user would, and points at it or clicks it."""
+    spot = next(x for x in view.hits if x[4] == key)
+    x, y = (spot[0] + spot[2]) / 2, (spot[1] + spot[3]) / 2
+    if view is a.body and not view.canvasy(0) <= y < view.canvasy(0) + view.winfo_height():
+        view.yview_moveto(max(0, y - 100) / float(view.cget("scrollregion").split()[3]))
+        settle()
+    view.event_generate(what, x=int(x), y=int(y - view.canvasy(0)))
+    settle()
+
+
+def look_everywhere(state):
+    below = a.below
+
+    def show(page):
+        a.below = below                                 # an earlier click may have changed it
+        a.show(page)
+        settle()
+
+    for page, _ in ui.PAGES:
+        show(page)
+        check(state, page)
+        for view in (a.head, a.body):
+            show(page)
+            for key in [x[4] for x in view.hits]:
+                show(page)
+                if not any(x[4] == key for x in view.hits):
+                    continue
+                point(view, key)
+                if view.hot != key and not key.startswith(("app ", "pick ")):
+                    faults.append((state, page, key, "does not feel the pointer", view.hot))
+                check(state, page, "pointing at", key)
+                if not key.startswith("pick "):
+                    point(view, key, "<Button-1>")
+                    clicked.add(key)
+    a.below = below
+
+
+def click():
+    look_everywhere("empty")
+    feed(run(30, 0, game=False, mode="Balanced", cpu=31.0, apps=APPS))
+    look_everywhere("before")
+    feed(run(140, 30, mode="Balanced", apps=APPS, g=lambda i: {"fps": None if 60 < i < 70 else 150 + i % 9, "thread": 0.97, "fg": not 80 < i < 90}))
+    look_everywhere("game")
+    for a.below in ("also", "before"):
+        look_everywhere("game, " + a.below)
+    feed(run(1, 170, gpu=None, gpu_w=None, gpu_lim=None, gpu_c=None, vram=None, vram_total=None, cpu_w=None, cpu_c=None, g={"fps": None, "thread": None}))
+    a.below = "recent"
+    look_everywhere("game, nothing to read")
+    a.config.mark("launcher", False)
+    feed(run(4, 175, game=False))
+    assert a.page == "reports", a.page
+    a.tracker.problem = "Something could not be saved."
+    look_everywhere("after")
+    print("clicked", sorted(clicked))
+    for kinds in (("tab ",), ("metric ",), ("sort ",), ("app ",), ("open ",), ("theme ",), ("forget ", "pforget ")):
+        if not any(k.startswith(kinds) for k in clicked):
+            faults.append("clicked nothing of the kind: " + kinds[0])
+    if not opened:
+        faults.append("opened nothing")
+
+
+def draw():
+    at = 0
+    for name in (LONG, "Counter-Strike 2", "The Witcher 3: Wild Hunt - Complete Edition"):
+        feed(run(70, at, mode="Balanced", g={"name": name, "exe": "x%d.exe" % at, "pid": 50 + at, "thread": 0.97}))
+        feed(run(4, at + 70, game=False))
+        at += 80
+    a.config.mark("AVeryLongProgramNameThatNobodyShortenedBecauseItIsReal", False)
+    feed(run(30, at, game=False, mode="Balanced", cpu=31.0, apps=APPS, gpu=22, vram=6.2e9))
+    playing = (run(45, at + 30, mode="Turbo", boost=6, cpu_top=4800, apps=APPS, cpu=60.0, gpu_w=122.0, gpu_lim=130.0, cpu_w=45.0, cpu_c=95, gpu_c=84, gpu=98,
+                   g={"name": LONG, "exe": "y.exe", "pid": 7, "fps": 1234, "thread": 0.85})
+               + run(45, at + 75, mode="Balanced", boost=0, cpu_top=2650, apps=APPS, cpu=100.0, gpu_w=74.0, gpu_lim=125.0, cpu_w=115.0, cpu_c=100, gpu_c=100, gpu=60,
+                     g={"name": LONG, "exe": "y.exe", "pid": 7, "fps": 980, "thread": 0.97}))
+    for state, ss in (("before", []), ("game", playing)):
+        if ss:
+            feed(ss)
+        for dots in (96, 144):
+            a.dots = lambda n=dots: n
+            a.rescale()
+            for wide in (560, 610, 660, 720, 780, 853, 900, 960, 1010, 1060, 1200, 1900, 2560):
+                a.root.geometry("%dx%d" % (wide * dots / 96, 700 * dots / 96))
+                for page, _ in ui.PAGES:
+                    for a.below in ("recent", "also", "before") if page == "now" and state == "game" and wide in (560, 853, 1060) else ("recent",):
+                        if page == "reports" and wide == 2560:
+                            a._sort_reports("fps")
+                        a.show(page)
+                        settle()
+                        check(state, page, a.below, wide, dots)
+                        if page == "programs":
+                            point(a.body, next(x[4] for x in a.body.hits if x[4].startswith("app ")))
+                            check(state, page, "pointing at the first", wide, dots)
+                            a.body._leave(None)
+
+
+def act():
+    say = lambda: " | ".join(s for _, s in words(a.body))
+    expect = lambda ok, what: None if ok else faults.append(what)
+
+    feed(run(30, 0, game=False, apps=APPS))
+    a.error = "A sensor could not be read: x"           # an error shows at once, and goes when it is over
+    a.tick()
+    settle()
+    expect("could not be read: x" in say(), "an error is not shown")
+    a.error = ""
+    a.tick()
+    settle()
+    expect("could not be read: x" not in say(), "an error stays")
+
+    def gone(path):
+        raise FileNotFoundError(2, "gone")
+    os.startfile, before = gone, os.startfile           # a click that fails says so, until the page changes
+    a.show("settings")
+    settle()
+    point(a.body, "Open the folder", "<Button-1>")
+    expect("The folder could not be opened" in say(), "a dead click")
+    a.show("programs")
+    settle()
+    expect("could not be opened" not in say(), "a click's error stays on other pages")
+    os.startfile = before
+
+    point(a.body, "app brave")                          # the link stays where it is while the order changes
+    point(a.body, "pick brave")
+    spot = lambda: next((x[:4] for x in a.body.hits if x[4] == "pick brave"), None)
+    old = spot()
+    feed(run(12, 30, game=False, apps=[app("brave", cpu=9), app("HandBrake", cpu=.1), app("new", cpu=5)]))
+    expect(old and spot() == old, "the link moved away from the pointer")
+    a.tracker.discard = 77
+    a.body.event_generate("<Button-1>", x=old[0] + 9, y=old[1] + 9)
+    settle()
+    expect(a.config.d["always"] == ["brave"] and a.page == "now", "the click chose nothing")
+    expect(a.tracker.discard is None, "a program called a game would still lose its record")
+    a._forget("brave")
+
+    many = [app("p%02d" % i, cpu=3 - i / 20) for i in range(50)]
+    feed(run(12, 42, game=False, apps=many))
+    a.show("programs")                                  # after the wheel, what is lit is what is under the pointer
+    settle()
+    point(a.body, "app p05")
+    a._scroll(3)
+    settle()
+    x, y = a.body.mouse
+    under = [h[4] for h in a.body.hits if h[0] <= x < h[2] and h[1] <= y < h[3]]
+    expect(a.body.canvasy(0) > 0 and a.body.hot in under and a.body.hot != "app p05", "lit is not what is under the pointer")
+    a.body._leave(None)
+
+    a.show("programs")                                  # by keyboard
+    for _ in range(40):
+        a._focus(1)
+        if a.focused == "app p03":
+            break
+    settle()
+    expect("This is my game" in say(), "the keyboard does not show the link")
+    a._press(None)
+    settle()
+    expect(a.config.d["always"] == ["p03"], "Enter chose nothing")
+    a._forget("p03")
+
+    feed(run(90, 54, apps=APPS))                        # more than a minute recorded: two clicks, and leaving takes the first back
+    game = a.tracker.view["sample"]["game"]
+    a.show("programs")
+    settle()
+    link = "pick " + game["name"]
+    for leave in (True, False):
+        point(a.body, "app " + game["name"])
+        point(a.body, link, "<Button-1>")
+        expect(a.sure and not a.tracker.discard and "Click again" in say(), "one click deletes a record")
+        check("sure")
+        if leave:
+            a.body._leave(None)
+            settle()
+            expect(not a.sure, "the first click still counts after leaving")
+    point(a.body, link, "<Button-1>")
+    expect(a.tracker.discard == game["pid"] and a.config.d["never"] == [games.stem(game["exe"]).lower()], "two clicks don't deny")
+
+    a._forget(games.stem(game["exe"]).lower())
+    feed(run(90, 150, apps=APPS, g={"pid": 9001, "name": "Delete Me"}))
+    feed(run(4, 240, game=False))                       # finish the game so Reports has a saved report to test two-click delete
+    a.show("reports")
+    settle()
+    expect(len(a.rows) >= 1, "no saved report to delete")
+    rep = a.rows[0]["report"]
+    rdel = "pick rdel " + rep
+    for leave in (True, False):
+        point(a.body, "open " + rep)
+        point(a.body, rdel, "<Button-1>")
+        expect(a.sure_report == rep and os.path.exists(rep) and ("Click again" in say() or "Again?" in say()), "one click deleted a report")
+        check("sure_report")
+        if leave:
+            a.body._leave(None)
+            settle()
+            expect(not a.sure_report, "first report delete click survived leaving")
+    point(a.body, rdel, "<Button-1>")
+    expect(not os.path.exists(rep) and not os.path.exists(rep[:-5] + ".json") and not os.path.exists(rep[:-5] + ".jsonl.gz"),
+           "two clicks didn't delete the report and its sidecars")
+
+    feed(run(90, 250, apps=APPS, g={"pid": 9002, "name": "Game A"}))
+    feed(run(4, 340, game=False))
+    feed(run(90, 350, apps=APPS, g={"pid": 9003, "name": "Game B"}))
+    feed(run(4, 440, game=False))
+    a.show("reports")
+    settle()
+    expect(len(a.rows) >= 2, "expected at least 2 saved reports for compare test, got %d" % len(a.rows))
+    point(a.body, "compare toggle", "<Button-1>")
+    expect(a.compare_mode and "Pick two reports" in say(), "compare mode didn't activate")
+    point(a.body, "open " + a.rows[0]["report"], "<Button-1>")
+    point(a.body, "open " + a.rows[1]["report"], "<Button-1>")
+    check("compare_picked")
+    expect(len(a.picked) == 2 and "Compare selected" in say(), "didn't select 2 reports")
+    before_open = len(opened)
+    point(a.body, "compare go", "<Button-1>")
+    expect(not a.compare_mode and len(opened) == before_open + 1 and os.path.exists(opened[-1]), "comparison HTML wasn't created and opened")
+    point(a.body, "compare toggle", "<Button-1>")       # the ones already made are one click away
+    point(a.body, "compare folder", "<Button-1>")
+    expect(opened[-1] == a.comparisons and os.path.isdir(a.comparisons), "earlier comparisons can't be opened")
+    check("compare_again")
+    point(a.body, "compare cancel", "<Button-1>")
+
+    expect(a.fresh and "report is ready" in say(), "a new report is not announced")
+    point(a.body, "open " + next(s["report"] for s in a.rows if s["report"] != a.fresh), "<Button-1>")
+    expect(a.fresh and "report is ready" in say(), "reading another report ends the announcement")
+    point(a.body, "open " + a.fresh, "<Button-1>")
+    expect(not a.fresh and "report is ready" not in say(), "a report stays new after it was opened")
+
+    feed(run(90, 450, apps=APPS, g={"pid": 9004, "name": "Game C"}))            # the bars say of when they are
+    expect("In use now" in say() and "Just before" not in say(), "the bars don't say that they are of now")
+    feed(run(8, 540, apps=APPS, g={"pid": 9004, "name": "Game C", "fg": False, "fps": None}))
+    expect("Just before" in say() and "In use now" not in say(), "old numbers are shown as those of now")
+    feed(run(4, 550, game=False))
+
+    a.root.report_callback_exception = a._fault         # a failing page leaves a trace, but only one
+    a.draw_settings = lambda *_: 1 / 0
+    told = set()
+    for _ in range(3):
+        a.show("settings")
+        settle()
+        a.root.after(1, lambda: a.draw_settings())      # and by another way
+        a.root.after(20, a.root.quit)
+        a.root.mainloop()
+        told.add(a.oops)
+    with open(os.path.join(folder, "error.log"), encoding="utf-8") as f:
+        expect(f.read().count("ZeroDivisionError") == 1, "a failure is not logged once")
+    expect(any(os.path.join(folder, "error.log") in t for t in told), "the message doesn't say where the details are")
+    a.page = "now"
+
+
+random.seed(3)
+a.root.geometry(SIZE)
+settle()
+{"click": click, "draw": draw, "act": act}[sys.argv[1]]()
+a.tracker.close()
+a.quit()
+shutil.rmtree(folder)
+print("faults", len(faults), *faults[:12], sep="\n")
+sys.exit(bool(faults))

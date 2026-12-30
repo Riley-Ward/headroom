@@ -1,0 +1,9 @@
+data/
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+HANDOFF.md
+Headroom.lnk
+version_info.txt

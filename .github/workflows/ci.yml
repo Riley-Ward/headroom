@@ -1,0 +1,134 @@
+name: CI and Portable Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          architecture: "x64"
+
+      - name: Run unit tests
+        run: |
+          python -m unittest `
+            tests.test_rules `
+            tests.test_session `
+            tests.test_games `
+            tests.test_ghelper `
+            tests.test_sampler `
+            tests.test_vendors `
+            tests.test_probe `
+            tests.test_compare `
+            tests.test_look.Room `
+            tests.test_look.Report `
+            tests.test_look.Window.test_smooth_picture `
+            tests.test_look.Window.test_both_themes_have_the_same_colours `
+            tests.test_look.Window.test_settings_survive_and_can_be_taken_back
+
+      - name: Smoke-test CLI flags
+        run: |
+          python headroom.pyw --version
+          python headroom.pyw --probe --json
+
+  package:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          architecture: "x64"
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Build portable Windows bundle
+        # PyInstaller --onedir bundles Python 3.13 x64 + tkinter/Tcl/Tk
+        # (Python's official Windows embeddable zip omits tkinter).
+        run: |
+          python tools/version_info.py version_info.txt
+          pyinstaller `
+            --onedir `
+            --windowed `
+            --noupx `
+            --noconfirm `
+            --clean `
+            --name Headroom `
+            --icon headroom.ico `
+            --version-file version_info.txt `
+            --add-data "app/report.html;app" `
+            --add-data "headroom.ico;." `
+            headroom.pyw
+
+      - name: Assemble portable zip
+        run: |
+          $dist = "dist\Headroom"
+          if (Test-Path "$dist\data") { throw "Refusing to package data/" }
+          if (-not (Test-Path "$dist\_internal\app\report.html")) { throw "Missing report.html in bundle" }
+          if (-not (Test-Path "$dist\_internal\headroom.ico")) { throw "Missing headroom.ico in bundle" }
+          $about = (Get-Item "$dist\Headroom.exe").VersionInfo
+          if ($about.ProductName -ne "Headroom" -or -not $about.ProductVersion) { throw "Headroom.exe has no name or version" }
+          Copy-Item README.md, LICENSE, SECURITY.md $dist
+          Compress-Archive -Path $dist -DestinationPath "dist\Headroom-windows-x64.zip" -Force
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Headroom-windows-x64
+          path: dist/Headroom-windows-x64.zip
+          if-no-files-found: error
+
+  release:
+    # A version tag drafts a release from the zip built above. Publishing it stays a person's decision.
+    # docs/release-notes.md must be rewritten for each version and start with "Headroom <version>", or the job stops.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: Headroom-windows-x64
+
+      # Signed proof that this zip was built here from this source. GitHub offers it to public repositories only.
+      - name: Attest where the zip comes from
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest@v4
+        with:
+          subject-path: Headroom-windows-x64.zip
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTESTED: ${{ !github.event.repository.private }}
+        run: |
+          $version = (Select-String -Path app/__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME doesn't match version $version" }
+          $notes = Get-Content docs/release-notes.md -Raw -Encoding utf8
+          if ($notes -notmatch "^Headroom $([regex]::Escape($version))\b") { throw "docs/release-notes.md isn't about Headroom $version" }
+          $hash = (Get-FileHash Headroom-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+          $notes += "`n## Checking the download`n`nYou don't have to, but you can. In PowerShell, ``Get-FileHash Headroom-windows-x64.zip`` should show this SHA-256:`n`n``````text`n$hash`n```````n"
+          if ($env:ATTESTED -eq "true") {
+            $notes += "`nGitHub also keeps a signed record that this zip was built from the source here. With [GitHub's command-line tool](https://cli.github.com):`n`n``````powershell`ngh attestation verify Headroom-windows-x64.zip -R $env:GITHUB_REPOSITORY`n```````n"
+          }
+          Set-Content notes.md $notes -Encoding utf8
+          gh release create $env:GITHUB_REF_NAME Headroom-windows-x64.zip --draft --title "Headroom $version" --notes-file notes.md
