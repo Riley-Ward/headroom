@@ -105,7 +105,7 @@ class Probe(unittest.TestCase):
 
     def test_the_model_is_said_once(self):
         for said, want in ((("LENOVO", "83F5", "Legion 5 16IRX9"), "LENOVO 83F5 Legion 5 16IRX9"),
-                           (("ASUSTeK COMPUTER INC.", "ROG Zephyrus G16 GU605CW", "ROG Zephyrus G16"), "ASUSTeK COMPUTER INC. ROG Zephyrus G16 GU605CW"),
+                           (("ASUSTeK COMPUTER INC.", "ROG Strix G16 G614JV", "ROG Strix G16"), "ASUSTeK COMPUTER INC. ROG Strix G16 G614JV"),
                            (("", None, 7), "7"), ((None, None, None), "")):
             with mock.patch.object(probe.winapi, "reg", side_effect=said):
                 self.assertEqual(probe.winapi.model(), want)
