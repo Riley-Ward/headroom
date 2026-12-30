@@ -122,7 +122,7 @@ Though releases aren't signed yet, this is how each of them is made:
 
 - GitHub Actions builds the release from the tagged source, following [these steps](.github/workflows/ci.yml). Nobody (including me) uploads a build from their own PC.
 - I ([Riley Ward](https://github.com/Riley-Ward)) maintain the code, review any changes from other people, and approve every release.
-- The tools that build it are pinned to exact versions, so a new version of one of them can't change the download without me noticing.
+- PyInstaller (which packages it) and the steps from GitHub are pinned to exact versions, so an update to one of them can't change the download without me noticing. Python itself is the newest version of 3.13, in order to get its security fixes.
 - Headroom doesn't send any information to other computers.
 
 Since you don't need Python to run the download, the parts of it that Headroom uses are included. Python's own modules for network connections and encryption (such as `_socket` and OpenSSL) are left out, as Headroom never uses them.
