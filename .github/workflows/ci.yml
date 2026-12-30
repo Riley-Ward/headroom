@@ -33,6 +33,7 @@ jobs:
             tests.test_ghelper `
             tests.test_sampler `
             tests.test_vendors `
+            tests.test_sticks `
             tests.test_probe `
             tests.test_compare `
             tests.test_look.Room `

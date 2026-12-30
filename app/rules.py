@@ -610,10 +610,10 @@ def explain(code, ss, facts, base=None):
         advice = _close_cpu(ss)
     elif code == "cpu_full":
         detail = "All processor cores are busy (%.0f%%), and the graphics card waits for them (%.0f%% busy)." % (n("cpu"), n("gpu"))
-        advice = "Lower settings that load the processor: crowds, view distance, physics, ray tracing. In-game DLSS or FSR Frame Generation can help, but adds a little input delay." + _faster_mode(ss, mode)
+        advice = "Lower settings that load the processor: crowds, view distance, physics, ray tracing. In-game DLSS or FSR Frame Generation can help, but adds a little input delay." + _faster_mode(ss, mode) + _second_stick(facts)
     elif code == "cpu_thread":
         detail = "The game relies mostly on one processor core (%.0f%%), so other cores can sit idle while the graphics card waits (%.0f%% busy). More cores would not help." % (100 * n("thread", True), n("gpu"))
-        advice = "Lower view distance, crowds, shadows, or physics. Lower resolution or texture quality won't help here. In-game DLSS or FSR Frame Generation can, but adds a little input delay." + _faster_mode(ss, mode)
+        advice = "Lower view distance, crowds, shadows, or physics. Lower resolution or texture quality won't help here. In-game DLSS or FSR Frame Generation can, but adds a little input delay." + _faster_mode(ss, mode) + _second_stick(facts)
         if not vals(ss, "fps", True):
             detail += " The frame rate can't be read here, and a frame cap can look the same."
         if boost_off(ss):
@@ -676,6 +676,17 @@ def _faster_mode(ss, mode):
     if mode or not vals(ss, "batt") or mean(vals(ss, "batt_w")) <= -3:
         return ""
     return " A quiet performance mode can also hold the processor back, so try the fastest one in the laptop's own app."
+
+
+def one_stick(facts):
+    """What is known of the memory if only one slot is in use for certain, or None."""
+    m = facts.get("memory")
+    return m if m and m["alone"] else None
+
+
+def _second_stick(facts):
+    m = one_stick(facts)
+    return " A second memory stick would likely help as well, since only 1 of %d slots is in use." % m["slots"] if m else ""
 
 
 def _fans(mode, facts):
@@ -829,6 +840,11 @@ def precheck(ss, facts):
     hz = facts.get("refresh")
     if hz and hz[2] < 0.9 * hz[3]:
         told("refresh")
+    m = one_stick(facts)
+    if m:
+        add("info", "Only one memory slot in use", "All %.0f GB sit in 1 of %d slots, so the processor reaches its memory at about half the speed that two sticks allow. "
+            "Games that wait for the processor lose frames that way." % (m["gb"], m["slots"]),
+            "Add a second stick of the same size and speed, if your PC can be opened.")
     if facts.get("background_recording"):
         add("info", "Background recording is on", "Windows records your play all the time; this usually costs a few frames per second.",
             "Windows Settings > Gaming > Captures.")

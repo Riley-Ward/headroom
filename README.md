@@ -62,7 +62,7 @@ There are a number of things that can limit a game, some of them more obvious th
 
 For the graphics card, Headroom looks at whether it's fully used, at its power limit, too hot, out of video memory, held back by the laptop, or switched off, as well as whether the game is even running on it in the first place. If it says that the card is fully used, that's actually a good sign, since it means nothing else seems to be holding the card back.
 
-For the processor, it looks at whether one core (or all of them) is full, along with heat, power limits (only if you use G-Helper), a capped speed, and boost being turned off.
+For the processor, it looks at whether one core (or all of them) is full, along with heat, power limits (only if you use G-Helper), a capped speed, and boost being turned off. Headroom also tells you if only one of your memory slots is in use, since this slows down games that wait for the processor.
 
 Outside of those two, it also looks for playing on battery, a weak charger, a quiet or power-saving mode, a frame cap, a screen that isn't at its highest refresh rate, low memory, a busy drive, slow drivers, and other programs getting in the way.
 
@@ -145,7 +145,7 @@ Some of the tests compare Headroom's readings to those of Windows' own tools, so
 
 | File | What it does |
 |---|---|
-| `app/winapi.py`, `app/vendors.py` | Read Windows, NVIDIA, Intel, and AMD |
+| `app/winapi.py`, `app/vendors.py`, `app/sticks.py` | Read Windows, NVIDIA, Intel, AMD, and the memory sticks |
 | `app/ghelper.py` | Reads G-Helper's settings |
 | `app/sampler.py` | Takes one reading of everything per second |
 | `app/games.py` | Works out which program is the game |

@@ -52,6 +52,14 @@ Apart from Python itself, every library is loaded from Windows' own `System32` f
 
 Both of these libraries come with your graphics driver, and neither is included with Headroom.
 
+### `app/sticks.py`
+
+| Library | Functions | Why |
+|---|---|---|
+| `kernel32.dll` | `GetSystemFirmwareTable` (`RSMB`) | See whether only one memory slot is in use, along with the size, type, and speed of the memory. |
+
+Windows can only hand over this list as a whole, and it can also contain serial numbers. Headroom skips those, and doesn't save or show any part of the list other than the memory's size, type, speed, width, and slots.
+
 ### `app/ink.py`
 
 | Library | Functions | Why |

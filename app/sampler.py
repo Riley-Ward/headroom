@@ -4,7 +4,7 @@ import re
 import threading
 import time
 
-from . import games, ghelper, vendors, winapi
+from . import games, ghelper, sticks, vendors, winapi
 
 GAP = 6.0                       # a longer pause (sleep, freeze) makes the differences meaningless
 STUCK = 30                      # seconds, both calm and busy, after which a sensor that never moved is no sensor
@@ -60,6 +60,8 @@ class Sampler:
         self.finder = games.Finder(winapi.process_path, never, always)
         self.cores = os.cpu_count() or 1
         self.settings, self.settings_at = winapi.settings(), time.monotonic()
+        self.sticks = sticks.read_layout()              # nobody changes them while the PC runs
+        self.memory = sticks.summary(*self.sticks, winapi.memory()["ram_total"])
         self.ghelper, self.gh = ghelper.GHelper(), None
         self.prev = None
         self.game_pid = None
@@ -127,7 +129,7 @@ class Sampler:
                  gpu_max_w=getattr(nv, "max_w", None),
                  gpu_max_mhz=getattr(nv, "max_mhz", None),
                  gpu_driver=getattr(nv, "driver", ""),
-                 gpu_source=src,
+                 gpu_source=src, memory=self.memory,
                  ghelper=self.gh and self.gh["modes"])
         return s
 

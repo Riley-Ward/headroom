@@ -2,6 +2,7 @@
 No usernames, paths, programs or games: whatever is added here is shown to the user and may end up on a public page."""
 import sys
 import time
+from collections import Counter
 
 from . import __version__, sampler, vendors, winapi
 
@@ -118,11 +119,20 @@ def _engine_types(raw_pdh):
     return {"adapter_count": len(luids), "types": sorted(kinds - {""})}
 
 
+def _sticks(found, slots):
+    """"2 x 8 GB DDR5 at 5600 MT/s, 64 bits wide; 2 slots", with sticks that are the same put together."""
+    kinds = Counter("%s%s%s%s%s" % ("%g GB" % x["gb"] if x["gb"] else "unknown size", " " + x["type"] if x["type"] else "",
+                                    " at %d MT/s" % x["runs"] if x["runs"] else "", ", %d bits wide" % x["width"] if x["width"] else "",
+                                    ", soldered" if x["soldered"] else "") for x in found)
+    return "%s; %s" % (" + ".join("%d x %s" % (n, k) for k, n in kinds.items()), "%d slots" % slots if slots else "slots unclear") if found else ""
+
+
 def details(s):
     """What Windows and the driver offer beyond the readings in use, from a running sampler. Asks the card nothing."""
     raw, held, nv = s.raw, (s.prev or {}).get("held") or {}, getattr(s, "nv", None)
     return {
         "model": winapi.model(),
+        "memory_sticks": _sticks(*s.sticks),
         "gpu_library": {
             "in_use": (getattr(nv, "source", "nvml") if nv and nv.ok else ""),
             "has": [vendors.ADLX_NAMES[n] for n in sorted(getattr(nv, "has", ()))] if nv and nv.ok else [],
@@ -168,6 +178,7 @@ def lines(d):
             ("Windows", d["os"]),
             ("Processor", of(d["cpu_name"], "%d threads" % d["cores"] if d["cores"] else "", ", ")),
             ("Memory", num(d["memory_gb"], " GB", 1)),
+            ("Memory sticks", d.get("memory_sticks")),
             ("Graphics", "; ".join(cards) or d["gpu_name"]),
             ("Card in use", of(d["gpu_name"], "driver " + d["gpu_driver"] if d["gpu_driver"] else "", ", ")),
             ("Its maximum", of(num(d["gpu_max_w"], " W"), num(d["gpu_max_mhz"], " MHz"), ", ")),
