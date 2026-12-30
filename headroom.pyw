@@ -19,15 +19,22 @@ def base_dir():
     return os.path.dirname(os.path.abspath(__file__))
 
 
+def by_winget(here):
+    """Whether winget put the program here. It deletes this whole folder when it upgrades or removes Headroom."""
+    parent = os.path.dirname(here)                      # winget names it after the package, or keeps its list of files in it
+    return (os.path.basename(parent).lower().startswith("rileyward.headroom_")
+            or os.path.isfile(os.path.join(parent, "RileyWard.Headroom_Microsoft.Winget.Source_8wekyb3d8bbwe.db")))
+
+
 def data_dir(here=None):
-    """Prefer `<here>\\data`, falling back to `%LOCALAPPDATA%\\Headroom\\data` if read-only or inside `%TEMP%`."""
+    """Prefer `<here>\\data`, falling back to `%LOCALAPPDATA%\\Headroom\\data` if read-only, inside `%TEMP%` or winget's."""
     here = here or base_dir()
     # real paths, because %TEMP% can be in the short 8.3 form (C:\Users\SOMEON~1\...)
     real = lambda p: os.path.normcase(os.path.realpath(p)).rstrip("\\") + "\\"
-    in_temp = any(real(here).startswith(real(t)) for t in (os.environ.get("TEMP"), os.environ.get("TMP")) if t)
+    short_lived = any(real(here).startswith(real(t)) for t in (os.environ.get("TEMP"), os.environ.get("TMP")) if t) or by_winget(here)
     candidate = os.path.join(here, "data")
     target = candidate if os.path.isdir(candidate) else here
-    if not in_temp and (os.path.isdir(candidate) or not os.path.exists(candidate)):        # not if a file has that name
+    if not short_lived and (os.path.isdir(candidate) or not os.path.exists(candidate)):    # not if a file has that name
         try:
             probe_f = os.path.join(target, ".write_test")
             with open(probe_f, "w", encoding="utf-8") as f:

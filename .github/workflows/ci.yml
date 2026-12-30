@@ -111,6 +111,27 @@ jobs:
           if (-not $p.WaitForExit(20000)) { $p.Kill(); throw "Headroom didn't close" }
           if (Test-Path dist\Headroom\data\error.log) { throw (Get-Content dist\Headroom\data\error.log -Raw) }
 
+      - name: Try it the way winget installs it
+        # Started through a link, from a folder that winget deletes with every upgrade: nothing may be kept in there.
+        run: |
+          $package = "$env:RUNNER_TEMP\Packages\RileyWard.Headroom_Microsoft.Winget.Source_8wekyb3d8bbwe"
+          $link = "$env:RUNNER_TEMP\Links\Headroom.exe"
+          Expand-Archive dist\Headroom-windows-x64.zip $package
+          $null = New-Item -ItemType Directory (Split-Path $link)
+          $null = New-Item -ItemType SymbolicLink -Path $link -Target "$package\Headroom\Headroom.exe"
+          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\Local"
+          $null = New-Item -ItemType Directory $env:LOCALAPPDATA
+          $p = Start-Process $link -PassThru
+          for ($i = 0; $i -lt 60 -and $p.MainWindowTitle -ne "Headroom"; $i++) { Start-Sleep -Milliseconds 500; $p.Refresh() }
+          if ($p.MainWindowTitle -ne "Headroom") { $p.Kill(); throw "Headroom's window didn't open through a link: '$($p.MainWindowTitle)'" }
+          Start-Sleep 5
+          $null = $p.CloseMainWindow()
+          if (-not $p.WaitForExit(20000)) { $p.Kill(); throw "Headroom didn't close" }
+          $kept = "$env:LOCALAPPDATA\Headroom\data"
+          if (Test-Path "$kept\error.log") { throw (Get-Content "$kept\error.log" -Raw) }
+          if (-not (Test-Path "$kept\sessions")) { throw "Headroom kept nothing in $kept" }
+          if (Test-Path "$package\Headroom\data") { throw "Headroom kept its data where winget deletes it" }
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Headroom-windows-x64
