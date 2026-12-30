@@ -341,7 +341,7 @@ def limiter(ss, facts, base=None):
 
 def detour(ss):
     """Whether the card draws the game, but the processor's graphics put it on the screen. On battery that's how it should be."""
-    return all(s["game"].get("via") and s["ac"] and s["game"]["gpu"] > s["game"]["igpu"] for s in ss)
+    return all(s["game"].get("via") and s["ac"] and s["game"]["gpu"] > max(10, s["game"]["igpu"]) for s in ss)
 
 
 def contributors(ss, facts, base=None, code=None):
@@ -640,7 +640,7 @@ def explain(code, ss, facts, base=None):
         advice = "Windows Settings > System > Display > Advanced display: choose the higher rate."
     elif code == "detour":
         via = next((s["game"]["via"] for s in reversed(ss) if s.get("game") and s["game"].get("via")), "")
-        via = " ".join(re.sub(r"\((R|TM|\d+ ?GB)\)", "", via).split())
+        via = " ".join(re.sub(r"(?i)\((R|TM|\d+ ?GB)\)", "", via).split())
         detail = "The graphics card draws the game, but the processor's built-in graphics%s put each frame on the screen. This can cost a few frames, mostly at high frame rates." % (
             " (%s)" % via if via else "")
         if not has("batt"):
@@ -648,7 +648,7 @@ def explain(code, ss, facts, base=None):
         else:
             advice = ("In G-Helper, try Ultimate under GPU Mode if your laptop has it. " if facts.get("ghelper") else
                       "See if the laptop's own app can connect the screen straight to the graphics card (often called a MUX switch or discrete graphics mode). ")
-            advice += "It uses more battery, so switch back afterwards. An external screen may only need another port."
+            advice += "This may need a restart and uses more battery, so switch back afterwards. An external screen may only need another port."
     elif code == "vram_tight":
         detail = "%s of %s video memory is in use. A little more and the game will stutter." % (gb(n("vram")), gb(n("vram_total")))
         advice = "Lower the texture quality if you notice stutter. " + _vram_apps(ss)

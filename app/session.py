@@ -207,6 +207,9 @@ def load(path):
     return head, ss
 
 
+DAMAGED = OSError, EOFError, zlib.error, ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError      # what a broken file can cause
+
+
 def finish(path):
     """Turns a plain record into summary, report and compressed data. None if it was too short to keep."""
     from . import report
@@ -246,7 +249,7 @@ def current(s):
             with open(name + ".new", "w", encoding="utf-8") as f:
                 f.write(text)
             os.replace(name + ".new", name)
-    except (OSError, EOFError, zlib.error, ValueError, KeyError, TypeError):
+    except DAMAGED:
         for name in (stem + ".json.new", path + ".new"):
             if os.path.exists(name):
                 os.remove(name)                         # the old report is still better than none
@@ -263,7 +266,7 @@ def recover(folder):
         if name.endswith(".jsonl"):
             try:
                 finish(os.path.join(folder, name))
-            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            except DAMAGED:
                 pass                                    # damaged beyond use; it stays where it is
 
 
@@ -297,19 +300,23 @@ def sessions(folder):
 GENERIC = {"game", "java", "javaw", "client", "launcher", "main", "app", "application", "player", "start", "nw"}      # names that say nothing of the game
 
 
+def _passed_over(error):
+    """An earlier game can't be compared. That must not cost the new one its report. The tests watch this, so that no mistake hides here."""
+
+
 def last_time(folder, s):
     """The part of a report that compares the game `s` with the last time it was played; "" if there is nothing to compare."""
     from . import since
     if not s["fps_range"] or s["game"].lower() in GENERIC:
         return ""
-    try:                                                # whatever is wrong with an earlier game must not cost this one its report
-        same = [x for x in sessions(folder) if (x["game"], x.get("exe")) == (s["game"], s["exe"]) and x["start"] < s["start"]]
-        for x in sorted(same, key=lambda x: -x["start"]):       # the files are named by the clock on the wall, which can be set back
+    before = lambda x: (x["game"], x.get("exe")) == (s["game"], s["exe"]) and isinstance(x["start"], (int, float)) and x["start"] < s["start"]
+    for x in sorted(filter(before, sessions(folder)), key=lambda x: -x["start"]):       # the files are named by the clock on the wall, which can be set back
+        try:
             x = _with_range(x)
-            if x["fps_range"] and x["start"] < s["start"]:      # else it was too short, or in a window: look further back
+            if x["fps_range"] and before(x):            # else it was too short, or in a window: look further back
                 return since.html(x, s)
-    except Exception:
-        pass
+        except Exception as e:
+            _passed_over(e)
     return ""
 
 
@@ -320,8 +327,10 @@ def _with_range(x):
     stem = os.path.splitext(x["report"])[0]
     try:
         new = summarize(*load(stem + ".jsonl.gz"))
-    except Exception:
-        new = dict(x, play=0, fps_range=None)           # its record is damaged or gone
+    except DAMAGED as e:
+        new = dict(x, play=0, fps_range=None)
+        if isinstance(e, OSError) and not isinstance(e, gzip.BadGzipFile):
+            return new                                  # perhaps only in use by another program: try again next time
     was = _known.get(stem + ".json")
     if was:
         _known[stem + ".json"] = was[0], new
@@ -411,7 +420,12 @@ def moved(ss):
     minutes = sorted(rules.median(fps[i:i + 60]) for i in range(0, len(fps) - 59, 60))
     if len(minutes) < 5:
         return None
-    cut, usual = max(len(minutes) // 10, len(minutes) >= 7), rules.median(fps)      # a single odd minute says little
+    cut, usual = len(minutes) // 10, rules.median(fps)
+    if not cut and len(minutes) >= 7:                   # too few to leave out a tenth, but one minute far off all others says little
+        for odd, near, rest in ((minutes[0], minutes[1], minutes[1:]), (minutes[-1], minutes[-2], minutes[:-1])):
+            if abs(odd - near) > 2 * (rest[-1] - rest[0]):
+                minutes = rest
+                break
     return [min(minutes[cut], usual), max(minutes[-1 - cut], usual)]
 
 

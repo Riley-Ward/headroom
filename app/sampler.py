@@ -40,9 +40,10 @@ def _built_in(card):
 
 
 def _in_processor(card):
-    """Whether these graphics are surely part of the processor. Intel's cards are named Arc A370M, B580, or Pro B50,
-    its built-in ones UHD, Iris, Arc 140T, or Arc B390."""
-    return _built_in(card) or card["vendor"] == 0x8086 and not re.search(r"\b(a\d{2,3}m?|b[5-9]\d{1,2})\b", _plain(card["name"]))
+    """Whether these graphics are surely part of the processor. An Intel name that isn't known to be may be a card:
+    Arc A370M, B580, and Pro B50, Iris Xe MAX, and whatever comes next."""
+    return _built_in(card) or card["vendor"] == 0x8086 and "xe max" not in _plain(card["name"]) and bool(
+        re.search(r"\b(uhd|hd graphics|iris|intel graphics|arc graphics|arc (pro )?1\d\d[tv]|arc b3\d\d)\b", _plain(card["name"])))
 
 
 def _listed(alt, cards):
@@ -399,7 +400,9 @@ class Sampler:
 
     def _via(self, cur):
         """The processor's graphics if the game's screen is wired to them and not to the card that draws the game,
-        "" if it's wired to that card, and None if Windows doesn't say or it's a chip of another kind."""
+        "" if it's wired to that card, and None if Windows doesn't say, it's a chip of another kind, or the game's own load on either chip isn't known for sure."""
+        if not self._sure():
+            return None
         at = self.frames.card(cur["device"])
         return "" if at is not None and at == self.nv_luid else self.inside.get(at)
 

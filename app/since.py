@@ -3,7 +3,7 @@ from . import rules
 
 # One match can run at half the rate of another with nothing changed. So a difference counts only
 # if each game's usual frame rate lies outside of what the other one moved through by itself.
-LEAST = 3, 0.05                                         # and if it is more than this many frames, and this share
+LEAST = 1, 0.05                                         # and if it is more than this many frames, and this share
 
 LIMITS = (("cpu_w", "Processor limit", "W", "not set"), ("gpu_w", "Card limit", "W", None),        # None: may only be unknown
           ("gpu_c", "Card heat limit", "°C", "not set"), ("gpu_mhz", "Card clock limit", "MHz", "not set"))
@@ -22,14 +22,14 @@ def _power(x):
 
 
 def _modes(s):
-    """{number of a G-Helper mode, or its name if that is all there is: [name, share of the game]}.
-    Empty if G-Helper was closed for much of the game, as nobody knows what was set then."""
-    out, all_ = {}, s["play"] or 1
-    if sum(m["seconds"] for m in s["modes"]) < 0.75 * all_:
+    """{number of a G-Helper mode, or its name if that is all there is: [name, share of the time that G-Helper was open]}.
+    Closing it leaves its settings in place. Empty if it was closed for much of the game, as somebody else may have changed them then."""
+    out, known = {}, sum(m["seconds"] for m in s["modes"])
+    if known < 0.75 * (s["play"] or 1):
         return out
-    number = {m["name"]: m["n"] for m in s["facts"].get("ghelper") or ()}
+    number = {m["name"]: m.get("n", m["name"]) for m in s["facts"].get("ghelper") or ()}
     for m in s["modes"]:
-        out.setdefault(number.get(m["mode"], m["mode"]), [m["mode"], 0])[1] += m["seconds"] / all_
+        out.setdefault(number.get(m["mode"], m["mode"]), [m["mode"], 0])[1] += m["seconds"] / known
     return out
 
 
@@ -69,7 +69,7 @@ def changes(a, b):
         if fa.get("power_mode") and fb.get("power_mode") and fa["power_mode"] != fb["power_mode"]:
             add("Windows power mode", fa["power_mode"], fb["power_mode"], "Windows' power mode")
         for n in mb:                                    # the same modes, but their own settings may have been changed
-            pa, pb = (next((m for m in f.get("ghelper") or () if m["n"] == n), None) for f in (fa, fb))
+            pa, pb = (next((m for m in f.get("ghelper") or () if m.get("n", m["name"]) == n), None) for f in (fa, fb))
             if not (pa and pb and min(share(ma, n), share(mb, n)) >= 0.1):
                 continue
             burst = (("cpu_burst_w", "Processor burst limit", "W", "not set"),) if pa.get("cpu_w") == pb.get("cpu_w") else ()

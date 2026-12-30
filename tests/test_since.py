@@ -1,9 +1,11 @@
 import copy, json, os, random, re, shutil, tempfile, unittest
+from unittest import mock
 from tests.fake import FACTS, run
 from app import report, session, since
 
 G_HELPER = [{"n": 0, "base": 0, "name": "Balanced", "cpu_w": 45, "cpu_burst_w": 60, "gpu_w": 110.0, "gpu_c": 87, "gpu_mhz": None, "boost": 0, "power_mode": "Balanced"},
             {"n": 1, "base": 1, "name": "Turbo", "cpu_w": None, "cpu_burst_w": None, "gpu_w": 130.0, "gpu_c": 87, "gpu_mhz": None, "boost": 2, "power_mode": "Balanced"}]
+MEMORY = {"sticks": 2, "slots": 2, "gb": 32.0, "soldered": False, "alone": False}
 DAY = 86400
 
 
@@ -17,7 +19,13 @@ class LastTime(unittest.TestCase):
         random.seed(3)
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
-        self.day = 0
+        self.day, self.missed = 0, []
+        p = mock.patch.object(session, "_passed_over", self.missed.append)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def tearDown(self):                                 # a mistake in the comparison would only make it disappear
+        self.assertEqual(self.missed, [])
 
     def game(self, *fps, seconds=420, facts=None, name="Test Game", exe="Game.exe", **kw):
         """Plays one game, a day after the one before, and returns the path of its report."""
@@ -150,6 +158,8 @@ class LastTime(unittest.TestCase):
                 json.dump(bad, f)
             self.assertTrue(os.path.exists(self.game(100, 140, 180, seconds=330, exe="Game.exe")))
             self.day -= 1
+        self.assertGreaterEqual(len(self.missed), 3)
+        self.missed.clear()
 
     def test_damage_of_every_kind_leaves_this_report_whole(self):
         first = self.game(100, 140, 180)
@@ -167,6 +177,56 @@ class LastTime(unittest.TestCase):
             self.assertGreater(os.path.getsize(self.game(100, 140, 180)), 10000)
             self.assertTrue(os.path.exists(self.path(self.day)[:-5] + ".json"))
             os.remove(self.path(self.day)[:-5] + ".json")
+        self.assertEqual([type(e) for e in self.missed], [OverflowError])
+        self.missed.clear()
+
+    def test_a_damaged_game_does_not_hide_the_one_before_it(self):
+        self.game(100, 140, 180, boost=0)
+        with open(self.game(100, 140, 180)[:-5] + ".json", encoding="utf-8") as f:
+            good = json.load(f)
+        for bad in (dict(good, start="x"), dict(good, start=float("nan")), dict(good, facts=5), dict(good, fps=float("inf"))):
+            with open(self.path(2)[:-5] + ".json", "w", encoding="utf-8") as f:
+                json.dump(bad, f)
+            self.assertEqual(self.said(self.game(100, 140, 180, boost=2))[1]["Processor boost"], ("Off", "On"))
+            self.day -= 1
+        self.missed.clear()
+
+    def older(self, path, **change):
+        """Turns a saved game into one that a Headroom before 0.1.3 wrote."""
+        with open(path[:-5] + ".json", encoding="utf-8") as f:
+            old = {k: v for k, v in json.load(f).items() if k not in ("fps_range", "boost", "battery", "cpu_top", "play", "capped")}
+        with open(path[:-5] + ".json", "w", encoding="utf-8") as f:
+            json.dump(dict(old, **change), f)
+
+    def test_a_record_in_use_is_read_next_time(self):
+        self.older(self.game(100, 140, 180, boost=0))
+        real, locked = session.load, []
+
+        def load(path):
+            if path.endswith(".gz") and not locked:
+                locked.append(path)
+                raise PermissionError(13, "in use")
+            return real(path)
+        with mock.patch.object(session, "load", load):
+            self.assertIsNone(self.said(self.game(100, 140, 180, boost=0)))
+            os.remove(self.path(2)[:-5] + ".json")
+            self.assertEqual(self.said(self.game(100, 140, 180, boost=2))[1]["Processor boost"], ("Off", "On"))
+
+    def test_a_record_of_another_game(self):
+        self.older(self.game(100, 140, 180, name="Other Game", exe="Other.exe"), game="Test Game", exe="Game.exe")
+        self.assertIsNone(self.said(self.game(100, 140, 180)))
+
+    def test_a_damaged_record_keeps_its_old_report(self):
+        path = self.game(100, 140, 180)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("a report by an older Headroom")
+        with session.gzip.open(path[:-5] + ".jsonl.gz", "rt", encoding="utf-8") as f:
+            lines = [json.loads(x) for x in f]
+        for d in lines[50:]:
+            d.update(cpu_w=float("inf"), gpu_w=float("inf"))
+        with session.gzip.open(path[:-5] + ".jsonl.gz", "wt", encoding="utf-8") as f:
+            f.write("\n".join(map(json.dumps, lines)))
+        self.assertEqual(session.current(next(s for s in session.sessions(self.dir))), path)
 
     def test_a_small_difference_is_none(self):
         self.game(119, 120, 121)
@@ -175,11 +235,42 @@ class LastTime(unittest.TestCase):
     def test_one_odd_minute_hides_nothing(self):
         odd = [dict(s, code="gpu_full", conf="high", also=[], facts=FACTS) for s in run(480, g=lambda i: {"fps": 180.0 if i < 60 else 101.0})]
         self.assertEqual(session.moved(odd), [101.0, 101.0])
+        spread = [dict(s, code="gpu_full", conf="high", also=[], facts=FACTS) for s in run(420, g=lambda i: {"fps": 100.0 + 10 * (i // 60)})]
+        self.assertEqual(session.moved(spread), [100.0, 160.0])                 # none of these minutes is odd
 
     def test_the_usual_rate_lies_within_its_range(self):
         ss = [dict(s, code="gpu_full", conf="high", also=[], facts=FACTS) for s in run(600, g=lambda i: {"fps": 80.0 if i % 60 < 31 and i < 540 else 140.0})]
         low, high = session.moved(ss)
         self.assertTrue(low <= session.rules.median([s["game"]["fps"] for s in ss]) <= high)
+
+    def test_a_real_difference_at_a_low_frame_rate(self):
+        steady = lambda fps: mock.patch(__name__ + ".scenes", lambda *a: lambda i: {"fps": fps + i % 2 / 10})
+        with steady(10.0):
+            self.game(10)
+        with steady(12.6):
+            say, _ = self.said(self.game(13))
+        self.assertIn("The usual frame rate was higher, with 13 fps now and 10 last time", say)
+
+    def test_every_other_thing_that_can_change(self):
+        """Each of these has a line of its own, which no other test reaches."""
+        mode = lambda **kw: {"ghelper": [dict(G_HELPER[0], **kw)]}
+        for was, now, row, said in (
+                ({"memory": dict(MEMORY, sticks=1, gb=16.0, alone=True)}, {"memory": MEMORY}, "Memory", ("16 GB in 1 slot", "32 GB in 2 slots")),
+                ({"display_card": "Iris Xe"}, {"display_card": "RTX"}, "Screen driven by", ("Iris Xe", "RTX")),
+                (mode(gpu_c=None), mode(gpu_c=75), "Card heat limit in Balanced", ("Not set", "75 °C")),
+                (mode(gpu_w=110.0), mode(gpu_w=80.0), "Card limit in Balanced", ("110 W", "80 W")),
+                (mode(), mode(cpu_burst_w=80), "Processor burst limit in Balanced", ("60 W", "80 W"))):
+            self.game(100, 140, 180, mode="Balanced", facts=was)
+            say, rows = self.said(self.game(100, 140, 180, mode="Balanced", facts=now))
+            self.assertEqual(rows.get(row), said)
+            self.assertTrue(say.startswith("One thing was different"), say)
+
+    def test_g_helper_closed_for_part_of_a_game(self):
+        facts = {"ghelper": G_HELPER}
+        self.game(100, 140, 180, mode="Balanced", facts=facts)
+        say, rows = self.said(self.game(100, 140, 180, seconds=400, mode=lambda i: "Balanced" if i < 305 else None, facts=facts))
+        self.assertNotIn("G-Helper mode", rows)
+        self.assertTrue(say.startswith("Headroom saw nothing"), say)
 
     def test_g_helper_closed_for_most_of_a_game(self):
         facts = {"ghelper": G_HELPER}

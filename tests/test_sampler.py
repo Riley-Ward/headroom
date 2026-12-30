@@ -191,14 +191,18 @@ class Sampler(unittest.TestCase):
         s.inside = {(0, 5): "Iris Xe"}
         for self.wired, says in (((0, 5), "Iris Xe"), ((0, 6), None), (None, None), (LUID, "")):      # (0, 6): a second card, or a virtual screen
             self.assertEqual(self.second_later(s)["game"]["via"], says)
-        self.wired, shown["covers"] = (0, 5), False
+        self.wired, s._sure = (0, 5), lambda: False     # then the game's load on the other chip isn't measured either
+        self.assertIsNone(self.second_later(s)["game"]["via"])
+        s._sure, shown["covers"] = lambda: True, False
         self.assertIsNone(self.second_later(s)["game"]["via"])
 
     def test_which_graphics_are_part_of_the_processor(self):
         chip = lambda name, vendor: sampler._in_processor({"name": name, "vendor": vendor, "vram": 1})
-        for name in ("Intel(R) UHD Graphics 770", "Intel(R) Iris(R) Xe Graphics", "Intel(R) Arc(TM) Graphics", "Intel(R) Arc(TM) 140T GPU (16GB)", "Intel(R) Arc(TM) B390 GPU"):
+        for name in ("Intel(R) UHD Graphics 770", "Intel(R) Iris(R) Xe Graphics", "Intel(R) Arc(TM) Graphics", "Intel(R) Arc(TM) 140T GPU (16GB)", "Intel(R) Arc(TM) B390 GPU",
+                     "Intel(R) Graphics", "Intel(R) HD Graphics 630", "Intel(R) Arc(TM) Pro 140T GPU"):
             self.assertTrue(chip(name, 0x8086), name)
-        for name in ("Intel(R) Arc(TM) A370M Graphics", "Intel(R) Arc(TM) A770 Graphics", "Intel(R) Arc(TM) B580 Graphics", "Intel(R) Arc(TM) Pro A40 Graphics", "Intel(R) Arc(TM) Pro B50 Graphics"):
+        for name in ("Intel(R) Arc(TM) A370M Graphics", "Intel(R) Arc(TM) A770 Graphics", "Intel(R) Arc(TM) B580 Graphics", "Intel(R) Arc(TM) Pro A40 Graphics", "Intel(R) Arc(TM) Pro B50 Graphics",
+                     "Intel(R) Arc(TM) A370E Graphics", "Intel(R) Iris(R) Xe MAX Graphics", "Intel(R) Data Center GPU Flex 170", "Intel(R) Arc(TM) C580 Graphics"):
             self.assertFalse(chip(name, 0x8086), name)
         self.assertTrue(chip("AMD Radeon(TM) 780M Graphics", 0x1002))
         self.assertFalse(chip("AMD Radeon RX 7900 XTX", 0x1002) or chip("NVIDIA GeForce RTX 5080 Laptop GPU", 0x10DE))
