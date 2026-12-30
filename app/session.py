@@ -5,6 +5,7 @@ import os
 import re
 import threading
 import time
+import zlib
 from collections import Counter, deque
 
 from . import games, rules
@@ -215,8 +216,9 @@ def finish(path):
         return None
     stem = path[:-len(".jsonl")]
     summary = summarize(head, ss)
+    page = report.html(summary, ss, last_time(os.path.dirname(path), summary))
     with open(stem + ".html", "w", encoding="utf-8") as f:
-        f.write(report.html(summary, ss, last_time(os.path.dirname(path), summary)))
+        f.write(page)
     with gzip.open(stem + ".jsonl.gz", "wt", encoding="utf-8") as z, open(path, encoding="utf-8") as f:
         z.write(f.read())
     with open(stem + ".json", "w", encoding="utf-8") as f:
@@ -244,7 +246,7 @@ def current(s):
             with open(name + ".new", "w", encoding="utf-8") as f:
                 f.write(text)
             os.replace(name + ".new", name)
-    except (OSError, EOFError, ValueError, KeyError, TypeError):
+    except (OSError, EOFError, zlib.error, ValueError, KeyError, TypeError):
         for name in (stem + ".json.new", path + ".new"):
             if os.path.exists(name):
                 os.remove(name)                         # the old report is still better than none
@@ -292,22 +294,38 @@ def sessions(folder):
     return out
 
 
+GENERIC = {"game", "java", "javaw", "client", "launcher", "main", "app", "application", "player", "start", "nw"}      # names that say nothing of the game
+
+
 def last_time(folder, s):
     """The part of a report that compares the game `s` with the last time it was played; "" if there is nothing to compare."""
     from . import since
-    if not s["fps_range"]:
+    if not s["fps_range"] or s["game"].lower() in GENERIC:
         return ""
-    for x in sessions(folder):
-        try:
-            if x["start"] >= s["start"] or (x["game"], x.get("exe")) != (s["game"], s["exe"]):
-                continue
-            if "fps_range" not in x:                    # saved before 0.1.3
-                x = summarize(*load(os.path.splitext(x["report"])[0] + ".jsonl.gz"))
-            if x["fps_range"]:                          # else it was too short, or in a window: look further back
+    try:                                                # whatever is wrong with an earlier game must not cost this one its report
+        same = [x for x in sessions(folder) if (x["game"], x.get("exe")) == (s["game"], s["exe"]) and x["start"] < s["start"]]
+        for x in sorted(same, key=lambda x: -x["start"]):       # the files are named by the clock on the wall, which can be set back
+            x = _with_range(x)
+            if x["fps_range"] and x["start"] < s["start"]:      # else it was too short, or in a window: look further back
                 return since.html(x, s)
-        except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError, IndexError):
-            pass                                        # a damaged record must not cost this game its report
+    except Exception:
+        pass
     return ""
+
+
+def _with_range(x):
+    """The summary `x`, made anew from its record if a Headroom before 0.1.3 wrote it. Kept, so that it's done only once."""
+    if "play" in x:
+        return x
+    stem = os.path.splitext(x["report"])[0]
+    try:
+        new = summarize(*load(stem + ".jsonl.gz"))
+    except Exception:
+        new = dict(x, play=0, fps_range=None)           # its record is damaged or gone
+    was = _known.get(stem + ".json")
+    if was:
+        _known[stem + ".json"] = was[0], new
+    return new
 
 
 def summarize(head, ss):
@@ -380,6 +398,7 @@ def summarize(head, ss):
         "gpu_w": rules.med(play, "gpu_w"), "cpu_w": rules.med(play, "cpu_w"), "gpu": rules.med(play, "gpu"),
         "usual": {k: rules.med(play, k) for k in ("gpu", "gpu_w", "gpu_lim", "gpu_c", "cpu_c", "cpu_w", "cpu")},
         "dips": drops, "modes": by_mode(play),
+        "play": len(play), "capped": sum(s["code"] == "cap" for s in play) / (len(play) or 1),
         "fps_range": moved(play), "cpu_top": rules.med(play, "cpu_top"),
         "boost": sum(map(bool, boost)) / len(boost) if boost else None,         # for what share of the game it was on
         "battery": 1 - sum(map(bool, ac)) / len(ac) if ac else None,
@@ -390,8 +409,10 @@ def moved(ss):
     """[low, high] that the frame rate moved between: medians of whole minutes, without the outermost tenth. None under five minutes."""
     fps = rules.vals(ss, "fps", True)
     minutes = sorted(rules.median(fps[i:i + 60]) for i in range(0, len(fps) - 59, 60))
-    cut = len(minutes) // 10
-    return [minutes[cut], minutes[-1 - cut]] if len(minutes) >= 5 else None
+    if len(minutes) < 5:
+        return None
+    cut, usual = max(len(minutes) // 10, len(minutes) >= 7), rules.median(fps)      # a single odd minute says little
+    return [min(minutes[cut], usual), max(minutes[-1 - cut], usual)]
 
 
 def by_mode(ss):
@@ -403,11 +424,11 @@ def by_mode(ss):
     for s in ss:
         if s.get("mode"):
             name = s["mode"] + (", boost %s" % ("on" if on(s) else "off") if s["mode"] in both else "")
-            parts.setdefault(name, []).append(s)
+            parts.setdefault(name, []).append(s)        # its own name stays with it as well: see `since`
     out = []
     for name, p in parts.items():
         fps, codes = sorted(rules.vals(p, "fps", True)), Counter(s["code"] for s in p).most_common()
-        out.append({"name": name, "seconds": len(p), "code": codes[0][0], "codes": codes,
+        out.append({"name": name, "mode": p[0]["mode"], "seconds": len(p), "code": codes[0][0], "codes": codes,
                     "fps": rules.median(fps) if fps else None, "fps_low": fps[int(0.05 * len(fps))] if fps else None,
                     **{k: rules.med(p, k) for k in ("cpu", "gpu", "gpu_mhz", "gpu_w", "gpu_lim", "cpu_w", "cpu_top")},
                     "cpu_c": max(rules.vals(p, "cpu_c"), default=None), "gpu_c_max": max(rules.vals(p, "gpu_c"), default=None)})

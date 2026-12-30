@@ -60,9 +60,9 @@ class LastTime(unittest.TestCase):
     def test_a_clear_difference_is_not_credited_to_the_setting(self):
         self.game(100, 105, 110, boost=0)
         say, _ = self.said(self.game(160, 165, 170, boost=2))
-        self.assertRegex(say, r"The frame rate was clearly higher, usually 16\d fps rather than 10\d\. Another map or scene can do that too")
+        self.assertRegex(say, r"The usual frame rate was higher, with 16\d fps now and 10\d last time\. That's more than it moved within either game, but another map")
         say, _ = self.said(self.game(100, 105, 110, boost=2))
-        self.assertTrue(say.startswith("Headroom saw nothing that was set differently. The frame rate was clearly lower"), say)
+        self.assertTrue(say.startswith("Headroom saw nothing that was set differently. The usual frame rate was lower"), say)
         self.assertIn("likely another map or scene, or a change in the game's own settings", say)
 
     def test_a_cap_shows_nothing(self):
@@ -128,7 +128,7 @@ class LastTime(unittest.TestCase):
         first = self.game(100, 140, 180, boost=0)
         with open(first[:-5] + ".json", encoding="utf-8") as f:
             old = json.load(f)
-        for k in ("fps_range", "boost", "battery", "cpu_top"):
+        for k in ("fps_range", "boost", "battery", "cpu_top", "play", "capped"):
             del old[k]
         with open(first[:-5] + ".json", "w", encoding="utf-8") as f:
             json.dump(old, f)
@@ -150,6 +150,67 @@ class LastTime(unittest.TestCase):
                 json.dump(bad, f)
             self.assertTrue(os.path.exists(self.game(100, 140, 180, seconds=330, exe="Game.exe")))
             self.day -= 1
+
+    def test_damage_of_every_kind_leaves_this_report_whole(self):
+        first = self.game(100, 140, 180)
+        with open(first[:-5] + ".json", encoding="utf-8") as f:
+            good = json.load(f)
+        with open(first[:-5] + ".jsonl.gz", "rb") as f:
+            record = bytearray(f.read())
+        record[40:400] = bytes([255]) * 360
+        old = {k: v for k, v in good.items() if k != "play"}                    # read from its record, which is damaged
+        for bad in (dict(good, fps=float("inf")), old):
+            with open(first[:-5] + ".json", "w", encoding="utf-8") as f:
+                json.dump(bad, f)
+            with open(first[:-5] + ".jsonl.gz", "wb") as f:
+                f.write(record)
+            self.assertGreater(os.path.getsize(self.game(100, 140, 180)), 10000)
+            self.assertTrue(os.path.exists(self.path(self.day)[:-5] + ".json"))
+            os.remove(self.path(self.day)[:-5] + ".json")
+
+    def test_a_small_difference_is_none(self):
+        self.game(119, 120, 121)
+        self.assertRegex(self.said(self.game(122.5, 123, 124))[0], r"about the same, with 12\d fps now and 1[12]\d last time")
+
+    def test_one_odd_minute_hides_nothing(self):
+        odd = [dict(s, code="gpu_full", conf="high", also=[], facts=FACTS) for s in run(480, g=lambda i: {"fps": 180.0 if i < 60 else 101.0})]
+        self.assertEqual(session.moved(odd), [101.0, 101.0])
+
+    def test_the_usual_rate_lies_within_its_range(self):
+        ss = [dict(s, code="gpu_full", conf="high", also=[], facts=FACTS) for s in run(600, g=lambda i: {"fps": 80.0 if i % 60 < 31 and i < 540 else 140.0})]
+        low, high = session.moved(ss)
+        self.assertTrue(low <= session.rules.median([s["game"]["fps"] for s in ss]) <= high)
+
+    def test_g_helper_closed_for_most_of_a_game(self):
+        facts = {"ghelper": G_HELPER}
+        self.game(100, 140, 180, mode="Balanced", facts=facts)
+        say, rows = self.said(self.game(100, 140, 180, mode=lambda i: "Turbo" if i < 80 else None, facts=facts))
+        self.assertNotIn("G-Helper mode", rows)
+        self.assertTrue(say.startswith("Headroom saw nothing"), say)
+
+    def test_a_mode_with_a_new_name_is_the_same_mode(self):
+        named = lambda name: {"ghelper": [dict(G_HELPER[0], name=name)]}
+        self.game(100, 140, 180, mode="Gaming", facts=named("Gaming"))
+        say, rows = self.said(self.game(100, 140, 180, mode="Fast", facts=named("Fast")))
+        self.assertNotIn("G-Helper mode", rows)
+        self.assertTrue(say.startswith("Headroom saw nothing"), say)
+
+    def test_part_of_a_game_on_battery(self):
+        self.game(100, 140, 180)
+        say, rows = self.said(self.game(100, 140, 180, ac=lambda i: i >= 200))
+        self.assertRegex(say, r"the laptop was plugged in last time and on battery for 4\d% this time")
+        self.assertRegex(rows["Power"][1], r"^On battery for 4\d%$")
+
+    def test_the_clock_was_set_back(self):
+        self.game(100, 140, 180, boost=0)
+        late = self.game(100, 140, 180, boost=2)                                # played last, but its file sorts first
+        for end in (".json", ".jsonl.gz", ".html"):
+            os.replace(late[:-5] + end, os.path.join(self.dir, "2026-08-01_200000_X" + end))
+        self.assertNotIn("Processor boost", self.said(self.game(100, 140, 180, boost=2))[1])
+
+    def test_a_program_named_like_any_other(self):
+        self.game(100, 140, 180, name="Game")
+        self.assertIsNone(self.said(self.game(100, 140, 180, name="Game")))
 
     def test_names_are_only_text(self):
         bad = [dict(G_HELPER[0], name="<b>x</b>")]
