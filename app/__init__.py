@@ -1,4 +1,4 @@
 """Headroom package metadata."""
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 HOME = "https://github.com/Riley-Ward/headroom"       # only ever opened in the browser, and only by a click

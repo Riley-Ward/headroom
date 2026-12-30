@@ -208,6 +208,32 @@ class Probe(unittest.TestCase):
             finally:
                 os.rmdir(other)                         # the link only
 
+    def test_nothing_is_kept_in_a_folder_that_winget_deletes(self):
+        entry = os.path.join(HERE, "headroom.pyw")
+        loader = importlib.machinery.SourceFileLoader("headroom_entry_winget", entry)
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(mod)
+        package = "RileyWard.Headroom_Microsoft.Winget.Source_8wekyb3d8bbwe"
+        with tempfile.TemporaryDirectory() as root:
+            env = {k: v for k, v in os.environ.items() if k not in ("TEMP", "TMP")}
+            env["LOCALAPPDATA"] = r"C:\LocalMock"
+            elsewhere = os.path.join(r"C:\LocalMock", "Headroom", "data")
+            with mock.patch.dict(os.environ, env, clear=True):
+                for parent, listed, moved in ((package, False, True), (package.upper(), False, True),
+                                              ("RileyWard.Headroom__DefaultSource", False, True),       # from a manifest on this PC
+                                              ("My programs", True, True),                              # winget install --location
+                                              ("Desktop", False, False), ("Headroom-windows-x64", False, False)):
+                    with self.subTest(parent=parent, listed=listed):
+                        here = os.path.join(root, str(listed), parent, "Headroom")
+                        os.makedirs(here, exist_ok=True)
+                        if listed:
+                            with open(os.path.join(os.path.dirname(here), package + ".db"), "w"):
+                                pass
+                        self.assertEqual(mod.data_dir(here), elsewhere if moved else os.path.join(here, "data"))
+                        os.makedirs(os.path.join(here, "data"), exist_ok=True)      # even if there is one already
+                        self.assertEqual(mod.data_dir(here), elsewhere if moved else os.path.join(here, "data"))
+                        self.assertEqual(os.listdir(os.path.join(here, "data")), [])
+
 
 if __name__ == "__main__":
     unittest.main()

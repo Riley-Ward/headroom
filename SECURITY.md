@@ -95,9 +95,9 @@ All of these are only read.
   - `%PROGRAMDATA%\Epic\EpicGamesLauncher\Data\Manifests\*.item`
   - G-Helper `config.json` (next to `GHelper.exe` if present, otherwise `%APPDATA%\GHelper\config.json`), via `winapi.read_shared`.
   - `report.html` and `headroom.ico`, which come with Headroom.
-- **Also looked up:** where Windows keeps its program and temporary folders (`%ProgramFiles%`, `%ProgramFiles(x86)%`, `%LOCALAPPDATA%`, `%TEMP%`, and `%TMP%`). This is how Headroom recognizes games by their folder, and how it can tell that it was started from a temporary one.
+- **Also looked up:** where Windows keeps its program and temporary folders (`%ProgramFiles%`, `%ProgramFiles(x86)%`, `%LOCALAPPDATA%`, `%TEMP%`, and `%TMP%`). This is how Headroom recognizes games by their folder, and how it can tell that it was started from a temporary one. It also looks at the name of the folder that its own folder is in, as well as whether winget's list of installed files (`RileyWard.Headroom_Microsoft.Winget.Source_8wekyb3d8bbwe.db`) is in there, in order to tell whether winget installed it.
 - **Written:**
-  - `config.json`, `error.log`, `sessions\*` and `comparisons\*` in the `data` folder next to the program. If that can't be written to, or the program was started from a temporary folder, they go in `%LOCALAPPDATA%\Headroom\data`. While `config.json` or an older report is being replaced, the new version is briefly saved next to it with `.new` added to its name.
+  - `config.json`, `error.log`, `sessions\*` and `comparisons\*` in the `data` folder next to the program. If that can't be written to, or the program was started from a temporary folder, they go in `%LOCALAPPDATA%\Headroom\data`. The same goes for a copy that was installed with winget, since winget deletes the program's entire folder (including anything saved in it) whenever it upgrades or removes a program like this one. While `config.json` or an older report is being replaced, the new version is briefly saved next to it with `.new` added to its name.
   - `.write_test`, which is made and deleted each time the window opens, to see whether the folder can be written to.
   - The file you name yourself with `--probe <file>`.
 - **Deleted (only files that Headroom made itself):**
