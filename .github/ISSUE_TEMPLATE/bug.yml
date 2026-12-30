@@ -25,7 +25,7 @@ body:
     id: hardware
     attributes:
       label: Hardware report (optional)
-      description: In Headroom, go to Settings, click "Share your hardware info", then "Copy the report", and paste it here. Read it first, because anyone can see what you post.
+      description: In Headroom, open the Hardware page, click "Copy the report", and paste it here. (In 0.1.1 and older, the page is in Settings, under "Share your hardware info".) Read it first, because anyone can see what you post.
       render: text
   - type: textarea
     id: log

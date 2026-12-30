@@ -50,7 +50,9 @@ The **Programs** page shows what everything else on your PC is using. If Headroo
 
 The **Reports** page keeps a report for every game that lasted more than a minute, each of which opens in your browser. The **Compare** option puts two of them side by side, which is useful for seeing whether changing a setting actually did anything.
 
-Lastly, **Settings** has the light and dark themes, the location of your reports, and a list of what Headroom is able to read on your PC.
+The **Hardware** page lists what's in your laptop, which of its sensors Headroom is able to read, and what they said when you opened the page. It's also where you can copy all of that if you'd like to [share it with me](#bugs-ideas-and-hardware-info).
+
+Lastly, **Settings** has the light and dark themes, as well as the location of your reports.
 
 Throughout the program, orange represents the processor and blue represents the graphics card. On the Now page, the usage bars stay gray until something reaches its limit, so any color there is worth paying attention to.
 
@@ -123,7 +125,7 @@ The best way to contact me is by [opening an issue](https://github.com/Riley-War
 
 If something is wrong, let me know what Headroom said and what you expected it to say, especially if it blamed the wrong part. The same goes for any features you feel are missing.
 
-If you're willing to, you can also share your hardware info. I can only test on the hardware I have, so this is probably the best way for me to find out whether Headroom works with AMD, with Arc, and on other laptops in general. To do this, start a game (if you can), switch to Headroom, go to **Settings**, and click **Share your hardware info**.
+If you're willing to, you can also share your hardware info. I can only test on the hardware I have, so this is probably the best way for me to find out whether Headroom works with AMD, with Arc, and on other laptops in general. To do this, start a game (if you can), switch to Headroom, and open the **Hardware** page.
 
 Headroom will then show you the entire report, which includes your laptop's model, its parts, which sensors work, and what they read at that moment. It doesn't include your name, files, programs, or games, and Headroom doesn't send it anywhere. If you're comfortable with sharing it, you can copy it and paste it into the form.
 
