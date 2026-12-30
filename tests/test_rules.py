@@ -259,6 +259,21 @@ class Precheck(unittest.TestCase):
                 self.assertEqual(rules.limiter(ss, FACTS)[0], code)
                 self.assertEqual("own app" in rules.explain(code, ss, FACTS)["advice"], advised, (code, power))
 
+    def test_a_screen_behind_the_built_in_graphics(self):
+        with_ = lambda g={}, code="gpu_full", **kw: "detour" in rules.contributors(run(20, g=lambda i: dict({"via": "Iris Xe"}, **g), **kw), FACTS, {}, code)
+        self.assertTrue(with_())
+        self.assertTrue(with_(code="cpu_thread"))
+        for no in (with_({"via": ""}), with_({"via": None}), with_({"gpu": 2.0, "igpu": 90.0}), with_(ac=False), with_(code="cap"), with_(code="wrong_gpu")):
+            self.assertFalse(no)
+        self.assertNotIn("detour", rules.contributors(run(20), FACTS, {}, "gpu_full"))          # games saved before 0.1.3 know nothing of it
+        self.assertFalse("detour" in rules.contributors(run(20, g=lambda i: {"via": "Iris Xe" if i < 15 else ""}), FACTS, {}, "gpu_full"))     # the laptop has switched
+        said = lambda facts=FACTS, **kw: rules.explain("detour", run(20, g=lambda i: {"via": "Iris Xe"}, **kw), facts)
+        self.assertIn("built-in graphics (Iris Xe) put each frame on the screen", said()["detail"])
+        self.assertIn("graphics (Intel Arc 140T GPU) put", rules.explain("detour", run(20, g=lambda i: {"via": "Intel(R) Arc(TM) 140T GPU (16GB)"}), FACTS)["detail"])
+        self.assertIn("MUX switch", said()["advice"])
+        self.assertIn("rather than into the mainboard", said(batt=None)["advice"])
+        self.assertIn("In G-Helper, try Ultimate", said(dict(FACTS, ghelper=[{"name": "Turbo"}]))["advice"])
+
     def test_only_one_memory_stick(self):
         one = {"sticks": 1, "slots": 2, "gb": 16.0, "soldered": False, "alone": True}
         said = lambda memory: [(i["level"], i["detail"]) for i in rules.precheck(run(20, game=False), dict(FACTS, memory=memory))["items"] if "memory slot" in i["title"]]

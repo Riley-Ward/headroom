@@ -39,6 +39,12 @@ def _built_in(card):
     return card["vendor"] == 0x1002 and name.endswith("graphics") and "vega m " not in name
 
 
+def _in_processor(card):
+    """Whether these graphics are surely part of the processor. Intel's cards are named Arc A370M, B580, or Pro B50,
+    its built-in ones UHD, Iris, Arc 140T, or Arc B390."""
+    return _built_in(card) or card["vendor"] == 0x8086 and not re.search(r"\b(a\d{2,3}m?|b[5-9]\d{1,2})\b", _plain(card["name"]))
+
+
 def _listed(alt, cards):
     """Windows' entry for the card that Intel's or AMD's library reads, or None if Windows doesn't list that card."""
     if alt.luid and any(alt.luid):
@@ -75,6 +81,7 @@ class Sampler:
         self.drawn = 2                                  # seconds in a row, up to two, in which a program drew on it
         cards = [a for a in winapi.adapters() if not a["soft"]]
         self.cards = {a["luid"] for a in cards}
+        self.inside = {a["luid"]: a["name"] for a in cards if _in_processor(a)}
         has_nv = any(a["vendor"] == 0x10DE for a in cards)
         self.lost = not (self.nv.ok and has_nv)         # both must know the NVIDIA card
         mine = [a for a in cards if a["vendor"] == 0x10DE]              # with two, the one that the driver's library reads
@@ -196,7 +203,7 @@ class Sampler:
             if self.game_pid and self.game_display and self.game_display != self.settings.get("display"):
                 ref = winapi.refresh(self.game_display)
                 if ref:
-                    self.settings.update(display=self.game_display, refresh=ref)
+                    self.settings.update(display=self.game_display, refresh=ref, display_card=winapi.display(self.game_display)[1])
             self.frames.forget()
             if self.lost and self._look_again():        # switched off or on since, or its driver restarted
                 self.nv.close()
@@ -237,7 +244,9 @@ class Sampler:
         if front and device:
             self.game_display = device
             if device != self.settings["display"]:
-                self.settings.update(display=device, refresh=winapi.refresh(device))     # the game's own screen counts
+                self.settings.update(display=device, refresh=winapi.refresh(device), display_card=winapi.display(device)[1])     # the game's own screen counts
+            if prev is not None and flips is not None and flips == prev["flips"] and device == prev["device"]:
+                self.frames.forget(device)              # not one new frame: the laptop may have switched the screen to its other chip
         if prev is None or not 0.2 < t - prev["t"] < GAP:
             return None
         dt = t - prev["t"]
@@ -388,12 +397,18 @@ class Sampler:
                 "gpu_target": min(caps) if caps else None, "gpu_cap": m.get("gpu_mhz"), "eco": self.gh["eco"] if self.gh else False,
                 "boost": winapi.cpu_boost(s["ac"])}
 
+    def _via(self, cur):
+        """The processor's graphics if the game's screen is wired to them and not to the card that draws the game,
+        "" if it's wired to that card, and None if Windows doesn't say or it's a chip of another kind."""
+        at = self.frames.card(cur["device"])
+        return "" if at is not None and at == self.nv_luid else self.inside.get(at)
+
     def _game(self, g, kin, prev, cur, dt, cpu, gpu3d, gpu_other, vram, shared):
         every = lambda of: sum(of.get(pid, 0) for pid in kin)               # all processes of the game
         out = {"pid": g.pid, "exe": g.name, "name": self.finder.title(g),
                "cpu": round(cpu, 2), "gpu": round(min(100, every(gpu3d)), 1),
                "igpu": round(min(100, every(gpu_other)), 1), "vram": int(every(vram)),
-               "shared": int(every(shared)), "ram": int(sum(cur["procs"][pid].private for pid in kin)), "thread": None, "fps": None}
+               "via": self._via(cur) if cur["shown"] else None, "shared": int(every(shared)), "ram": int(sum(cur["procs"][pid].private for pid in kin)), "thread": None, "fps": None}
         q = prev["procs"].get(g.pid)
         if q is not None and q.created == g.created and q.threads is not None and g.threads:
             grown = [v - q.threads.get(tid, v) for tid, v in g.threads.items()]

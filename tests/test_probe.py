@@ -147,6 +147,12 @@ class Probe(unittest.TestCase):
             prev = {"held": {"power": 5, "swtherm": 5}}
             pdh = mock.Mock(c={"energy": 1, "zone_temp": 2})
             sticks = [{"gb": 16.0, "soldered": False, "type": "DDR5", "rated": 5600, "runs": 5600, "width": 64}], 2
+            settings, frames = {"display": "D"}, mock.Mock(card=lambda device: (0, 7) if device == "D" else None)
+        card = lambda name, vendor: mock.patch.object(probe.winapi, "adapters", lambda: [{"name": name, "vendor": vendor, "vram": 0, "luid": (0, 7), "soft": False}])
+        with card("SecretScreen", 0x1234):              # a virtual screen's name tells which program made it
+            self.assertEqual(probe.details(Running)["screen_on"], "another maker's")
+        with card("Iris Xe", 0x8086):
+            self.assertIn("Screen driven by: Iris Xe", probe.text(probe.lines(probe.report(FACTS, sample(0), Running))))
         x = probe.report(FACTS, sample(0), Running)
         self.assertEqual(x["pdh"]["energy_instances"], ["RAPL_Package0_PKG"])
         self.assertAlmostEqual(x["pdh"]["thermal_zones_c"][0], 55, delta=0.1)

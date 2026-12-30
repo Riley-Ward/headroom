@@ -66,7 +66,7 @@ For the graphics card, Headroom looks at whether it's fully used, at its power l
 
 For the processor, it looks at whether one core (or all of them) is full, along with heat, power limits (only if you use G-Helper), a capped speed, and boost being turned off. Headroom also tells you if only one of your memory slots is in use, since this slows down games that wait for the processor.
 
-Outside of those two, it also looks for playing on battery, a weak charger, a quiet or power-saving mode, a frame cap, a screen that isn't at its highest refresh rate, low memory, a busy drive, slow drivers, and other programs getting in the way.
+Outside of those two, it also looks for playing on battery, a weak charger, a quiet or power-saving mode, a frame cap, a screen that isn't at its highest refresh rate or runs through the built-in graphics, low memory, a busy drive, slow drivers, and other programs getting in the way.
 
 Even with all of that, there are times when nothing clearly stands out. In those cases Headroom says that the cause is unclear, which seems better to me than having it guess.
 

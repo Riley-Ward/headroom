@@ -421,8 +421,17 @@ class FrameCounter:
             self.where[device] = (g.luid.lo, g.luid.hi, g.src) if ok else None
         return self.where[device]
 
-    def forget(self):
-        self.where.clear()
+    def forget(self, device=None):
+        """Look the screens up again, or only this one."""
+        if device is None:
+            self.where.clear()
+        else:
+            self.where.pop(device, None)
+
+    def card(self, device):
+        """The (high, low) number of the graphics chip that the screen `device` is wired to, or None."""
+        s = self._source(device) if device else None
+        return (s[1], s[0]) if s else None
 
     def count(self, device):
         s = self._source(device) if device else None
@@ -460,7 +469,8 @@ def refresh(device=None):
     return w, h, hz, best
 
 
-def primary_display():
+def display(name=None):
+    """(name, graphics chip) of the screen `name`, or of the main one; (None, "") if there is none."""
     class M(C.Structure):
         _fields_ = [("cb", W.DWORD), ("name", W.WCHAR * 32), ("text", W.WCHAR * 128),
                     ("flags", W.DWORD), ("id", W.WCHAR * 128), ("key", W.WCHAR * 128)]
@@ -470,7 +480,7 @@ def primary_display():
         d.cb = C.sizeof(d)
         if not user32.EnumDisplayDevicesW(None, i, C.byref(d), 0):
             return None, ""
-        if d.flags & 4:
+        if d.name == name if name else d.flags & 4:
             return d.name, d.text
         i += 1
 
@@ -590,7 +600,7 @@ def model():
 
 def settings():
     """Windows settings that matter to games. Slow-changing: read once in a while."""
-    dev, card = primary_display()
+    dev, card = display()
     return {
         "display": dev, "display_card": card, "refresh": refresh(dev),
         "power_mode": power_mode(),
