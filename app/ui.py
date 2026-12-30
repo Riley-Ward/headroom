@@ -659,16 +659,10 @@ class App:
             rows.append(("Power", "Plugged in" if sample["ac"] else batt))
         return rows
 
-    def ghelper_table(self, c, x, y, width, facts, sample, empty_note=False):
-        """Read-only G-Helper modes summary reused by Settings and Now (pre-game) right rail."""
+    def ghelper_table(self, c, x, y, width, facts, sample):
+        """What each of G-Helper's modes allows, for Settings and for Now before a game. Only for those who use it."""
         m = self.ui
         fs, sm = m["body"], m["sm"]
-        modes = facts.get("ghelper") or []
-        if not modes:
-            if not empty_note:
-                return y
-            y = c.text(x, y, "G-Helper modes", fs, bold=True) + 8
-            return c.text(x, y, "G-Helper is not running.", sm, "soft", width=width)
         y = c.text(x, y, "G-Helper modes", fs, bold=True) + 12
         c_card, c_cpu, c_boost = x + width - 172, x + width - 92, x + width
         c.text(x, y, "Mode", sm, "soft")
@@ -679,7 +673,7 @@ class App:
         c.rule(x, x + width, y)
         y += 10
         active = (sample or {}).get("mode")
-        for mode in modes:
+        for mode in facts["ghelper"]:
             is_on = mode["name"] == active
             c.text(x, y, self.fit(mode["name"], width - 220, sm, is_on), sm, "ink" if is_on else "soft", is_on)
             c.text(c_card, y, "%.0f W" % mode["gpu_w"] if mode.get("gpu_w") else "–", sm, "ink" if is_on else "soft", right=True)
@@ -837,11 +831,12 @@ class App:
     def draw_check(self, c, y, w, h, v):
         m, k, idle, edge = self.ui, v["check"], list(v.get("idle_recent", ()))[-rules.WINDOW:], self.edge
         shown = [i for i in k["items"] if i["level"] != "ok"]
-        wait_msg = "Sample %d of 5 · checking load, heat, power and G-Helper." % k.get("seconds", 0) if k.get("seconds") else "This takes a few seconds."
+        facts = v.get("facts") or {}
+        checks = "load, heat, power and G-Helper" if facts.get("ghelper") else "load, heat and power"
+        wait_msg = "Sample %d of 5 · checking %s." % (k["seconds"], checks) if k.get("seconds") else "This takes a few seconds."
         said = {"wait": wait_msg, "bad": "Then leave this window open (you can minimize it) and start your game.",
                 "warn": "Leave this window open (you can minimize it) and start your game."}
         subtitle = said.get(k["level"], "Leave this window open (you can minimize it) and start your game.")
-        facts = v.get("facts") or {}
         if w >= 1320:
             rail_w, gap = m["rail"], m["gap"]
             main_w = w - rail_w - gap
@@ -1632,8 +1627,9 @@ class App:
             if sys_rows:
                 c.rule(edge, edge + lw, ly)
                 ly = self.specs(c, edge, ly + 20, lw, "This PC", sys_rows) + 18
-            c.rule(edge, edge + lw, ly)
-            ly = self.ghelper_table(c, edge, ly + 20, lw, facts, s, empty_note=True) + 18
+            if facts.get("ghelper"):
+                c.rule(edge, edge + lw, ly)
+                ly = self.ghelper_table(c, edge, ly + 20, lw, facts, s) + 18
             c.rule(edge, edge + lw, ly)
             ly = self.specs(c, edge, ly + 20, lw, "What this PC can read", probe.capabilities(facts, s))
             return ly + 8
@@ -1645,9 +1641,10 @@ class App:
         if sys_rows:
             c.rule(rail_x, rail_x + rail_w, ry)
             ry = self.specs(c, rail_x, ry + 20, rail_w, "This PC", sys_rows)
-        ry += 18
-        c.rule(rail_x, rail_x + rail_w, ry)
-        ry = self.ghelper_table(c, rail_x, ry + 20, rail_w, facts, s, empty_note=True)
+        if facts.get("ghelper"):
+            ry += 18
+            c.rule(rail_x, rail_x + rail_w, ry)
+            ry = self.ghelper_table(c, rail_x, ry + 20, rail_w, facts, s)
         ry += 18
         c.rule(rail_x, rail_x + rail_w, ry)
         ry = self.specs(c, rail_x, ry + 20, rail_w, "What this PC can read", probe.capabilities(facts, s))

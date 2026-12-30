@@ -610,10 +610,10 @@ def explain(code, ss, facts, base=None):
         advice = _close_cpu(ss)
     elif code == "cpu_full":
         detail = "All processor cores are busy (%.0f%%), and the graphics card waits for them (%.0f%% busy)." % (n("cpu"), n("gpu"))
-        advice = "Lower settings that load the processor: crowds, view distance, physics, ray tracing. In-game DLSS or FSR Frame Generation can help, but adds a little input delay."
+        advice = "Lower settings that load the processor: crowds, view distance, physics, ray tracing. In-game DLSS or FSR Frame Generation can help, but adds a little input delay." + _faster_mode(mode)
     elif code == "cpu_thread":
         detail = "The game relies mostly on one processor core (%.0f%%), so other cores can sit idle while the graphics card waits (%.0f%% busy). More cores would not help." % (100 * n("thread", True), n("gpu"))
-        advice = "Lower view distance, crowds, shadows, or physics. Lower resolution or texture quality won't help here. In-game DLSS or FSR Frame Generation can, but adds a little input delay."
+        advice = "Lower view distance, crowds, shadows, or physics. Lower resolution or texture quality won't help here. In-game DLSS or FSR Frame Generation can, but adds a little input delay." + _faster_mode(mode)
         if not vals(ss, "fps", True):
             detail += " The frame rate can't be read here, and a frame cap can look the same."
         if boost_off(ss):
@@ -668,6 +668,11 @@ def explain(code, ss, facts, base=None):
             advice = "G-Helper sets this with its mode %s. Choose %s there while you play." % (
                 mode["name"], other_modes(ss, facts, lambda m: m["power_mode"] != "Best power efficiency") or "another mode")
     return {"code": code, "level": level, "title": title, "detail": detail.strip(), "advice": advice.strip()}
+
+
+def _faster_mode(mode):
+    """Only G-Helper tells the processor's power limit. Without it a quiet mode looks just like a full processor."""
+    return "" if mode else " A quiet performance mode can also hold the processor back, so try the fastest one in the laptop's own app."
 
 
 def _fans(mode, facts):

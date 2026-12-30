@@ -4,6 +4,8 @@ program can't leave a desktop on which it has a window:
     python -m tests.window click 1060 760       every page in every state, and a click on all there is to click
     python -m tests.window draw                 every page at many widths and two screen scales: no text may touch another
     python -m tests.window act                  what the pointer, the wheel, the keyboard and errors do
+
+"draw plain" does it for a laptop without G-Helper, on which no page may speak of it.
 """
 import ctypes as C
 import os
@@ -47,7 +49,8 @@ a.root.report_callback_exception = lambda *e: faults.append(e)
 copied = []                                             # the clipboard belongs to whoever runs this
 a.root.clipboard_clear, a.root.clipboard_append = copied.clear, copied.append
 PAGES = [p for p, _ in ui.PAGES] + ["share"]
-facts = dict(FACTS, ghelper=MODES)
+PLAIN = sys.argv[-1] == "plain"
+facts = dict(FACTS, ghelper=None if PLAIN else MODES)
 
 
 def settle():
@@ -56,7 +59,7 @@ def settle():
 
 def feed(ss):
     for s in ss:
-        a.tracker.add(s, facts)
+        a.tracker.add(dict(s, mode=None) if PLAIN else s, facts)
     a.tick()
     settle()
 
@@ -72,6 +75,8 @@ def check(*where):
         if not found:
             faults.append((*where, "nothing drawn"))
         for i, (p, s) in enumerate(found):
+            if PLAIN and "G-Helper" in s and a.page != "share":     # the hardware report says that it was not found
+                faults.append((*where, "speaks of G-Helper", s))
             if p[0] < 0 or p[2] > wide:
                 faults.append((*where, "leaves the window", s))
             for q, r in found[i + 1:]:
@@ -144,6 +149,10 @@ def click():
 
 
 def draw():
+    feed(run(2, -10, game=False, mode="Balanced"))
+    a.show("now")
+    settle()
+    check("first", "now")
     at = 0
     for name in (LONG, "Counter-Strike 2", "The Witcher 3: Wild Hunt - Complete Edition"):
         feed(run(70, at, mode="Balanced", g={"name": name, "exe": "x%d.exe" % at, "pid": 50 + at, "thread": 0.97}))

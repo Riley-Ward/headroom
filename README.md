@@ -60,7 +60,7 @@ There are a number of things that can limit a game, some of them more obvious th
 
 For the graphics card, Headroom looks at whether it's fully used, at its power limit, too hot, out of video memory, held back by the laptop, or switched off, as well as whether the game is even running on it in the first place. If it says that the card is fully used, that's actually a good sign, since it means nothing else seems to be holding the card back.
 
-For the processor, it looks at whether one core (or all of them) is full, along with heat, power limits, a capped speed, and boost being turned off.
+For the processor, it looks at whether one core (or all of them) is full, along with heat, power limits (only if you use G-Helper), a capped speed, and boost being turned off.
 
 Outside of those two, it also looks for playing on battery, a weak charger, a quiet or power-saving mode, a frame cap, a screen that isn't at its highest refresh rate, low memory, a busy drive, slow drivers, and other programs getting in the way.
 
@@ -83,7 +83,7 @@ The support for AMD and Arc is based on the documentation those companies provid
 
 ### If you use G-Helper
 
-Since tweaking G-Helper is what led me to make this in the first place, Headroom works with it directly. By reading G-Helper's settings file (it never changes anything in it), Headroom can tell when a mode is slowing your game down, as well as which of your other modes would likely do better. If you don't use G-Helper, or don't have an ASUS laptop at all, everything else works the same.
+Since tweaking G-Helper is what led me to make this in the first place, Headroom works with it directly. By reading G-Helper's settings file (it never changes anything in it), Headroom can tell when a mode is slowing your game down, as well as which of your other modes would likely do better. If you don't use G-Helper, or don't have an ASUS laptop at all, nearly everything else works the same, but Headroom can't see which mode your laptop is in or how much power that mode gives the processor. Because of this, when the processor is what's holding a game back, it suggests trying the fastest mode in your laptop's own app (in case a quieter one is the reason), rather than telling you which setting to change.
 
 The Overwatch session I mentioned earlier also shows the tradeoff that comes with CPU boost. In my Balanced mode, which has it turned off, the slowest moments were around 128 fps. After switching to Turbo, which has it turned on, they were around 182 fps, but the processor's highest temperature also went from 84 to 99 °C. This shouldn't be taken as a proper benchmark though, since Turbo changes more than just CPU boost and I wasn't playing the same scene both times.
 
