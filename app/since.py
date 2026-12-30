@@ -5,6 +5,8 @@ from . import rules
 # if each game's usual frame rate lies outside of what the other one moved through by itself.
 LEAST = 1, 0.05                                         # and if it is more than this many frames, and this share
 
+COOL = 87                                               # G-Helper's highest heat limit for the card, the same as none
+
 LIMITS = (("cpu_w", "Processor limit", "W", "not set"), ("gpu_w", "Card limit", "W", None),        # None: may only be unknown
           ("gpu_c", "Card heat limit", "°C", "not set"), ("gpu_mhz", "Card clock limit", "MHz", "not set"))
 
@@ -74,7 +76,7 @@ def changes(a, b):
                 continue
             burst = (("cpu_burst_w", "Processor burst limit", "W", "not set"),) if pa.get("cpu_w") == pb.get("cpu_w") else ()
             for key, row, unit, off in LIMITS + burst:
-                was, now = pa.get(key), pb.get(key)
+                was, now = (None if key == "gpu_c" and (p.get(key) or COOL) >= COOL else p.get(key) for p in (pa, pb))
                 if was != now and (off or None not in (was, now)):
                     add("%s in %s" % (row, pb["name"]), *(off if v is None else "%.0f %s" % (v, unit) for v in (was, now)),
                         "G-Helper's %s in %s" % (row[0].lower() + row[1:], pb["name"]))
@@ -85,6 +87,12 @@ def changes(a, b):
     if ka and kb and (ka["sticks"], ka["gb"]) != (kb["sticks"], kb["gb"]):
         add("Memory", *("%.0f GB in %d %s" % (k["gb"], k["sticks"], "slot" if k["sticks"] == 1 else "slots") for k in (ka, kb)))
     return out
+
+
+def _held(s):
+    """Whether a cap set the frame rate, not the PC. Around a cap many seconds look like something else, but no free game stays this even."""
+    low, high = s["fps_range"]
+    return s["capped"] >= 0.5 or s["capped"] >= 0.2 and high - low <= 0.03 * s["fps"]
 
 
 def verdict(a, b, changed):
@@ -99,7 +107,7 @@ def verdict(a, b, changed):
     else:
         say = "%d things were different, so it's hard to tell what each of them did." % len(own)
 
-    caps = a["capped"] >= 0.5, b["capped"] >= 0.5
+    caps = _held(a), _held(b)
     if any(caps):
         return say + " The frame rate was held at a cap %s, so it can't show %s." % (
             "both times" if all(caps) else "last time" if caps[0] else "this time",

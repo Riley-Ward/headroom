@@ -79,6 +79,22 @@ class LastTime(unittest.TestCase):
         self.assertIn("held at a cap this time, so it can't show whether that helped", self.said(self.path(2))[0])
         self.assertIn("held at a cap both times, so it can't show a difference", self.said(self.game(120, code="cap", boost=2))[0])
 
+    def test_a_cap_that_does_not_always_show(self):
+        """As in a real game of Overwatch: 120 fps all along, but only half of the seconds are surely capped."""
+        self.game(100, 140, 180)
+        even, real = lambda *a: lambda i: {"fps": 120 + i % 3 / 2}, session.load
+
+        def load(path):
+            head, ss = real(path)
+            for i, s in enumerate(ss):
+                s["code"] = "cap" if "09-02" in path and i % 5 < 2 else "cpu_thread"
+            return head, ss
+        with mock.patch(__name__ + ".scenes", even), mock.patch.object(session, "load", load):
+            say, _ = self.said(self.game(120))
+        self.assertIn("held at a cap this time", say)
+        with mock.patch(__name__ + ".scenes", even):    # as even, but nothing speaks of a cap
+            self.assertNotIn("cap", self.said(self.game(120))[0].replace("cap last time", ""))
+
     def path(self, day):
         return os.path.join(self.dir, "2026-09-%02d_200000_X.html" % day)
 
@@ -258,12 +274,18 @@ class LastTime(unittest.TestCase):
                 ({"memory": dict(MEMORY, sticks=1, gb=16.0, alone=True)}, {"memory": MEMORY}, "Memory", ("16 GB in 1 slot", "32 GB in 2 slots")),
                 ({"display_card": "Iris Xe"}, {"display_card": "RTX"}, "Screen driven by", ("Iris Xe", "RTX")),
                 (mode(gpu_c=None), mode(gpu_c=75), "Card heat limit in Balanced", ("Not set", "75 °C")),
+                (mode(gpu_c=80), mode(gpu_c=87), "Card heat limit in Balanced", ("80 °C", "Not set")),
                 (mode(gpu_w=110.0), mode(gpu_w=80.0), "Card limit in Balanced", ("110 W", "80 W")),
                 (mode(), mode(cpu_burst_w=80), "Processor burst limit in Balanced", ("60 W", "80 W"))):
             self.game(100, 140, 180, mode="Balanced", facts=was)
             say, rows = self.said(self.game(100, 140, 180, mode="Balanced", facts=now))
             self.assertEqual(rows.get(row), said)
             self.assertTrue(say.startswith("One thing was different"), say)
+
+    def test_the_highest_heat_limit_is_none(self):
+        facts = lambda c: {"ghelper": [dict(G_HELPER[0], gpu_c=c)]}
+        self.game(100, 140, 180, mode="Balanced", facts=facts(87))
+        self.assertTrue(self.said(self.game(100, 140, 180, mode="Balanced", facts=facts(None)))[0].startswith("Headroom saw nothing"))
 
     def test_g_helper_closed_for_part_of_a_game(self):
         facts = {"ghelper": G_HELPER}
