@@ -22,7 +22,7 @@ h1, h2, h3, b { font-weight: 600 }
 header { border-bottom: 1px solid var(--line); padding: 22px 0 18px }
 h1 { font-size: 18px }
 .meta { color: var(--soft); font-size: 13px; margin-top: 4px }
-main { padding: 34px 0 56px }
+main.wide { padding-top: 34px; padding-bottom: 56px }
 h3 { font-size: 14px; margin-bottom: 10px }
 .soft, .note { color: var(--soft) }
 .note { font-size: 13px; max-width: 78ch; margin-top: 14px }
@@ -124,18 +124,12 @@ def _mode_label(s):
     return ", ".join(ms) if ms else (s.get("facts") or {}).get("power_mode") or "No mode data"
 
 
-def _top_limit(s):
-    lims = s.get("limits") or []
-    return lims[0] if lims else None
-
-
-def _delta_text(va, vb, unit, digits=0):
+def _delta_text(va, vb, unit):
+    """The difference between the two numbers as they are shown, so that it adds up for the reader."""
     if va is None or vb is None:
         return "–"
-    d = vb - va
-    if abs(d) < (0.05 if digits else 0.5):
-        return "0" + unit
-    return "%+.*f%s" % (digits, d, unit)
+    d = round(vb) - round(va)
+    return ("%+d" % d if d else "0") + unit
 
 
 def _summary_sentence(a, b, label_a, label_b):
@@ -149,7 +143,7 @@ def _summary_sentence(a, b, label_a, label_b):
             ("gpu_c", "hottest card reading", " °C", 3)):
         va, vb = a.get(key), b.get(key)
         if va is not None and vb is not None and abs(vb - va) >= thresh:
-            d = vb - va
+            d = round(vb) - round(va)
             parts.append("%s %s by %.0f%s (%.0f vs %.0f%s)" % (name, "rose" if d > 0 else "dropped", abs(d), unit, vb, va, unit))
     if not parts:
         return ""
@@ -193,12 +187,12 @@ def html(a, b):
     cpu_w_top = max_pair(a.get("cpu_w"), b.get("cpu_w"))
     cpu_c_top = max_pair(a.get("cpu_c"), b.get("cpu_c"), 100)
     gpu_c_top = max_pair(a.get("gpu_c"), b.get("gpu_c"), 87)
-    la, lb = _top_limit(a), _top_limit(b)
+    la, lb = report.headline(a), report.headline(b)      # what each report says at its top
 
     row_defs = [
         ("Played", '<td><span class="mval">%s</span>' % report.esc(report.clock(a["seconds"])),
          '<td><span class="mval">%s</span>' % report.esc(report.clock(b["seconds"])),
-         _delta_text(a["seconds"] / 60, b["seconds"] / 60, " min")),
+         _delta_text(0, (b["seconds"] - a["seconds"]) / 60, " min")),
         ("Usual frame rate", bar(a.get("fps"), fps_top, "ink", num(a.get("fps"), " fps")),
          bar(b.get("fps"), fps_top, "ink", num(b.get("fps"), " fps")), _delta_text(a.get("fps"), b.get("fps"), " fps")),
         ("Slowest moments (5% low)", bar(a.get("fps_low"), low_top, "ink", num(a.get("fps_low"), " fps")),
@@ -216,8 +210,8 @@ def html(a, b):
         ("Processor, hottest", bar(a.get("cpu_c"), cpu_c_top, "cpu", num(a.get("cpu_c"), " °C")),
          bar(b.get("cpu_c"), cpu_c_top, "cpu", num(b.get("cpu_c"), " °C")), _delta_text(a.get("cpu_c"), b.get("cpu_c"), " °C")),
         ("Main finding",
-         '<td><span class="mval">%s</span>' % report.esc("%s (%s)" % (rules.NAME.get(la["code"], la["title"]), report.share(la["share"])) if la else "Too short to judge"),
-         '<td><span class="mval">%s</span>' % report.esc("%s (%s)" % (rules.NAME.get(lb["code"], lb["title"]), report.share(lb["share"])) if lb else "Too short to judge"),
+         '<td><span class="mval">%s</span>' % report.esc("%s, %s" % (la["title"], report.share(la["share"])) if la else "Too short to judge"),
+         '<td><span class="mval">%s</span>' % report.esc("%s, %s" % (lb["title"], report.share(lb["share"])) if lb else "Too short to judge"),
          "–"),
     ]
     rows_html = "".join('<tr><th scope="row">%s%s%s<td class="delta">%s' % (report.esc(name), ca, cb, report.esc(delta)) for name, ca, cb, delta in row_defs)
@@ -228,7 +222,7 @@ def html(a, b):
         if not lims:
             continue
         seg = "".join('<i style="--w:%.4f;--c:%s"></i>' % (l["share"], report.color(l["code"])) for l in lims)
-        keys = "".join('<span><i class="sw" style="--c:%s"></i>%s %s</span>' % (report.color(l["code"]), report.esc(rules.NAME.get(l["code"], l["title"])), report.share(l["share"])) for l in lims[:4])
+        keys = "".join('<span><i class="sw" style="--c:%s"></i>%s %s</span>' % (report.color(l["code"]), report.esc(l["title"]), report.share(l["share"])) for l in lims[:4])
         lim_blocks.append('<div class="blk"><div class="blk-h"><b>%s</b><span>%s</span></div>'
                           '<div class="split" aria-hidden="true">%s</div><div class="keys">%s</div></div>' % (
                               report.esc(lbl), report.esc(report.length(s["seconds"])), seg, keys))

@@ -231,6 +231,26 @@ class Records(unittest.TestCase):
         session.recover(self.dir)
         self.assertEqual(len(session.sessions(self.dir)), 1)
 
+    def test_damaged_files_stop_nothing(self):
+        def put(name, text):
+            with open(os.path.join(self.dir, name), "w", encoding="utf-8") as f:
+                f.write(text)
+        for i, text in enumerate(("null\n[]\n5\n", '{"head": 1}\n', '{"head": 1, "facts": [], "game": 5}\n{"t": 1}\n', '{"head": 1, "facts": {}}\n{"dt": 90}\n')):
+            put("2026-01-0%d_000000_X.jsonl" % (i + 1), text)
+        session.recover(self.dir)
+        for i, text in enumerate(("{}", "[]", "null", '{"game": "Old"}', "{")):
+            put("2026-02-0%d_000000_X.json" % (i + 1), text)
+        self.assertEqual(session.sessions(self.dir), [])
+
+    def test_without_a_folder_nothing_is_recorded(self):
+        t, here = session.Tracker(), sorted(os.listdir("."))
+        for s in run(10, 0, game=False) + run(90, 10) + run(5, 100, game=False):
+            v = t.add(s, FACTS)
+            if s["game"]:
+                seen = v["code"], v["played"]
+        self.assertEqual(seen, ("gpu_full", 89.0))
+        self.assertEqual((t.problem, t.finished, t.game, v["mode"], sorted(os.listdir("."))), ("", None, None, "pre", here))
+
     def test_a_name_cannot_break_the_page(self):
         self.feed(run(90, 0, g={"name": '</script><b>x"'}))
         self.t.close()

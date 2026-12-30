@@ -10,7 +10,7 @@ def summary(game="Overwatch", start=1798600000, fps=160.0, fps_low=120.0, gpu_w=
     return {
         "game": game, "exe": "game.exe", "start": start, "seconds": 300, "judged": 270,
         "facts": FACTS, "pre": pre,
-        "limits": [{"code": code, "title": code, "share": 1.0, "detail": "", "advice": ""}],
+        "limits": [{"code": code, "title": code, "level": "info", "share": 1.0, "detail": "", "advice": ""}],
         "also": [], "fps": fps, "fps_low": fps_low, "gpu_c": gpu_c, "cpu_c": cpu_c,
         "gpu_w": gpu_w, "cpu_w": cpu_w, "gpu": 60.0,
         "usual": {"gpu": 60.0, "gpu_w": gpu_w, "gpu_lim": gpu_lim, "gpu_c": gpu_c, "cpu_c": cpu_c, "cpu_w": cpu_w, "cpu": 35.0},
@@ -28,6 +28,15 @@ class Compare(unittest.TestCase):
             self.assertIn(text, page)
         self.assertNotIn("http://", page)
         self.assertNotIn("https://", page)
+
+    def test_it_says_what_the_reports_say(self):
+        a, b = summary(gpu_w=75.4), summary(gpu_w=76.6)
+        a["also"] = [{"code": "charger", "title": "Charger too weak", "level": "bad", "share": 0.5, "detail": "", "advice": ""}]
+        b["limits"][0]["title"] = "Graphics card running at full power (probably)"
+        page = compare.html(a, b)
+        self.assertIn("Charger too weak, 50%", page)
+        self.assertIn("Graphics card running at full power (probably), 100%", page)
+        self.assertIn("+2 W", page)                                     # from 75 W to 77 W, as shown
 
     def test_different_games_and_escaping(self):
         page = compare.html(summary(game="<b>A</b>"), summary(game="Game B", gpu_w=None, cpu_w=None, gpu_lim=None))

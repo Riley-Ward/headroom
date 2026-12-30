@@ -24,11 +24,13 @@ def slim(s):
 
 
 class Tracker:
-    """Feed it samples; read `view` for what to show. Thread-safe for UI reads and discard updates."""
+    """Feed it samples; read `view` for what to show. Thread-safe for UI reads and discard updates.
+    Without a folder it judges the same way, but records nothing."""
 
-    def __init__(self, folder):
+    def __init__(self, folder=None):
         self.folder = folder
-        os.makedirs(folder, exist_ok=True)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
         self._lock = threading.Lock()
         self.idle, self.recent = deque(maxlen=60), deque(maxlen=300)
         self.game = self.file = self.path = None
@@ -136,10 +138,12 @@ class Tracker:
                 or not 0 <= s["t"] - self.checked < STILL:
             self.pre = None                             # else the game restarted itself: the last check still holds
         self.idle.clear()
+        self.problem, self.facts = "", facts
+        if not self.folder:
+            return
         name = re.sub(r"[^\w\- ]+", "", self.game["name"]).strip()[:40] or "game"
         stamp = time.strftime("%Y-%m-%d_%H%M%S", time.localtime(self.started))
         self.path = os.path.join(self.folder, "%s_%s.jsonl" % (stamp, name.replace(" ", "-")))
-        self.problem, self.facts = "", facts
         try:
             os.makedirs(self.folder, exist_ok=True)
             self.file = open(self.path, "w", encoding="utf-8", buffering=1)
@@ -164,8 +168,9 @@ class Tracker:
         try:
             if game["pid"] == self.discard:
                 self.closed = self.discard = None
-                os.remove(path)
-            else:
+                if path:
+                    os.remove(path)
+            elif path:
                 self.finished = finish(path) or self.finished
         except FileNotFoundError:
             pass                                        # never written, or removed by the user
@@ -186,6 +191,8 @@ def load(path):
             try:
                 d = json.loads(line)
             except ValueError:
+                continue
+            if not isinstance(d, dict):
                 continue
             if "head" in d:
                 head, facts = d, same(d["facts"])
@@ -251,10 +258,11 @@ def recover(folder):
         if name.endswith(".jsonl"):
             try:
                 finish(os.path.join(folder, name))
-            except (OSError, ValueError, KeyError):
-                pass
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                pass                                    # damaged beyond use; it stays where it is
 
 
+NEEDED = {"game", "start", "seconds", "judged", "limits", "also", "facts", "fps"}      # what the list of reports and a comparison read
 _known = {}                                             # path of a summary: (its file's stamp, the summary)
 
 
@@ -269,7 +277,10 @@ def sessions(folder):
                 stamp = st.st_mtime_ns, st.st_size, st.st_ino       # a file replaced within one tick differs by the last
                 if _known.get(path, (None,))[0] != stamp:
                     with open(path, encoding="utf-8") as f:
-                        _known[path] = stamp, json.load(f)
+                        x = json.load(f)
+                    if not isinstance(x, dict) or not NEEDED <= x.keys():
+                        raise ValueError("not a summary")
+                    _known[path] = stamp, x
             except (OSError, ValueError):
                 _known.pop(path, None)
                 continue
@@ -351,7 +362,7 @@ def summarize(head, ss):
 
 def by_mode(ss):
     """What the game did in each G-Helper mode, in the order of use; empty without G-Helper.
-    A mode in which the user switched processor boost on or off counts as two."""
+    A mode in which the user switched processor boost on or off counts as two. All of a mode's numbers are of the same seconds."""
     parts, on = {}, lambda s: bool(s["boost"]) if s.get("boost") is not None else None
     many = Counter((s.get("mode"), on(s)) for s in ss)                      # a few seconds are only the change itself
     both = {m for m, _ in many if min(many[m, True], many[m, False]) >= 10}
@@ -359,10 +370,14 @@ def by_mode(ss):
         if s.get("mode"):
             name = s["mode"] + (", boost %s" % ("on" if on(s) else "off") if s["mode"] in both else "")
             parts.setdefault(name, []).append(s)
-    return [{"name": name, "seconds": len(p), "fps": rules.med(p, "fps", None, True), "gpu_w": rules.med(p, "gpu_w"),
-             "cpu_w": rules.med(p, "cpu_w"), "cpu_top": rules.med(p, "cpu_top"), "gpu_lim": rules.med(p, "gpu_lim"),
-             "cpu_c": max(rules.vals(p, "cpu_c"), default=None), "code": Counter(s["code"] for s in p).most_common(1)[0][0]}
-            for name, p in parts.items()]
+    out = []
+    for name, p in parts.items():
+        fps, codes = sorted(rules.vals(p, "fps", True)), Counter(s["code"] for s in p).most_common()
+        out.append({"name": name, "seconds": len(p), "code": codes[0][0], "codes": codes,
+                    "fps": rules.median(fps) if fps else None, "fps_low": fps[int(0.05 * len(fps))] if fps else None,
+                    **{k: rules.med(p, k) for k in ("cpu", "gpu", "gpu_mhz", "gpu_w", "gpu_lim", "cpu_w", "cpu_top")},
+                    "cpu_c": max(rules.vals(p, "cpu_c"), default=None), "gpu_c_max": max(rules.vals(p, "gpu_c"), default=None)})
+    return out
 
 
 def dips(ss, judge):

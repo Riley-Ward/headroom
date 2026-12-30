@@ -1518,7 +1518,7 @@ class App:
             if x:
                 c.box(limit, y + sq_off, limit + sq, y + sq_off + sq, rules.part(x["code"]) or "mute")
                 c.text(right, y + text_off, report.share(x["share"]), fs, "soft", right=True)
-                c.text(limit + sq + 7, y + text_off, self.fit(rules.NAME.get(x["code"], x["title"]), right - limit - sq - 7 - share_pad, fs), fs)
+                c.text(limit + sq + 7, y + text_off, self.fit(x["title"], right - limit - sq - 7 - share_pad, fs), fs)
             else:
                 c.text(limit + sq + 7, y + text_off, "Too short to judge", fs, "soft")
             c.rule(edge, right, y + rep_h)

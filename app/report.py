@@ -8,7 +8,7 @@ from collections import Counter
 
 from . import look, rules
 
-MARK = '<meta name="generator" content="Headroom report 4">'     # a report without it is made anew when opened
+MARK = '<meta name="generator" content="Headroom report 5">'     # a report without it is made anew when opened
 ENOUGH = 30             # judged seconds below which a report draws no conclusion
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "report.html"), encoding="utf-8") as _f:
     PAGE = _f.read()
@@ -161,21 +161,17 @@ def together(limits):
         "detail": "%s." % ", ".join("%s %s" % (x["title"], share(x["share"])) for x in small)}]
 
 
-def _mode_naming(ss):
-    """Returns (name_fn, both_set) matching session.by_mode's boost-split naming."""
-    on = lambda x: bool(x["boost"]) if x.get("boost") is not None else None
-    many = Counter((x.get("mode"), on(x)) for x in ss if x.get("mode"))
-    both = {m for m, _ in many if min(many[m, True], many[m, False]) >= 10}
-    return (lambda x: x["mode"] + (", boost %s" % ("on" if on(x) else "off") if x["mode"] in both else "")), both
-
-
 def mode_stretches(summary, ss):
     """[[start_sec, end_sec, label], …]; short (<10 s) transient switches are folded into neighbors."""
     start = summary["start"]
     with_mode = [x for x in ss if x.get("mode")]
     if not with_mode:
         return []
-    label_of, _ = _mode_naming(with_mode)
+    split = {m["name"] for m in summary["modes"]}       # the same names as in the table
+
+    def label_of(x):
+        name = "%s, boost %s" % (x["mode"], "on" if x.get("boost") else "off")
+        return name if name in split else x["mode"]
     out = []
     for x in with_mode:
         t0 = max(0.0, x["t"] - start)
@@ -212,38 +208,12 @@ def _cfg_text(cfg):
     return " · ".join(bits)
 
 
-def mode_breakdown(s, ss):
-    """Enriches summary['modes'] from raw samples `ss` and configured G-Helper profiles (no changes to session.py)."""
-    from .session import QUIET
-    used = s.get("modes") or []
-    if not used:
-        return []
-    judged = [x for x in ss if x.get("code") not in QUIET and x.get("mode")]
-    label_of, _ = _mode_naming(judged)
-    by_name = {}
-    for x in judged:
-        by_name.setdefault(label_of(x), []).append(x)
+def mode_breakdown(s):
+    """The summary's G-Helper modes, with what limited each and how it is set up."""
     cfg_map = {c["name"]: c for c in (s.get("facts") or {}).get("ghelper") or ()}
-    out = []
-    for m in used:
-        name = m["name"]
-        p = by_name.get(name, [])
-        base = name.split(", boost ", 1)[0]
-        play_p = [x for x in p if x.get("code") != "cap"] or p
-        fps_vals = sorted(rules.vals(play_p, "fps", True))
-        counts = Counter(x["code"] for x in p if x.get("code"))
-        total = sum(counts.values()) or 1
-        lims = [{"code": c, "title": rules.NAME.get(c, c), "share": n / total, "seconds": n, "detail": "", "advice": ""}
-                for c, n in counts.most_common()]
-        out.append(dict(m,
-                        fps_low=fps_vals[int(0.05 * len(fps_vals))] if fps_vals else None,
-                        cpu=rules.med(play_p, "cpu"),
-                        gpu=rules.med(play_p, "gpu"),
-                        gpu_mhz=rules.med(play_p, "gpu_mhz"),
-                        gpu_c_max=max(rules.vals(p, "gpu_c"), default=None),
-                        limits=together(lims) if lims else [],
-                        cfg=_cfg_text(cfg_map.get(base))))
-    return out
+    return [dict(m, cfg=_cfg_text(cfg_map.get(m["name"].split(", boost ", 1)[0])), limits=together(
+        [{"code": c, "title": rules.NAME.get(c, c), "share": n / m["seconds"], "seconds": n, "detail": "", "advice": ""} for c, n in m["codes"]]))
+        for m in s.get("modes") or ()]
 
 
 def mode_notes(detail):
@@ -313,7 +283,7 @@ def html(s, ss):
 
     modes, several = "", len(used) > 1
     if several:
-        detail = mode_breakdown(s, ss)
+        detail = mode_breakdown(s)
         stretches = mode_stretches(s, ss)
         delta_note = mode_notes(detail)
 
@@ -434,6 +404,6 @@ def html(s, ss):
         "blob": json.dumps({"points": points, "names": {c: rules.NAME.get(c, c) for c in codes}, "parts": {c: rules.part(c) for c in codes},
                             "modes": mode_changes(s, ss), "drops": [[round(d["low"] - start, 1), round(d["fps"]), d["code"], round(d["t"] - start)] for d in s["dips"]],
                             "every": size,
-                            "usual": [None, s["fps"]] + [s["usual"][k] for k in ("gpu", "gpu_w", "gpu_lim", "gpu_c", "cpu_c", "cpu_w", "cpu")]}).replace("</", "<\\/"),
+                            "usual": [None, s["fps"]] + [s["usual"][k] for k in ("gpu", "gpu_w", "gpu_lim", "gpu_c", "cpu_c", "cpu_w", "cpu")]}).replace("<", "\\u003c"),      # nothing in it can end or upset the script
     }
     return re.sub(r"\{\{(\w+)\}\}", lambda m: fill[m[1]], PAGE)         # one pass: what is filled in is never filled again

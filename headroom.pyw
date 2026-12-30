@@ -58,22 +58,24 @@ def text_mode(kind, seconds):
         sys.stdout.reconfigure(encoding="utf-8")
     _dpi_aware()
     winapi.lower_own_priority()
-    s, ss, base, end, last = sampler.Sampler(), [], {}, time.monotonic() + seconds, None
+    s, ss, end, last = sampler.Sampler(), [], time.monotonic() + seconds, None
+    tracker = session.Tracker()                         # judges as the window does, and records nothing
     while time.monotonic() < end:
         x = s.read()
         if x:
             ss.append(x)
             if kind == "--watch":
-                code, conf = rules.limiter(ss[-60:], s.facts(), base)
-                g = x["game"]
+                v, g = tracker.add(x, s.facts()), x["game"]
+                playing = v["mode"] == "game"
                 print("%s  %-18s %-8s fps %-6s gpu %3s%% %5s/%s W %s °C  cpu %4.1f%% %s W %s °C %s MHz  thread %s  held %s  mode %s" % (
-                    time.strftime("%H:%M:%S"), g["name"][:18] if g else "no game", conf if g else "", g and g["fps"], x["gpu"],
+                    time.strftime("%H:%M:%S"), g["name"][:18] if g else "no game", v["conf"] if playing else "", g and g["fps"], x["gpu"],
                     x["gpu_w"], x["gpu_lim"], x["gpu_c"], x["cpu"], x["cpu_w"], x["cpu_c"], x["cpu_top"],
                     g and g["thread"], x["held"], x["mode"]))
-                if code != last:
-                    last = code
-                    e = rules.explain(code, ss[-rules.CAP_WINDOW:], s.facts(), base)
-                    print("   >> %s. %s %s" % (e["title"], e["detail"], e["advice"]))
+                now = [v["main"]] + v["also"] if playing else []
+                if [e["code"] for e in now] != last:
+                    last = [e["code"] for e in now]
+                    for i, e in enumerate(now):
+                        print("   %s %s%s. %s %s" % ("also:" if i else ">>", e["title"], " (probably)" if not i and v["conf"] == "medium" else "", e["detail"], e["advice"]))
         time.sleep(1)
     if kind == "--check":
         g = ss[-1]["game"] if ss else None

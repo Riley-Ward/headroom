@@ -148,7 +148,7 @@ class Report(unittest.TestCase):
         s, page = self.play(ss, facts=dict(FACTS, ghelper=MODES))
         # Load raw samples back from .jsonl.gz to match session.current()
         _, raw = session.load(s["report"][:-5] + ".jsonl.gz")
-        detail = report.mode_breakdown(s, raw)
+        detail = report.mode_breakdown(s)
         self.assertEqual([d["name"] for d in detail], ["Balanced", "Silent", "Turbo"])
         self.assertTrue(all(d["limits"] for d in detail))
         self.assertIn("boost off", detail[0]["cfg"])
@@ -161,6 +161,22 @@ class Report(unittest.TestCase):
         self.assertIn("lowered the card's allowed limit by 25 W", note)
         for heading in ("What limited the frame rate", "Shared power budget", "When each mode ran"):
             self.assertIn(heading, page)
+
+    def test_a_modes_numbers_are_of_the_same_seconds(self):
+        ss = (run(200, 0, mode="Turbo", gpu=60, g=lambda i: {"fps": 120}) + run(40, 200, mode="Turbo")
+              + run(60, 240, mode="Balanced", boost=2) + run(15, 300, mode="Balanced", boost=0, gpu=10, g={"fps": 60, "thread": .1}))
+        s, page = self.play(ss, facts=dict(FACTS, ghelper=MODES))
+        for m in report.mode_breakdown(s):
+            self.assertTrue(m["limits"] and m["gpu"] is not None and m["fps_low"] <= m["fps"], m)
+            self.assertAlmostEqual(sum(x["share"] for x in m["limits"]), 1)
+            self.assertEqual(m["code"], m["codes"][0][0])
+        _, raw = session.load(s["report"][:-5] + ".jsonl.gz")
+        self.assertLessEqual({x[2] for x in report.mode_stretches(s, raw)}, {m["name"] for m in s["modes"]})
+
+    def test_no_name_can_upset_the_script(self):
+        s, page = self.play(run(60, 0, mode="<!--<script>") + run(60, 60, mode="Turbo"))
+        self.assertNotIn("<!--<script>", page)
+        self.assertIn([0, "<!--<script>"], self.blob(page)["modes"])
 
     def test_session_details_hides_redundant_judged_time(self):
         html_same = report.session_details({"exe": "a.exe", "seconds": 300, "judged": 290}, FACTS, [])
