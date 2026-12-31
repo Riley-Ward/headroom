@@ -400,6 +400,25 @@ def foreground():
     return h, pid.value
 
 
+_EachWindow = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+user32.EnumWindows.argtypes = [_EachWindow, W.LPARAM]
+user32.IsWindowVisible.argtypes = user32.IsHungAppWindow.argtypes = [W.HWND]
+
+
+def has_window(pids, main=None):
+    """Does one of these programs have a window open? A minimized one counts, and so does `main`, the one that was in
+    front, while it doesn't respond: Windows puts a picture in its place. If Windows doesn't say, the answer is yes."""
+    found = []
+
+    def look(hwnd, _):
+        pid = W.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, C.byref(pid))
+        if pid.value in pids and user32.IsWindowVisible(hwnd):
+            found.append(hwnd)
+        return not found                                # the first one is enough
+    return not user32.EnumWindows(_EachWindow(look), 0) or bool(found) or bool(main and user32.IsHungAppWindow(main))
+
+
 class FrameCounter:
     """Frames handed to a display, counted by Windows' graphics kernel.
 

@@ -1,4 +1,5 @@
 """What the window and the report show: made-up samples in, texts and pictures out."""
+import ctypes as C
 import gzip
 import json
 import os
@@ -7,10 +8,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
-from app import games, ink, look, report, rules, session, ui
+from app import games, ink, look, report, rules, session, ui, winapi
 from tests.fake import FACTS, run
 from tests.test_ghelper import MODES
 
@@ -312,6 +314,8 @@ r.destroy()
 
 
 class OnDesktop(unittest.TestCase):
+    """Needs a desktop of its own, so GitHub's test run leaves it out."""
+
     def test_no_script_from_elsewhere_is_run(self):
         """Tcl and tkinter would run what they find next to the program's folder, in the home folder, and where the environment says."""
         with tempfile.TemporaryDirectory() as d:
@@ -327,7 +331,30 @@ class OnDesktop(unittest.TestCase):
             self.assertEqual(read(ran) if os.path.exists(ran) else "", "")
             self.assertIn("opened", p.stdout)
 
-    """Needs a desktop of its own, so GitHub's test run leaves it out."""
+    def test_windows_that_are_open(self):
+        said = []
+
+        def look():                                     # a thread can move to another desktop, as long as it has no window yet
+            u = C.WinDLL("user32")
+            u.CreateDesktopW.restype = u.CreateWindowExW.restype = C.c_void_p
+            u.ShowWindow.argtypes, u.DestroyWindow.argtypes = [C.c_void_p, C.c_int], [C.c_void_p]
+            if not u.SetThreadDesktop(C.c_void_p(u.CreateDesktopW("HeadroomWindows", None, None, 0, 0x10000000, None))):
+                return
+            ask = lambda: said.append(winapi.has_window({os.getpid()}))
+            u.CreateWindowExW(0, "STATIC", "", 0x00CF0000, 0, 0, 9, 9, None, None, None, None)     # a desktop with no window at all has no list of them
+            w = u.CreateWindowExW(0, "STATIC", "a game", 0x00CF0000, 0, 0, 200, 100, None, None, None, None)
+            ask()                                       # there, but never shown
+            for how in (5, 6, 0):                       # shown, minimized, hidden
+                u.ShowWindow(w, how)
+                ask()
+            u.ShowWindow(w, 5)
+            said.append(winapi.has_window({4}))
+            u.DestroyWindow(w)
+            ask()
+        t = threading.Thread(target=look)
+        t.start()
+        t.join(20)
+        self.assertEqual(said, [False, True, True, False, False, False])
 
     def test_whole_window(self):
         jobs = [subprocess.Popen([sys.executable, "-m", "tests.window", *sizes], cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

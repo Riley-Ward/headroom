@@ -98,6 +98,20 @@ class Find(unittest.TestCase):
                 self.assertEqual((sorted(names.values()), names.get("d:\\game\\")), (["Mine", "Roblox"], "Mine"))
                 self.assertFalse([x for x in dirs if "c:\\windows\\".startswith(x) or "c:\\users\\someone\\".startswith(x)])
 
+    def test_a_game_that_closed_its_window_is_over_until_it_is_back(self):
+        self.assertEqual(self.pid({1000: 90}, {1000: 3e9}, fg=1000, covers=True), 1000)
+        self.f.end(self.procs[1000])
+        for now in (1, 50):                             # still in memory, and nothing else to take its place
+            self.assertIsNone(self.pid({1000: 0}, {1000: 9e8}, now=now))
+        self.assertEqual(self.pid({1000: 0}, {1000: 9e8}, fg=1000, now=51), 1000)       # at once, before it draws again
+        self.f.end(self.procs[1000])
+        self.assertIsNone(self.pid({}, {1000: 9e8}))
+        self.f.configure((), (), "Portal")             # the user says that it is a game
+        self.assertEqual(self.pid({}, {1000: 9e8}), 1000)
+        self.f.end(self.procs[1000])
+        self.procs[1000] = proc(1000, created=2)        # started again
+        self.assertEqual(self.pid({1000: 60}, {1000: 3e9}, fg=1000), 1000)
+
     def test_the_named_game_replaces_the_wrong_one(self):
         self.assertEqual(self.pid({1000: 40}), 1000)
         self.f.always, self.f.wanted = {"mygame"}, "mygame"

@@ -77,6 +77,7 @@ class Sampler:
         self.prev = None
         self.game_pid = None
         self.game_display = None
+        self.windowed, self.unseen = (None, None), 0    # the last game seen in front, as (pid, created), and its window; readings without one
         self.zones = {}                                 # thermal zone: [first reading, calm seconds, busy seconds, has moved]
         self.raw = {}                                   # Windows' counters as last read, for the hardware report
 
@@ -241,10 +242,13 @@ class Sampler:
         gpu3d, gpu_other, vram, shared = self._gpu_by_pid(d)
         load = {pid: max(gpu3d.get(pid, 0), gpu_other.get(pid, 0)) for pid in set(gpu3d) | set(gpu_other)}
         game = self.finder.find(procs, load, vram, fg_pid, covers, t, self._memory_by_pid(d))
+        front = bool(game and fg_pid in procs and self.finder.same(game, procs[fg_pid]))
+        if game and self._closing(game, hwnd if front else None, procs, load):
+            self.finder.end(game)
+            game = None
         self.game_pid = game.pid if game else None
         if not game:
             self.game_display = None
-        front = bool(game and fg_pid in procs and self.finder.same(game, procs[fg_pid]))
         if front and covers:                            # only then the display's frames are the game's
             cur["shown"] = (game.pid, device)
         if front and device:
@@ -415,6 +419,17 @@ class Sampler:
             return None
         at = self.frames.card(cur["device"])
         return "" if at is not None and at == self.nv_luid else self.inside.get(at)
+
+    def _closing(self, game, in_front, procs, load):
+        """Has the game closed its window? It can go on running for long after that: Overwatch did for 17 seconds."""
+        gone, (known, window) = False, self.windowed
+        if in_front:
+            self.windowed = (game.pid, game.created), in_front
+        elif known == (game.pid, game.created):         # else its window may belong to another program, as with some games from Microsoft's store
+            own = {pid for pid, p in procs.items() if self.finder.same(game, p)}
+            gone = max(load.get(pid, 0) for pid in own) < 3 and not winapi.has_window(own, window)
+        self.unseen = self.unseen + 1 if gone else 0
+        return self.unseen >= 2                         # some games close their window for a moment, to open another one
 
     def _game(self, g, kin, prev, cur, dt, cpu, gpu3d, gpu_other, vram, shared):
         every = lambda of: sum(of.get(pid, 0) for pid in kin)               # all processes of the game

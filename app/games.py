@@ -163,6 +163,7 @@ class Finder:
         self.never, self.always = {n.lower() for n in never}, {n.lower() for n in always}
         self.paths, self.since = {}, {}
         self.current = None                             # (pid, created)
+        self.over = None                                # the Proc of a game that has closed its window, but still runs
         self.wanted = None                              # the program the user has just named
 
     def configure(self, never, always, wanted=None):
@@ -170,6 +171,12 @@ class Finder:
             self.never = {n.lower() for n in never}
             self.always = {n.lower() for n in always}
             self.wanted = wanted.lower() if wanted else None
+            if wanted:
+                self.over = None
+
+    def end(self, p):
+        """This game has closed its window. It's no game any more until it's in front again, however long it goes on running."""
+        self.over, self.current, self.since = p, None, {}
 
     def path(self, p):
         key = (p.pid, p.created)
@@ -204,7 +211,14 @@ class Finder:
         wanted = wanted_name if wanted_name and any(
             stem(procs[i].name).lower() == wanted_name for i in set(gpu3d) | set(vram)
             if i in procs and (gpu3d.get(i, 0) >= 3 or vram.get(i, 0) >= 250e6)) else None
-        front, kept = procs.get(fg_pid), None
+        front, kept, over = procs.get(fg_pid), None, self.over
+        if over and not any(self.same(over, p) for p in procs.values()):
+            over = self.over = None
+        if over and front and self.same(over, front):   # it's back, with a new window or as a new process
+            p = procs.get(over.pid)
+            if p and p.created == over.created:
+                self.current = p.pid, p.created
+            over = self.over = None
         if self.current:
             p = procs.get(self.current[0])
             name = stem(p.name).lower() if p else None
@@ -222,7 +236,7 @@ class Finder:
         best, since = None, {}
         for pid in set(gpu3d) | set(vram) | {fg_pid}:
             p = procs.get(pid)
-            if not p or pid < 8:
+            if not p or pid < 8 or over and self.same(over, p):
                 continue
             load, mem, name = gpu3d.get(pid, 0), vram.get(pid, 0), stem(p.name).lower()
             ahead = front is not None and self.same(p, front)

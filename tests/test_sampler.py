@@ -1,7 +1,7 @@
 """The sampler with made-up sensors: what it counts, and what it does when something goes away."""
 import os, sys, threading, unittest
 from unittest import mock
-from app import games, sampler, vendors, winapi
+from app import games, sampler, session, vendors, winapi
 
 LUID = (0, 0x1234)
 
@@ -157,6 +157,34 @@ class Sampler(unittest.TestCase):
         shown["covers"] = True                          # it fills the screen from now on
         self.assertEqual([self.second_later(s)["game"]["fps"] is None for _ in range(2)], [True, False])
         self.assertFalse(self.play(True, 21)[2]["game"]["fg"])
+
+    def test_a_game_ends_with_its_window_and_not_with_its_program(self):
+        """Overwatch kept a core busy for 17 seconds after its window had closed."""
+        s, shown, x = self.play(True)
+        t, now = session.Tracker(), {"front": 11, "open": True, "gpu": 60.0}
+        self.patch(foreground=lambda: (1, now["front"]), has_window=lambda pids, main: now["open"] and (pids, main) == ({11, 12}, 1))
+        s.pdh.read = lambda: {"gpu_engine": [(engine(12, "3D"), now["gpu"])], "gpu_mem": [(engine(12, "x"), 2e9)]}
+
+        def modes(seconds, **new):
+            now.update(new)
+            out = []
+            for _ in range(seconds):
+                t.add(self.second_later(s), s.facts())
+                out.append(t.game["pid"] if t.game else None)
+            return out
+        self.assertEqual(modes(5), [12] * 5)
+        self.assertEqual(modes(30, front=21, gpu=0), [12] * 30)                 # minimized: its window is still there
+        self.assertEqual(modes(10, open=False, gpu=30), [12] * 10)              # it draws, so it isn't closing
+        self.assertEqual(modes(1, gpu=0) + modes(5, open=True), [12] * 6)       # a new window took the place of the old one
+        self.assertEqual(modes(2, open=False) + modes(3, open=True, front=11), [12] * 5)
+        self.assertEqual(modes(17, open=False, front=21), [12] * 3 + [None] * 14)
+        self.assertEqual(modes(2, open=True, front=11, gpu=60), [12] * 2)       # the user has thought better of it
+
+    def test_a_game_never_seen_in_front_is_not_over(self):
+        """The window of some games from Microsoft's store belongs to another program."""
+        s, _, x = self.play(True, 21)
+        self.patch(has_window=lambda *a: False)
+        self.assertTrue(all(self.second_later(s)["game"] for _ in range(5)))
 
     def test_a_touch_of_the_card_does_not_hide_load_elsewhere(self):
         s, _, _ = self.play(True)
