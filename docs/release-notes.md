@@ -4,7 +4,7 @@ There are also two new things that it looks for. If only one of your memory slot
 
 In order to know about your memory, Headroom reads a list that Windows gets from your laptop's firmware. That list can also contain serial numbers, which Headroom skips, and [SECURITY.md](https://github.com/Riley-Ward/headroom/blob/main/SECURITY.md) says exactly what it uses.
 
-Aside from that, Headroom is better at telling games apart from other programs, such as benchmarks, video players, and remote desktops. **Settings** also has a link to the newest version now, since Headroom never goes online and can't tell you about updates by itself.
+Aside from that, Headroom is better at telling games apart from other programs, such as benchmarks, video players, and remote desktops. If you use G-Helper and have set a fan curve of your own, Headroom no longer suggests Turbo for its stronger fans, and suggests a steeper curve instead. **Settings** also has a link to the newest version now, since Headroom never goes online and can't tell you about updates by itself.
 
 Since I still only have my own ASUS laptop to test on, and neither of them has come up on it yet, these two new warnings have only been checked with made-up readings so far. If something seems off on yours, please let me know, and if you're willing to share your hardware info in [this form](https://github.com/Riley-Ward/headroom/issues/new?template=hardware.yml), that would be a big help too.
 
