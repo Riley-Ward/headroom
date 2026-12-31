@@ -98,7 +98,7 @@ class Tracker:
         if code == "cap":
             seen = ss[-rules.REST:] if rules.resting(ss[-rules.REST:], facts) else \
                 ss[-rules.CAP_WINDOW if rules.find_cap(ss, facts) else -rules.EDGE_WINDOW:]
-        main = rules.explain(code, seen, facts, self.base)
+        main = rules.explain(code, seen, facts, self.base, w)
         also_ex = [rules.explain(c, w, facts, self.base) for c in also]
         if code not in QUIET:
             self.last_active = {"code": code, "conf": conf, "main": main, "also": also_ex, "recent": list(w)}

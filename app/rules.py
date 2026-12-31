@@ -70,6 +70,12 @@ def held(ss, key):
     return mean(s["held"].get(key, 0) for s in ss)
 
 
+def steady(v):
+    """The mean of what must not be judged by a single second: with only a few values, as if the seconds before them had been calm."""
+    v = list(v)
+    return sum(v) / max(len(v), 6)
+
+
 def top_apps(ss, key, least, n=3):
     """[(name, average)] of the apps that used the most of `key`; a second without the app counts as 0."""
     tot = {}
@@ -156,16 +162,28 @@ def clock_at_limit(ss):
     return lim if lim and mhz and abs(mhz - lim) <= max(20, 0.015 * lim) else None
 
 
+def in_front(ss, most):
+    """The unbroken stretch with the game in front that `ss` ends with, at most so many seconds of it."""
+    out = []
+    for s in reversed(ss[-most:]):
+        if not s.get("game") or not s["game"]["fg"]:
+            break
+        out.append(s)
+    return out[::-1]
+
+
 def latest(ss):
-    """The seconds that a verdict is about: the last ten, or only the newest few if the load has clearly changed
-    since. Else a graphics card that went from 100% to 40% would count as the limit for five more seconds."""
-    w = ss[-WINDOW:]
-    old, new = w[:-CHANGED], w[-CHANGED:]
+    """The seconds that a verdict is about: the last ten in front, or only those since the load clearly changed.
+    Else a graphics card that went from 100% to 40% would count as the limit for five more seconds."""
+    w = in_front(ss, WINDOW) or ss[-WINDOW:]
+    start = 0
     for key, game, by in (("gpu", False, 25), ("thread", True, 0.3)):
-        was, now = med(old, key, None, game), vals(new, key, game)
-        if was is not None and len(now) == CHANGED and (min(now) >= was + by or max(now) <= was - by):
-            return new
-    return w
+        for i in range(1, len(w) - CHANGED + 1):        # the first one that fits is the change itself, so that no older second comes back
+            was, now = med(w[:i], key, None, game), vals(w[i:], key, game)
+            if was is not None and len(now) == len(w) - i and (min(now) >= was + by or max(now) <= was - by):
+                start = max(start, i)
+                break
+    return w[start:]
 
 
 def boost_off(ss):
@@ -217,20 +235,38 @@ def find_cap(ss, facts):
 def edge_cap(ss, facts):
     """(fps, name) of a known cap that the frame rate keeps jumping over, or None.
     In a real game at 120 fps, one second in three read 122 to 131, but hardly any just below 120. A game that
-    runs freely moves both ways, so a sharp lower edge at a known cap gives it away."""
-    v = sorted(f for f in vals(ss[-EDGE_WINDOW:], "fps", True) if f > 0)
-    n = len(v)
-    if n < 15:
+    runs freely moves both ways, so a sharp lower edge at a known cap gives it away, if the rate comes back to it all the time."""
+    all_ = [f for f in vals(ss[-EDGE_WINDOW:], "fps", True) if f > 0]
+    v, n = sorted(all_), len(all_)
+    if n < 25:
         return None
-    low = v[n // 10:max(n // 10 + 3, 2 * n // 5)]       # without the slowest tenth, which may be hitches
+    low = v[n // 10:2 * n // 5]                         # without the slowest tenth, which may be hitches
     m = median(low)
     name = cap_name(m, (facts.get("refresh") or (0, 0, 0, 0))[2])
     if m < 20 or not name or low[-1] - low[0] > 0.02 * m or v[-1 - n // 10] > 1.12 * m:
         return None
     if sum(0.9 * m < f < 0.985 * m for f in v) > 0.05 * n:
         return None
-    now = med(ss[-WINDOW:], "fps", 0, True)             # the cap may have been lifted since
-    return (m, name) if 0.985 * m <= now <= 1.05 * m else None
+    thirds = (all_[i * n // 3:(i + 1) * n // 3] for i in range(3))      # else it only drifts by, or the cap has been lifted
+    return (m, name) if all(any(abs(f - m) <= 0.01 * m for f in part) for part in thirds) else None
+
+
+def which_cap(ss, facts):
+    """(fps, name, whether it's jumped over) of the cap that most of these seconds were at. A report has the caps of a whole game together."""
+    hz, found = (facts.get("refresh") or (0, 0, 0, 0))[2], []
+    for i in range(0, len(ss), EDGE_WINDOW):
+        part = ss[i:i + EDGE_WINDOW]
+        m = med(part, "fps", 0, True)
+        name, jumped = cap_name(m, hz), False
+        if not name:
+            m, name = edge_cap(part, facts) or (m, None)
+            jumped = bool(name)
+        found += [(name, jumped, m)] * len(part)
+    names = [f[0] for f in found if f[0]]
+    if not names:
+        return med(ss, "fps", 0, True), None, False
+    name = max(names, key=names.count)
+    return median(m for n, _, m in found if n == name), name, mean(j for n, j, _ in found if n == name) > 0.5
 
 
 def resting(ss, facts, share=0.8):
@@ -282,14 +318,8 @@ def limiter(ss, facts, base=None):
         return "none", "high"
     if not ss[-1]["game"]["fg"]:
         return "away", "high"
-    cont = []                                           # the unbroken stretch in front
-    for s in reversed(ss[-EDGE_WINDOW:]):
-        if not s.get("game") or not s["game"]["fg"]:
-            break
-        cont.append(s)
-    cont.reverse()
-    w = cont[-WINDOW:]
-    if len(w) < 6:
+    cont = in_front(ss, EDGE_WINDOW)
+    if len(cont) < 6:
         return "reading", "low"
     w = latest(cont)
     gpu, gpu_c = med(w, "gpu"), med(w, "gpu_c", 0)
@@ -301,7 +331,7 @@ def limiter(ss, facts, base=None):
         return "wrong_gpu", "high"
     if not w[-1]["ac"]:
         return "battery", "high"
-    if held(w, "brake") >= 0.05:
+    if steady(s["held"].get("brake", 0) for s in w) >= 0.05:
         return "gpu_brake", "high"
     # On some cards NVIDIA's "thermal" counter is a copy of its power counter, so it proves no heat by
     # itself: the temperature must agree, and a card that uses its full power is not held back by heat.
@@ -315,7 +345,7 @@ def limiter(ss, facts, base=None):
     hot = gpu_c >= heat_at(w) and therm >= 0.2 and (not at_limit or cooled) and (gpu or 0) >= 85
     if hot and use is not None and use >= 0.85 and power >= therm - 0.1 and gpu_c < heat_at(w) + 2:
         hot = False                                     # only the copy, just below the limit of either: that is its power
-    if hot or held(w, "hwtherm") >= 0.02:
+    if hot or steady(s["held"].get("hwtherm", 0) for s in w) >= 0.02:
         return "gpu_heat", "high"
     total, used, shared_now = med(w, "vram_total"), med(w, "vram", 0), med(w, "shared", 0, True)
     grown = shared_now - base.get("shared", shared_now)
@@ -324,7 +354,7 @@ def limiter(ss, facts, base=None):
     if total and used >= 0.96 * total and shared_now >= 1.5e9:
         return "vram", "medium"                         # it may have spilled while loading, or keep that much there anyway
     ram = w[-1]["ram_total"]
-    if med(w, "ram_free") < min(1.5 * GB, max(0.8 * GB, 0.05 * ram)) and mean(vals(w, "pages_in")) >= 1000:
+    if med(w, "ram_free") < min(1.5 * GB, max(0.8 * GB, 0.05 * ram)) and steady(vals(w, "pages_in")) >= 1000:
         return "paging", "high"
 
     thread, cpu = med(w, "thread", 0, True), med(w, "cpu", 0)
@@ -338,7 +368,8 @@ def limiter(ss, facts, base=None):
         full = cpu >= 88 or thread >= 0.9 or cpu_slowed(w) or bool(cpu_at_limit(w))
         if cap and (cap[2] or not full):
             return "cap", "high" if cap[1] and not full else "medium"
-        if not full and edge_cap(cont, facts):
+        # a game that runs freely can look like this by chance, so there must be clearly room to spare
+        if gpu < 80 and not full and thread < 0.85 and cpu < 75 and not speed_capped(w) and edge_cap(cont, facts):
             return "cap", "medium"
     if cap and cap[1] and gpu >= GPU_FULL and power < 0.5 and not at_limit \
             and med(w, "gpu_mhz") is not None and med(w, "gpu_mhz") < 0.7 * (facts.get("gpu_max_mhz") or 0) and not clock_at_limit(w):
@@ -383,11 +414,11 @@ def detour(ss):
 def contributors(ss, facts, base=None, code=None):
     """Codes of what else takes performance now, worst first."""
     base = base or {}
-    w = [s for s in ss[-WINDOW:] if s.get("game")]
-    if len(w) < 6:
+    if sum(1 for s in ss[-WINDOW:] if s.get("game")) < 6:
         return []
+    w = [s for s in latest(ss) if s.get("game")]        # the same seconds as the verdict's
     out, cores = [], w[-1]["cores"]
-    if all(s["ac"] for s in w) and mean(vals(w, "batt_w")) <= -3:
+    if all(s["ac"] for s in w) and steady(vals(w, "batt_w")) <= -3:
         out.append("charger")
     if (facts.get("refresh") or (0, 0, 0, 0))[2] < 0.9 * (facts.get("refresh") or (0, 0, 0, 0))[3]:
         out.append("refresh")
@@ -422,9 +453,9 @@ def contributors(ss, facts, base=None, code=None):
         out.append("cpu_capped")
     if code != "cpu_heat" and not slowed and (med(w, "cpu_c") or 0) >= 97:
         out.append("cpu_hot")
-    if mean(vals(w, "dpc")) >= 4:
+    if steady(vals(w, "dpc")) >= 4:
         out.append("dpc")
-    if med(w, "disk", 0) >= 80 and mean(vals(w, "disk_ms")) >= 15:
+    if med(w, "disk", 0) >= 80 and steady(vals(w, "disk_ms")) >= 15:
         out.append("disk")
     if w[-1]["saver"] or (facts.get("power_mode") == "Best power efficiency" and not slow):
         out.append("power_mode")
@@ -525,7 +556,7 @@ def room(ss):
     return out
 
 
-def explain(code, ss, facts, base=None):
+def explain(code, ss, facts, base=None, now=None):
     """{code, level, title, detail, advice} in plain words, with the numbers of these samples."""
     base = base or {}
     ss = ss or []
@@ -596,14 +627,12 @@ def explain(code, ss, facts, base=None):
         detail = "Only %s of memory is free and Windows is reading memory back from the drive, which causes stutter." % gb(n("ram_free"))
         advice = "Close the biggest: %s." % (listing(_closable(ss), gb) or "apps you don't need")
     elif code == "cap":
-        fps = n("fps", True)
-        name, sits = cap_name(fps, hz[2]), "sits at"
-        if not name and edge_cap(ss, facts):
-            (fps, name), sits = edge_cap(ss, facts), "keeps coming back to"
+        fps, name, jumped = which_cap(ss, facts)
+        ss = now or ss                                  # a cap shows only over a while, but the load is told as it is now
         detail = "The frame rate %s %.0f fps (%s). The graphics card %s, so there is room to spare." % (
-            sits, fps, name or "a steady cap", "is only %.0f%% busy" % n("gpu") if n("gpu") < GPU_FULL else
+            "keeps coming back to" if jumped else "sits at", fps, name or "a steady cap", "is only %.0f%% busy" % n("gpu") if n("gpu") < GPU_FULL else
             "runs at a low clock (%.0f MHz)" % n("gpu_mhz"))
-        app = {0x10DE: "the NVIDIA app", 0x1002: "AMD Software"}.get(facts.get("gpu_vendor"))
+        app = {0x10DE: "the NVIDIA app or Control Panel", 0x1002: "AMD Software"}.get(facts.get("gpu_vendor"))
         advice = "Nothing is wrong. For more frames, raise the cap or turn off V-Sync (in the game's settings%s); for a better picture, raise the graphics settings." % (
             ", or in %s" % app if app else "")
         if n("gpu") < 50 and n("thread", True) < 0.6:

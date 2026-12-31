@@ -149,12 +149,57 @@ class Limiter(unittest.TestCase):
         self.assertIsNone(edge(lambda i: self.JUMPY[i] - 9))                        # a sharp edge at 111, which is no cap
         self.assertIsNone(edge(lambda i: self.JUMPY[i] if i < 20 else 158.0 + i % 5))                   # lifted ten seconds ago
         self.assertIsNone(edge(lambda i: 60.0 if i < 18 else 118.0))                # a menu, and then the game
+        self.assertIsNone(edge(lambda i: 119.5 + i * 0.18))                         # it only drifts by, up or down
+        self.assertIsNone(edge(lambda i: 125 - i * 0.18))
+        self.assertIsNone(edge(lambda i: (130 if i < 15 else 120) + i % 2))         # one area of the game, and then another
+        self.assertTrue(all(edge(lambda i: self.JUMPY[(i + k) % 30]) for k in range(30)))
         taken = sum(bool(edge(lambda i: random.gauss(123, 5))) for _ in range(300))
         self.assertLessEqual(taken, 6)
 
+    def test_only_a_pc_with_room_to_spare_is_at_a_cap_it_jumps_over(self):
+        jumpy = lambda thread=0.7, **kw: code(run(30, g=lambda i: {"thread": thread, "fps": self.JUMPY[i]}, **dict({"gpu": 28}, **kw)))
+        self.assertEqual(jumpy(), "cap")
+        for kw in (dict(gpu=92, gpu_w=118.0), dict(gpu=91, gpu_w=None, gpu_lim=None), dict(thread=0.88), dict(cpu=82.0),
+                   dict(cpu_limit=70, cpu_top=2000)):
+            self.assertNotEqual(jumpy(**kw), "cap", kw)
+
+    def test_the_caps_of_a_whole_game(self):
+        part = lambda n, rate: run(n, gpu=28, g=lambda i: {"thread": 0.7, "fps": rate(i)})
+        play = part(300, lambda i: self.JUMPY[i % 30])
+        for end in (part(30, lambda i: 60.0), part(20, lambda i: 144.0)):           # a menu or another cap at the end is not the cap of the game
+            self.assertIn("keeps coming back to 120 fps (a 120 fps cap)", rules.explain("cap", play + end, FACTS)["detail"])
+        self.assertIn("sits at 137 fps (a steady cap)", rules.explain("cap", part(60, lambda i: 137.0), FACTS)["detail"])
+
+    def test_a_cap_is_told_with_the_load_of_now(self):
+        jumpy = lambda i: {"thread": 0.7, "fps": self.JUMPY[i % 30]}
+        ss = run(27, gpu=99, g=jumpy) + run(3, 127, gpu=28, g=lambda i: jumpy(27 + i))
+        self.assertEqual(code(ss), "cap")
+        self.assertIn("is only 28% busy", rules.explain("cap", ss, FACTS, None, rules.latest(ss))["detail"])
+        self.assertIn("runs at a low clock", rules.explain("cap", ss, FACTS)["detail"])      # a report tells of all these seconds
+
+    def test_what_is_over_is_not_listed_any_more(self):
+        loud = dict(apps=[app("obs64", cpu=5, gpu=15)], disk=95.0, disk_ms=30.0, dpc=9.0, cpu_c=99.0, zone_reason=1, ram_free=1e9)
+        busy = run(10, gpu=98, **loud)
+        self.assertLessEqual({"bg_gpu", "bg_cpu", "disk", "dpc", "cpu_slowed", "ram_low"}, set(rules.contributors(busy, FACTS, {}, "gpu_full")))
+        self.assertEqual(rules.contributors(busy[:7] + run(3, 107, gpu=40, g=lambda i: {"thread": 0.96}), FACTS, {}, "cpu_thread"), [])
+
+    def test_a_verdict_does_not_return_to_what_is_over(self):
+        now = lambda i: {"thread": 0.96}
+        for old in (dict(zone_reason=1), dict(held={"brake": 0.5}), dict(held={"hwtherm": 0.2}), dict(ram_free=1e9, pages_in=4000)):
+            ss = run(12, gpu=100, g=now, **old) + run(10, 112, gpu=40, g=now)
+            self.assertEqual([code(ss[:12 + n]) for n in range(3, 11)], ["cpu_thread"] * 8, old)
+            self.assertEqual([len(rules.latest(ss[:12 + n])) for n in range(2, 11)], [10, 3, 4, 5, 6, 7, 8, 9, 10])
+
+    def test_one_second_is_no_verdict(self):
+        light = dict(gpu=40, g=lambda i: {"thread": 0.6})
+        for blip in (dict(pages_in=3000, ram_free=1.2e9), dict(held={"hwtherm": 0.06})):
+            calm = {"ram_free": 1.2e9} if "ram_free" in blip else {}
+            ss = run(7, gpu=98, **calm) + run(1, 107, **light, **blip) + run(2, 108, **light, **calm)
+            self.assertEqual(code(ss), "waiting", blip)
+
     def test_where_to_look_for_a_cap(self):
         advice = lambda vendor: rules.explain("cap", run(20, gpu=40, g=lambda i: {"fps": 60.0}), dict(FACTS, gpu_vendor=vendor))["advice"]
-        self.assertIn("(in the game's settings, or in the NVIDIA app)", advice(0x10DE))
+        self.assertIn("(in the game's settings, or in the NVIDIA app or Control Panel)", advice(0x10DE))
         self.assertIn("(in the game's settings, or in AMD Software)", advice(0x1002))
         self.assertIn("(in the game's settings);", advice(None))
 
