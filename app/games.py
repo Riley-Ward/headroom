@@ -22,15 +22,40 @@ NOT_GAMES = {
     "nvidia app", "nvidia overlay", "nvcontainer", "nvidia share", "obs64", "obs32", "discord", "discordptb", "discordcanary",
     "overwolf", "overwolfbrowser", "modrinth app", "robloxstudiobeta", "spotify", "vlc", "mpv", "potplayer64", "potplayermini64",
     "mpc-hc64", "mpc-be64", "kodi", "plex", "video.ui", "microsoft.media.player", "microsoft.photos",
-    "furmark", "3dmark", "cinebench", "occt", "superposition", "heaven", "valley", "msi-kombustor-x64", "losslessscaling", "lively",
+    "furmark", "3dmark", "cinebench", "occt", "superposition", "heaven", "msi-kombustor-x64", "losslessscaling", "lively",
     "parsec", "parsecd", "moonlight", "geforcenow", "mstsc", "msrdc",       # what they show is drawn by another PC
+    "anydesk", "teamviewer", "rustdesk", "nxplayer", "nxclient", "vncviewer", "tvnviewer", "wfica32", "dcvviewer",
+    "remotemks", "remoteplay", "chiaki", "steamlink", "sunshine",
+    "vmware", "vmware-vmx", "virtualbox", "virtualboxvm", "vmconnect", "qemu-system-x86_64",
+    "mpc-hc", "mpc-be", "smplayer", "kmplayer", "wmplayer", "stremio", "jellyfinmediaplayer", "jellyfin-desktop", "plexhtpc",
     "wallpaper32", "wallpaper64", "webwallpaper32", "webwallpaper64", "ui32", "vrcompositor", "vrserver",
     "vrmonitor", "vgtray", "vgc", "easyanticheat", "easyanticheat_eos", "beservice",
+    "rainmeter", "sucrose", "deskscapes", "desktophut", "translucenttb",
+    "furmark_gui", "furmark_gl", "furmark_vk", "msi_kombustor", "gravitymark", "basemarkgpu", "novabench",
+    "geekbench6", "performancetest", "aida64", "hwinfo64", "gpu-z", "cpuz", "cpuz_x64", "msiafterburner", "rtss",
+    "capframex", "presentmon", "presentmon_x64",
+    "3dmarktimespy", "3dmarkicfworkload", "3dmarkicfdemo", "3dmarkspeedway", "3dmarksteelnomad",
+    "3dmarkportroyal", "3dmarkwildlife", "3dmarknightraid", "3dmarksolarbay", "3dmarkdxrfeaturetest",
+    "radeonsoftware", "amdrsserv", "amdow", "steelseriesgg", "steelseriesggclient", "nzxt cam", "icue",
+    "armourycrate", "g-helper", "ghelper", "playnite.desktopapp", "playnite.fullscreenapp", "launchbox", "bigbox",
+    "heroic", "skif", "streamlabs desktop", "streamlabs obs", "xsplit.core", "xsplit.broadcaster",
+    "bdcam", "bdcam_admin", "fraps", "medal", "sharex", "screentogif", "nvidia broadcast", "nvidia broadcast ui",
     "crashreportclient", "crashpad_handler", "unitycrashhandler64", "unitycrashhandler32", "curseforge",
     "code", "claude", "windowsterminal", "powerpnt", "winword", "excel", "zoom", "ms-teams",
+    "acrobat", "acrord32", "figma", "sldworks", "matlab", "acad", "acadlt", "revit", "inventor", "fusion360",
+    "rhino", "sketchup", "freecad", "zbrush", "cinema 4d", "cnext", "ugraf", "parametric", "kicad", "paraview",
+    "keyshot", "lumion", "twinmotion", "twinmotioncookededitor-win64-shipping",
+    "adobe substance 3d painter", "substance painter", "adobe substance 3d designer", "substance 3d designer",
+    "illustrator", "indesign", "affinityphoto2", "affinitydesigner2", "clipstudiopaint", "inkscape", "aseprite",
+    "paintdotnet", "kdenlive", "shotcut", "openshot", "hitfilm", "filmora", "wondershare filmora", "camtasia",
+    "camtasiastudio", "adobe media encoder", "topaz video ai", "natron",
     "blender", "resolve", "photoshop", "capcut", "adobe premiere pro", "afterfx", "lightroom", "krita", "gimp", "gimp-2.10",
-    "gimp-3", "gimp-3.0", "maya", "3dsmax", "houdini", "houdinifx", "unity", "unrealeditor", "ue4editor", "slack", "webex",
+    "gimp-3", "gimp-3.0", "maya", "3dsmax", "houdini", "houdinifx", "unity", "unrealeditor", "ue4editor",
+    "godot", "godot.windows.opt.tools.64", "gamemaker", "creationkit", "sfm", "hammer", "defold", "cocoscreator",
+    "slack", "webex",
 }
+# "Valley" is a game on Steam as well as a benchmark by Unigine. It counts only in a game library, and not in a benchmark's folder.
+BENCHMARK = re.compile(r"unigine|benchmark", re.I)
 # A launcher shares its folder with games; these words give it away.
 HELPER = re.compile(r"launcher|(crash|bug|error)_?-?(report|handler|pad)|helper|install|setup|updat|anticheat|anti-cheat|redist|overlay"
                     r"|bootstrap|webview|cefprocess", re.I)
@@ -165,6 +190,8 @@ class Finder:
         if name in never or name in NOT_GAMES or HELPER.search(name):
             return False
         path = self.path(p).lower()
+        if name == "valley":
+            return not BENCHMARK.search(path) and any(path.startswith(d) for d in self.libs)
         return (path in self.known or any(path.startswith(d) for d in self.libs)
                 or name in ("javaw", "java") and bool(JAVA_GAMES.search(path)))
 
@@ -205,7 +232,7 @@ class Finder:
                     fits, wait = ahead and load >= (3 if fg_covers else 10), self.HOLD
             else:
                 fits = (ahead and fg_covers and load >= 25 and memory.get(pid, 0) >= 400e6
-                        and name not in NOT_GAMES and name not in never)
+                        and name not in NOT_GAMES and name not in never and name != "valley")
                 score, wait = load, self.LONG if kept else self.HOLD
             if not fits:
                 continue

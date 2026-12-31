@@ -8,7 +8,7 @@ from collections import Counter
 
 from . import look, rules
 
-MARK = '<meta name="generator" content="Headroom report 5">'     # a report without it is made anew when opened
+MARK = '<meta name="generator" content="Headroom report 6">'     # a report without it is made anew when opened
 ENOUGH = 30             # judged seconds below which a report draws no conclusion
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "report.html"), encoding="utf-8") as _f:
     PAGE = _f.read()
@@ -40,10 +40,10 @@ def date(t):
     return "%d %s" % (x.tm_mday, time.strftime("%B %Y, %H:%M", x))
 
 
-def day(t):
-    """The same, short, for a list."""
+def day(t, lasting=False):
+    """The same, short, for a list. What is kept for later is `lasting`, and always names the year."""
     x = time.localtime(t)
-    return "%d %s" % (x.tm_mday, time.strftime("%b, %H:%M" if x.tm_year == time.localtime().tm_year else "%b %Y, %H:%M", x))
+    return "%d %s" % (x.tm_mday, time.strftime("%b, %H:%M" if x.tm_year == time.localtime().tm_year and not lasting else "%b %Y, %H:%M", x))
 
 
 def share(x):
@@ -245,7 +245,8 @@ def mode_notes(detail):
     return "Compared with %s, %s %s." % (a["name"], b["name"], joined)
 
 
-def html(s, ss):
+def html(s, ss, last=""):
+    """The page for the game `s` with its samples; `last` is the part that `since.html` made."""
     x, facts, used, start = headline(s), s["facts"], s["modes"], s["start"]
     points, size = buckets(s, ss)
     num = lambda v, unit="", d=0: "–" if v is None else "%.*f%s" % (d, v, unit)
@@ -399,7 +400,7 @@ def html(s, ss):
                  else "Headroom needs the game in front for about a minute.",
         "why": why(x, "Processor boost was off for %s of the time. %s" % (share(boost["share"]), boost["advice"]) if boost else "") if x else "", "room": room or '<p class="soft">Too little play to tell.</p>',
         "figures": "".join("<div><span>%s</span><b>%s</b></div>" % (esc(a), esc(b)) for a, b in figures),
-        "limits": limits, "also": also, "details": session_details(s, facts, used), "key": key, "drops": drops, "modes": modes, "before": before, "table": table,
+        "limits": limits, "last": last, "also": also, "details": session_details(s, facts, used), "key": key, "drops": drops, "modes": modes, "before": before, "table": table,
         "every": "Each row covers %d seconds and shows the lowest frame rate in them." % size if size > 1 else "One row per second.",
         "blob": json.dumps({"points": points, "names": {c: rules.NAME.get(c, c) for c in codes}, "parts": {c: rules.part(c) for c in codes},
                             "modes": mode_changes(s, ss), "drops": [[round(d["low"] - start, 1), round(d["fps"]), d["code"], round(d["t"] - start)] for d in s["dips"]],

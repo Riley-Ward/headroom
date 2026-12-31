@@ -259,6 +259,35 @@ class Precheck(unittest.TestCase):
                 self.assertEqual(rules.limiter(ss, FACTS)[0], code)
                 self.assertEqual("own app" in rules.explain(code, ss, FACTS)["advice"], advised, (code, power))
 
+    def test_a_screen_behind_the_built_in_graphics(self):
+        with_ = lambda g={}, code="gpu_full", **kw: "detour" in rules.contributors(run(20, g=lambda i: dict({"via": "Iris Xe"}, **g), **kw), FACTS, {}, code)
+        self.assertTrue(with_())
+        self.assertTrue(with_(code="cpu_thread"))
+        for no in (with_({"via": ""}), with_({"via": None}), with_({"gpu": 2.0, "igpu": 90.0}), with_({"gpu": 0.1}, code="waiting"), with_(ac=False), with_(code="cap"), with_(code="wrong_gpu")):
+            self.assertFalse(no)
+        self.assertNotIn("detour", rules.contributors(run(20), FACTS, {}, "gpu_full"))          # games saved before 0.1.3 know nothing of it
+        self.assertFalse("detour" in rules.contributors(run(20, g=lambda i: {"via": "Iris Xe" if i < 15 else ""}), FACTS, {}, "gpu_full"))     # the laptop has switched
+        said = lambda facts=FACTS, **kw: rules.explain("detour", run(20, g=lambda i: {"via": "Iris Xe"}, **kw), facts)
+        self.assertIn("built-in graphics (Iris Xe) put each frame on the screen", said()["detail"])
+        self.assertIn("graphics (Intel Arc 140T GPU) put", rules.explain("detour", run(20, g=lambda i: {"via": "Intel(R) Arc(TM) 140T GPU (16GB)"}), FACTS)["detail"])
+        self.assertIn("MUX switch", said()["advice"])
+        self.assertIn("rather than into the mainboard", said(batt=None)["advice"])
+        self.assertIn("In G-Helper, try Ultimate", said(dict(FACTS, ghelper=[{"name": "Turbo"}]))["advice"])
+
+    def test_only_one_memory_stick(self):
+        one = {"sticks": 1, "slots": 2, "gb": 16.0, "soldered": False, "alone": True}
+        said = lambda memory: [(i["level"], i["detail"]) for i in rules.precheck(run(20, game=False), dict(FACTS, memory=memory))["items"] if "memory slot" in i["title"]]
+        (level, detail), = said(one)
+        self.assertEqual(level, "info")
+        self.assertIn("All 16 GB sit in 1 of 2 slots", detail)
+        self.assertEqual(rules.precheck(run(20, game=False), dict(FACTS, memory=one))["title"], rules.precheck(run(20, game=False), FACTS)["title"])     # nothing to fix before playing
+        for memory in (None, dict(one, sticks=2, alone=False)):
+            self.assertEqual(said(memory), [])
+        ss = run(20, gpu=60, gpu_w=60.0, g=lambda i: {"thread": 0.97})
+        for code, facts, advised in (("cpu_thread", dict(FACTS, memory=one), True), ("cpu_full", dict(FACTS, memory=one), True), ("gpu_full", dict(FACTS, memory=one), False),
+                                     ("cpu_thread", dict(FACTS, memory=None), False), ("cpu_thread", FACTS, False)):       # games saved before 0.1.3 know nothing of it
+            self.assertEqual("only 1 of 2 slots" in rules.explain(code, ss, facts)["advice"], advised, code)
+
     def test_no_advice_to_use_what_is_not_there(self):
         """These four come from G-Helper itself; every other text must do without it."""
         for how in ({}, dict(gpu_lim=80.0, gpu_w=79.0, boost=0, cpu_top=2650, cpu_c=99, gpu_c=87), dict(ac=False, saver=True),

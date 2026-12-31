@@ -199,6 +199,11 @@ def act():
     settle()
     expect("could not be read: x" not in say(), "an error stays")
 
+    a.show("settings")
+    settle()
+    point(a.body, "newer", "<Button-1>")
+    expect(opened[-1] == "https://github.com/Riley-Ward/headroom/releases/latest", "the link to newer versions has something in it")
+
     def gone(path):
         raise FileNotFoundError(2, "gone")
     os.startfile, before = gone, os.startfile           # a click that fails says so, until the page changes

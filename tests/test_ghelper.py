@@ -186,6 +186,31 @@ class Verdicts(unittest.TestCase):
         same = dict(F, ghelper=[dict(m, boost=2) for m in MODES])
         self.assertIn("choose Turbo", fans("Balanced", same))
 
+    def test_turbos_fans_are_only_praised_if_nobody_changed_them(self):
+        def fans(**changed):
+            modes = [ghelper.profile(dict(CONFIG, auto_boost_1=0, **changed), n, 80.0) for n in range(5)]
+            return rules.explain("cpu_heat", run(mode="Balanced"), dict(F, ghelper=modes))["advice"]
+        self.assertIn("choose Turbo in G-Helper for stronger fans", fans())
+        self.assertIn("choose Turbo in G-Helper for stronger fans", fans(auto_apply_1=0, auto_apply_4=1))
+        for own in ("auto_apply_1", "auto_apply_0"):                    # a fan curve of the user's own, in Turbo or in the mode in use
+            self.assertIn("set a steeper fan curve", fans(**{own: 1}))
+            self.assertNotIn("Turbo", fans(**{own: 1}))
+        old = [{k: v for k, v in dict(m, boost=0).items() if k != "fans"} for m in MODES]       # a record that doesn't say
+        self.assertNotIn("Turbo", rules.explain("cpu_heat", run(mode="Balanced"), dict(F, ghelper=old))["advice"])
+
+    def test_boost_advice_names_only_modes_that_have_it_on(self):
+        def advice(**set_to):
+            c = {"performance_mode": 0, "auto_boost_0": 0, "mode_base_3": 0, "mode_base_4": 0, "mode_name_4": "Gaming", **set_to}
+            modes = [m for m in (ghelper.profile(c, n, 80.0) for n in range(5)) if m]
+            return rules.explain("boost_off", run(mode="Balanced", **OFF, **SLOW), dict(F, ghelper=modes))["advice"]
+        self.assertIn("or choose Turbo or Gaming, where it is on.", advice(auto_boost_1=2, auto_boost_3=0, auto_boost_4=1))
+        self.assertIn("or choose Gaming, where it is on.", advice(auto_boost_1=0, auto_boost_4=1))
+        for none in (advice(), advice(auto_boost_1=0, auto_boost_3=0, auto_boost_4=0)):         # never touched, or off everywhere
+            self.assertTrue(none.endswith("set CPU Boost to Enabled in G-Helper under Fans + Power."), none)
+        without = rules.explain("boost_off", run(**OFF, **SLOW), FACTS)["advice"]
+        for word in ("G-Helper", "Fans + Power", "Turbo"):
+            self.assertNotIn(word, without)
+
     def test_modes_without_values_of_their_own(self):
         bare = [dict(m, gpu_w=None) if m["n"] < 3 else m for m in MODES]
         text = lambda mode, modes: rules.explain("gpu_power", run(mode=mode, gpu_lim=95.0, gpu_w=94.0), dict(F, ghelper=modes))["advice"]

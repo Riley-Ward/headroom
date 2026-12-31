@@ -35,8 +35,8 @@ Apart from Python itself, every library is loaded from Windows' own `System32` f
 | `kernel32.dll` | `LocalFree` | Free the buffer returned by `PowerGetActiveScheme`. |
 | `kernel32.dll` | `GetCurrentProcess`, `SetPriorityClass` | Set Headroom's own priority to below normal (`0x4000`). |
 | `user32.dll` | `GetForegroundWindow`, `GetWindowThreadProcessId`, `MonitorFromWindow`, `GetMonitorInfoW`, `GetWindowRect` | Find the active window/PID and whether it fills its monitor. |
-| `user32.dll` | `EnumDisplaySettingsW`, `EnumDisplayDevicesW` | Go through the displays to find the main one, and read its name, resolution, current Hz, and max Hz. |
-| `gdi32.dll` | `D3DKMTOpenAdapterFromGdiDisplayName`, `D3DKMTCloseAdapter`, `D3DKMTQueryStatistics` (type `7`) | Estimate frames reaching the active display via Windows' undocumented `VidPnSource` counter. |
+| `user32.dll` | `EnumDisplaySettingsW`, `EnumDisplayDevicesW` | Go through the displays to find the main one, and read its name, graphics chip, resolution, current Hz, and max Hz. |
+| `gdi32.dll` | `D3DKMTOpenAdapterFromGdiDisplayName`, `D3DKMTCloseAdapter`, `D3DKMTQueryStatistics` (type `7`) | Estimate frames reaching the active display via Windows' undocumented `VidPnSource` counter, and see which graphics chip that display is wired to. |
 | `pdh.dll` | `PdhOpenQueryW`, `PdhAddEnglishCounterW`, `PdhCollectQueryData`, `PdhGetFormattedCounterArrayW`, `PdhCloseQuery` | Performance counters (GPU engines/memory, Energy Meter, ACPI thermal zones, CPU frequency/flags/DPC, disk stats, memory pages/sec). |
 | `powrprof.dll` | `CallNtPowerInformation` (level `5`) | Battery charge/discharge rate in watts. |
 | `powrprof.dll` | `PowerGetEffectiveOverlayScheme`, `PowerGetActiveScheme`, `PowerReadACValueIndex`, `PowerReadDCValueIndex` | Read active Windows power mode and CPU boost setting. |
@@ -51,6 +51,14 @@ Apart from Python itself, every library is loaded from Windows' own `System32` f
 | `amdadlx64.dll` (AMD ADLX, optional) | `ADLXQueryFullVersion`, `ADLXInitialize`, `ADLXTerminate`, and read-only pure-C vtable methods on `IADLXSystem`, `IADLXGPUList`, `IADLXGPU`, `IADLXPerformanceMonitoringServices`, `IADLXGPUMetricsSupport`, and `IADLXGPUMetrics` | Read AMD GPU load, power (TBP/GPU), edge/hotspot temp, clock, and VRAM. Never opens tuning/set services. |
 
 Both of these libraries come with your graphics driver, and neither is included with Headroom.
+
+### `app/sticks.py`
+
+| Library | Functions | Why |
+|---|---|---|
+| `kernel32.dll` | `GetSystemFirmwareTable` (`RSMB`) | See whether only one memory slot is in use, along with the size, type, and speed of the memory. |
+
+Windows can only hand over this list as a whole, and it can also contain serial numbers. Headroom skips those, and doesn't save or show any part of the list other than the memory's size, type, speed, width, and slots.
 
 ### `app/ink.py`
 
@@ -107,7 +115,7 @@ All of these are only read.
   - Reports that you delete on the **Reports** page.
 - **Only when you click:**
   - A report, comparison or folder is opened with `os.startfile`.
-  - **Report a bug or suggest something** and **Open the form** open a GitHub page in your browser, also with `os.startfile`. The links are always the same and say nothing about your PC.
+  - **See if there's a newer version**, **Report a bug or suggest something**, and **Open the form** open a GitHub page in your browser, also with `os.startfile`. The links are always the same and say nothing about your PC.
   - The clipboard is written by **Copy path** and **Copy the report**.
 
 ## Anti-cheat and the Windows warning

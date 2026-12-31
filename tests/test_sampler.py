@@ -100,14 +100,19 @@ class Sampler(unittest.TestCase):
         with mock.patch("app.sampler.time.monotonic", return_value=t):
             return s.read()
 
+    wired = LUID                                        # the chip that the game's screen hangs on
+
     def play(self, covers, front=11):
         """Two seconds of a game whose window (11) and drawing (12) are two processes of one program."""
         proc = lambda pid, cpu: winapi.Proc(pid, "Game.exe", cpu, 1, 1e9, 0, None)
         now, self.flips = [0], 0
 
         class Frames:
-            def forget(self):
+            def forget(self, device=None):
                 pass
+
+            def card(_, device):
+                return self.wired
 
             def count(_, device):
                 self.flips += 100
@@ -179,6 +184,38 @@ class Sampler(unittest.TestCase):
         self.assertEqual((x["ac"], x["batt"], x["saver"]), (True, None, False))
         self.patch(user32=mock.Mock(EnumDisplaySettingsW=lambda device, i, p: i == -1))
         self.assertIsNone(winapi.refresh("x"))          # a remote screen at "0 Hz" isn't one below its top rate
+
+    def test_a_screen_wired_to_the_other_chip(self):
+        self.assertEqual(self.play(True)[2]["game"]["via"], "")
+        s, shown, _ = self.play(True)
+        s.inside = {(0, 5): "Iris Xe"}
+        for self.wired, says in (((0, 5), "Iris Xe"), ((0, 6), None), (None, None), (LUID, "")):      # (0, 6): a second card, or a virtual screen
+            self.assertEqual(self.second_later(s)["game"]["via"], says)
+        self.wired, s._sure = (0, 5), lambda: False     # then the game's load on the other chip isn't measured either
+        self.assertIsNone(self.second_later(s)["game"]["via"])
+        s._sure, shown["covers"] = lambda: True, False
+        self.assertIsNone(self.second_later(s)["game"]["via"])
+
+    def test_which_graphics_are_part_of_the_processor(self):
+        chip = lambda name, vendor: sampler._in_processor({"name": name, "vendor": vendor, "vram": 1})
+        for name in ("Intel(R) UHD Graphics 770", "Intel(R) Iris(R) Xe Graphics", "Intel(R) Arc(TM) Graphics", "Intel(R) Arc(TM) 140T GPU (16GB)", "Intel(R) Arc(TM) B390 GPU",
+                     "Intel(R) Graphics", "Intel(R) HD Graphics 630", "Intel(R) Arc(TM) Pro 140T GPU"):
+            self.assertTrue(chip(name, 0x8086), name)
+        for name in ("Intel(R) Arc(TM) A370M Graphics", "Intel(R) Arc(TM) A770 Graphics", "Intel(R) Arc(TM) B580 Graphics", "Intel(R) Arc(TM) Pro A40 Graphics", "Intel(R) Arc(TM) Pro B50 Graphics",
+                     "Intel(R) Arc(TM) A370E Graphics", "Intel(R) Iris(R) Xe MAX Graphics", "Intel(R) Data Center GPU Flex 170", "Intel(R) Arc(TM) C580 Graphics"):
+            self.assertFalse(chip(name, 0x8086), name)
+        self.assertTrue(chip("AMD Radeon(TM) 780M Graphics", 0x1002))
+        self.assertFalse(chip("AMD Radeon RX 7900 XTX", 0x1002) or chip("NVIDIA GeForce RTX 5080 Laptop GPU", 0x10DE))
+
+    def test_a_screen_without_new_frames_is_looked_up_again(self):
+        s, _, _ = self.play(True)
+        s.frames.forget, seen = lambda device=None: seen.append(device), []
+        self.second_later(s)
+        s.frames.count = lambda device: 7
+        self.second_later(s)
+        self.assertEqual(seen, [])
+        self.second_later(s)
+        self.assertEqual(seen, ["S"])
 
     def test_a_screen_that_moved_is_looked_up_again(self):
         f, opened = winapi.FrameCounter(), []

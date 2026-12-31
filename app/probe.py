@@ -2,6 +2,7 @@
 No usernames, paths, programs or games: whatever is added here is shown to the user and may end up on a public page."""
 import sys
 import time
+from collections import Counter
 
 from . import __version__, sampler, vendors, winapi
 
@@ -118,11 +119,27 @@ def _engine_types(raw_pdh):
     return {"adapter_count": len(luids), "types": sorted(kinds - {""})}
 
 
+def _sticks(found, slots):
+    """"2 x 8 GB DDR5 at 5600 MT/s, 64 bits wide; 2 slots", with sticks that are the same put together."""
+    kinds = Counter("%s%s%s%s%s" % ("%g GB" % x["gb"] if x["gb"] else "unknown size", " " + x["type"] if x["type"] else "",
+                                    " at %d MT/s" % x["runs"] if x["runs"] else "", ", %d bits wide" % x["width"] if x["width"] else "",
+                                    ", soldered" if x["soldered"] else "") for x in found)
+    return "%s; %s" % (" + ".join("%d x %s" % (n, k) for k, n in kinds.items()), "%d slots" % slots if slots else "slots unclear") if found else ""
+
+
+def _screen_on(s, cards):
+    """The graphics chip that the main screen is wired to, or the game's screen while one is open."""
+    at = s.frames.card(s.settings.get("display"))
+    return next((a["name"] if a["vendor"] in MAKERS else "another maker's" for a in cards if a["luid"] == at), "")
+
+
 def details(s):
     """What Windows and the driver offer beyond the readings in use, from a running sampler. Asks the card nothing."""
     raw, held, nv = s.raw, (s.prev or {}).get("held") or {}, getattr(s, "nv", None)
+    cards = winapi.adapters()
     return {
         "model": winapi.model(),
+        "memory_sticks": _sticks(*s.sticks),
         "gpu_library": {
             "in_use": (getattr(nv, "source", "nvml") if nv and nv.ok else ""),
             "has": [vendors.ADLX_NAMES[n] for n in sorted(getattr(nv, "has", ()))] if nv and nv.ok else [],
@@ -130,7 +147,8 @@ def details(s):
         },
         # a virtual screen counts as a card too, and its name would tell which program made it
         "adapters": [{"name": a["name"] if a["vendor"] in MAKERS else "", "vendor_hex": "0x%04X" % a["vendor"], "vram_gb": round(a["vram"] / (2 ** 30), 1), "soft": a["soft"]}
-                     for a in winapi.adapters()],
+                     for a in cards],
+        "screen_on": _screen_on(s, cards),
         "pdh": {
             "counters_present": sorted(s.pdh.c.keys()),
             "energy_instances": _energy_labels(raw),
@@ -168,10 +186,12 @@ def lines(d):
             ("Windows", d["os"]),
             ("Processor", of(d["cpu_name"], "%d threads" % d["cores"] if d["cores"] else "", ", ")),
             ("Memory", num(d["memory_gb"], " GB", 1)),
+            ("Memory sticks", d.get("memory_sticks")),
             ("Graphics", "; ".join(cards) or d["gpu_name"]),
             ("Card in use", of(d["gpu_name"], "driver " + d["gpu_driver"] if d["gpu_driver"] else "", ", ")),
             ("Its maximum", of(num(d["gpu_max_w"], " W"), num(d["gpu_max_mhz"], " MHz"), ", ")),
             ("Screen", "%s x %s, %s Hz of %s Hz" % (shown["w"], shown["h"], shown["hz"], shown["max_hz"]) if shown else ""),
+            ("Screen driven by", d.get("screen_on")),
             ("Power mode", d["power_mode"]),
             ("G-Helper", "%d modes; own limits for: %s" % (helper["mode_count"], ", ".join(
                 t for k, t in (("has_cpu_limits", "processor"), ("has_gpu_limits", "graphics card"), ("has_boost", "boost"))

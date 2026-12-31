@@ -27,7 +27,8 @@ def profile(d, n, base_w=None):
         return None
     get = lambda key: _num(d, "%s_%d" % (key, n))
     out = {"n": n, "base": base, "name": NAMES.get(n) or str(d.get("mode_name_%d" % n) or "Custom %d" % (n - 2)),
-           "cpu_w": None, "cpu_burst_w": None, "gpu_w": None, "gpu_c": None, "gpu_mhz": None, "boost": get("auto_boost")}
+           "cpu_w": None, "cpu_burst_w": None, "gpu_w": None, "gpu_c": None, "gpu_mhz": None, "boost": get("auto_boost"),
+           "fans": get("auto_apply") == 1}              # a fan curve of the user's own is in use
     if out["boost"] is not None and out["boost"] < 0:
         out["boost"] = None
     # the processor's limits count only when "Apply Power Limits" is ticked, and only if all four are in range

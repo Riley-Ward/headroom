@@ -150,5 +150,381 @@ class Find(unittest.TestCase):
         self.assertEqual(self.pid({1002: 40}), 1002)
 
 
+STEAM = "c:\\steam\\steamapps\\common\\"
+EPIC = "c:\\epic games\\"
+BNET = "c:\\battle.net\\"
+EA = "c:\\ea games\\"
+UBI = "c:\\ubisoft\\"
+GOG = "c:\\gog games\\"
+RIOT = "c:\\riot games\\"
+XBOX = "c:\\xboxgames\\"
+HOYO = "c:\\hoyoplay\\games\\"
+GAMES = "c:\\games\\"
+
+# (path, is it a game?). What counts is the program's name; many of the folders are only examples.
+CASES = [
+    # Steam
+    (STEAM + "Counter-Strike Global Offensive\\game\\bin\\win64\\cs2.exe", True),
+    (STEAM + "dota 2 beta\\game\\bin\\win64\\dota2.exe", True),
+    (STEAM + "Deadlock\\game\\bin\\win64\\project8.exe", True),
+    (STEAM + "Team Fortress 2\\tf_win64.exe", True),
+    (STEAM + "Left 4 Dead 2\\left4dead2.exe", True),
+    (STEAM + "ELDEN RING\\Game\\eldenring.exe", True),
+    (STEAM + "Sekiro\\sekiro.exe", True),
+    (STEAM + "DARK SOULS III\\Game\\DarkSoulsIII.exe", True),
+    (STEAM + "ARMORED CORE VI\\Game\\armoredcore6.exe", True),
+    (STEAM + "BlackMythWukong\\b1\\Binaries\\Win64\\b1-win64-shipping.exe", True),
+    (STEAM + "Helldivers 2\\bin\\helldivers2.exe", True),
+    (STEAM + "GodOfWar\\GoW.exe", True),
+    (STEAM + "Ghost of Tsushima DIRECTOR'S CUT\\GhostOfTsushima.exe", True),
+    (STEAM + "Horizon Forbidden West Complete Edition\\HorizonForbiddenWest.exe", True),
+    (STEAM + "The Last of Us Part I\\tlou-i.exe", True),
+    (STEAM + "SILENT HILL 2\\SHProto\\Binaries\\Win64\\SHProto-Win64-Shipping.exe", True),
+    (STEAM + "Dead by Daylight\\DeadByDaylight\\Binaries\\Win64\\DeadByDaylight-Win64-Shipping.exe", True),
+    (STEAM + "Arc Raiders\\PioneerGame\\Binaries\\Win64\\PioneerGame.exe", True),
+    (STEAM + "THE FINALS\\Discovery\\Binaries\\Win64\\discovery.exe", True),
+    (STEAM + "MarvelRivals\\MarvelGame\\Binaries\\Win64\\Marvel.exe", True),
+    (STEAM + "MarvelRivals\\Marvel\\Binaries\\Win64\\Marvel-Win64-Shipping.exe", True),
+    (STEAM + "MonsterHunterWilds\\MonsterHunterWilds.exe", True),
+    (STEAM + "PUBG\\TslGame\\Binaries\\Win64\\TslGame.exe", True),
+    (STEAM + "Rust\\RustClient.exe", True),
+    (STEAM + "Warframe\\Warframe.x64.exe", True),
+    (STEAM + "Destiny 2\\destiny2.exe", True),
+    (STEAM + "Path of Exile\\PathOfExileSteam.exe", True),
+    (STEAM + "Path of Exile 2\\PathOfExile.exe", True),
+    (STEAM + "War Thunder\\win64\\aces.exe", True),
+    (STEAM + "World of Tanks\\WorldOfTanks.exe", True),
+    (STEAM + "FINAL FANTASY XIV Online\\game\\ffxiv_dx11.exe", True),
+    (STEAM + "Guild Wars 2\\Gw2-64.exe", True),
+    (STEAM + "Zenimax Online\\The Elder Scrolls Online\\game\\client\\eso64.exe", True),
+    (STEAM + "Deep Rock Galactic\\FSD.exe", True),
+    (STEAM + "Satisfactory\\FactoryGameSteam.exe", True),
+    (STEAM + "Cities Skylines II\\Cities2.exe", True),
+    (STEAM + "XCOM 2\\Binaries\\Win64\\XCom2.exe", True),
+    (STEAM + "Valheim\\valheim.exe", True),
+    (STEAM + "Subnautica\\Subnautica.exe", True),
+    (STEAM + "Hades\\x64\\Hades.exe", True),
+    (STEAM + "Hades II\\Ship\\Hades2.exe", True),
+    (STEAM + "Balatro\\Balatro.exe", True),
+    (STEAM + "Phasmophobia\\Phasmophobia.exe", True),
+    (STEAM + "Cuphead\\Cuphead.exe", True),
+    (STEAM + "Outer Wilds\\OuterWilds.exe", True),
+    (STEAM + "Slay the Spire\\SlayTheSpire.exe", True),
+    (STEAM + "Valley\\Valley.exe", True),
+    (STEAM + "Stardew Valley\\Stardew Valley.exe", True),
+    (STEAM + "Monument Valley\\Monument Valley.exe", True),
+    (STEAM + "Neon White\\Neon White.exe", True),
+    (STEAM + "Heavenly Bodies\\Heavenly Bodies.exe", True),
+    (STEAM + "Agent A\\AgentA.exe", True),
+    (STEAM + "Hollow Knight\\hollow_knight.exe", True),
+    (STEAM + "Hollow Knight Silksong\\Hollow Knight Silksong.exe", True),
+    (STEAM + "Terraria\\Terraria.exe", True),
+    (STEAM + "S.T.A.L.K.E.R. 2 Heart of Chornobyl\\Stalker2\\Binaries\\Win64\\Stalker2-Win64-Shipping.exe", True),
+    (STEAM + "Space Marine 2\\client_pc\\root\\bin\\pc\\Warhammer 40000 Space Marine 2 - Retail.exe", True),
+    (STEAM + "Expedition 33\\Sandfall\\Binaries\\Win64\\Sandfall-Win64-Shipping.exe", True),
+    (STEAM + "Delta Force\\DeltaForce\\Binaries\\Win64\\DeltaForceClient-Win64-Shipping.exe", True),
+    (STEAM + "Hellblade\\HellbladeGame\\Binaries\\Win64\\HellbladeGame-Win64-Shipping.exe", True),
+    (STEAM + "P5R\\P5R.exe", True),
+    (STEAM + "No Man's Sky\\Binaries\\NMS.exe", True),
+    (STEAM + "Skyrim Special Edition\\SkyrimSE.exe", True),
+    (STEAM + "Fallout 4\\Fallout4.exe", True),
+    (STEAM + "KingdomComeDeliverance2\\Bin\\Win64MasterMasterSteamPGO\\KingdomCome.exe", True),
+    (STEAM + "GarrysMod\\gmod.exe", True),
+    (STEAM + "Factorio\\bin\\x64\\factorio.exe", True),
+    (STEAM + "RimWorld\\RimWorldWin64.exe", True),
+    (GAMES + "EFT\\EscapefromTarkov.exe", True),
+    (GAMES + "osu!\\osu!.exe", True),
+    (GAMES + "Roblox\\RobloxPlayerBeta.exe", True),
+    # Epic & HoYoPlay
+    (EPIC + "Fortnite\\FortniteGame\\Binaries\\Win64\\FortniteClient-Win64-Shipping.exe", True),
+    (EPIC + "RocketLeague\\Binaries\\Win64\\RocketLeague.exe", True),
+    (EPIC + "AlanWake2\\AlanWake2.exe", True),
+    (EPIC + "FallGuys\\FallGuys_client_game.exe", True),
+    (EPIC + "GTAV\\GTA5.exe", True),
+    (EPIC + "GTAVEnhanced\\GTA5_Enhanced.exe", True),
+    (EPIC + "RedDeadRedemption2\\RDR2.exe", True),
+    (EPIC + "Borderlands3\\OakGame\\Binaries\\Win64\\Borderlands3.exe", True),
+    (EPIC + "HITMAN3\\Retail\\HITMAN3.exe", True),
+    (EPIC + "DeathStranding\\DeathStranding.exe", True),
+    (HOYO + "Genshin Impact Game\\GenshinImpact.exe", True),
+    (HOYO + "Star Rail Games\\StarRail.exe", True),
+    (HOYO + "ZenlessZoneZero Game\\ZenlessZoneZero.exe", True),
+    # Battle.net
+    (BNET + "World of Warcraft\\_retail_\\Wow.exe", True),
+    (BNET + "World of Warcraft\\_classic_\\WowClassic.exe", True),
+    (BNET + "Diablo IV\\Diablo IV.exe", True),
+    (BNET + "Diablo III\\x64\\Diablo III64.exe", True),
+    (BNET + "Diablo II Resurrected\\D2R.exe", True),
+    (BNET + "StarCraft II\\Versions\\Base\\SC2.exe", True),
+    (BNET + "Hearthstone\\Hearthstone.exe", True),
+    (BNET + "Heroes of the Storm\\Support64\\HeroesSwitcher_x64.exe", True),
+    (BNET + "Warcraft III\\_retail_\\x86_64\\Warcraft III.exe", True),
+    (BNET + "Call of Duty\\_retail_\\cod.exe", True),
+    # EA
+    (EA + "EA SPORTS FC 25\\FC25.exe", True),
+    (EA + "Battlefield 2042\\BF2042.exe", True),
+    (EA + "Apex\\r5apex.exe", True),
+    (EA + "Apex\\r5apex_dx12.exe", True),
+    (EA + "Jedi Survivor\\SwGame\\Binaries\\Win64\\JediSurvivor.exe", True),
+    (EA + "The Sims 4\\Game\\Bin\\TS4_x64.exe", True),
+    (EA + "It Takes Two\\Nuts\\Binaries\\Win64\\ItTakesTwo.exe", True),
+    (EA + "Dead Space\\Dead Space.exe", True),
+    (EA + "Mass Effect Legendary Edition\\Game\\ME1\\Binaries\\Win64\\MassEffect1.exe", True),
+    (EA + "F1 24\\F1_24.exe", True),
+    (EA + "Excalibur\\NeedForSpeedUnbound.exe", True),
+    # Ubisoft
+    (UBI + "Assassin's Creed Mirage\\ACMirage.exe", True),
+    (UBI + "Assassin's Creed Shadows\\ACShadows.exe", True),
+    (UBI + "Assassin's Creed Valhalla\\ACValhalla.exe", True),
+    (UBI + "Tom Clancy's Rainbow Six Siege\\RainbowSix.exe", True),
+    (UBI + "Tom Clancy's Rainbow Six Siege\\RainbowSix_Vulkan.exe", True),
+    (UBI + "Far Cry 6\\bin\\FarCry6.exe", True),
+    (UBI + "For Honor\\forhonor.exe", True),
+    (UBI + "Tom Clancy's The Division 2\\TheDivision2.exe", True),
+    (UBI + "Anno 1800\\Bin\\Win64\\Anno1800.exe", True),
+    (UBI + "Ghost Recon Breakpoint\\GRB.exe", True),
+    (UBI + "Watch Dogs Legion\\bin\\WatchDogsLegion.exe", True),
+    (UBI + "Star Wars Outlaws\\Outlaws_Plus.exe", True),
+    (UBI + "The Crew Motorfest\\TheCrewMotorfest.exe", True),
+    (UBI + "Trackmania\\Trackmania.exe", True),
+    # GOG
+    (GOG + "The Witcher 3 Wild Hunt GOTY\\bin\\x64_dx12\\witcher3.exe", True),
+    (GOG + "Cyberpunk 2077\\bin\\x64\\Cyberpunk2077.exe", True),
+    (GOG + "Baldur's Gate 3\\bin\\bg3.exe", True),
+    (GOG + "Baldur's Gate 3\\bin\\bg3_dx11.exe", True),
+    (GOG + "Divinity Original Sin 2\\DefEd\\bin\\EoCApp.exe", True),
+    (GOG + "Disco Elysium\\disco.exe", True),
+    (GOG + "Control\\Control.exe", True),
+    # Riot
+    (RIOT + "League of Legends\\Game\\League of Legends.exe", True),
+    (RIOT + "VALORANT\\live\\ShooterGame\\Binaries\\Win64\\VALORANT-Win64-Shipping.exe", True),
+    (RIOT + "LoR\\live\\Game\\LoR.exe", True),
+    # Xbox app
+    (XBOX + "Forza Horizon 5\\Content\\ForzaHorizon5.exe", True),
+    (XBOX + "Halo Infinite\\Content\\HaloInfinite.exe", True),
+    (XBOX + "Starfield\\Content\\Starfield.exe", True),
+    (XBOX + "Microsoft Flight Simulator\\Content\\FlightSimulator.exe", True),
+    (XBOX + "Sea of Thieves\\Content\\Athena\\Binaries\\Win64\\SoTGame.exe", True),
+    (XBOX + "Indiana Jones\\Content\\TheGreatCircle.exe", True),
+    (XBOX + "DOOMEternal\\Content\\DOOMEternalx64vk.exe", True),
+    (XBOX + "Age of Empires IV\\Content\\RelicCardinal.exe", True),
+    (XBOX + "Gears 5\\Content\\Gears5.exe", True),
+    (XBOX + "Minecraft for Windows\\Content\\Minecraft.Windows.exe", True),
+    (XBOX + "Minecraft Dungeons\\Content\\dungeons.exe", True),
+    (XBOX + "Minecraft Legends\\Content\\MCLG.exe", True),
+    (XBOX + "Oblivion Remastered\\Content\\OblivionRemastered-WinGDK-Shipping.exe", True),
+    # Emulators count as games
+    (GAMES + "Dolphin\\Dolphin.exe", True),
+    (GAMES + "Dolphin\\dolphin-emu.exe", True),
+    (GAMES + "RPCS3\\rpcs3.exe", True),
+    (GAMES + "yuzu\\yuzu.exe", True),
+    (GAMES + "Ryujinx\\Ryujinx.exe", True),
+    (GAMES + "PCSX2\\pcsx2-qt.exe", True),
+    (GAMES + "PCSX2\\pcsx2.exe", True),
+    (GAMES + "Cemu\\Cemu.exe", True),
+    (GAMES + "PPSSPP\\PPSSPPWindows64.exe", True),
+    (GAMES + "RetroArch\\retroarch.exe", True),
+    (GAMES + "DuckStation\\duckstation-qt.exe", True),
+    (GAMES + "xenia\\xenia.exe", True),
+    (GAMES + "shadPS4\\shadps4.exe", True),
+    (GAMES + "mGBA\\mgba.exe", True),
+    (GAMES + "Citra\\citra-qt.exe", True),
+    (GAMES + "melonDS\\melonDS.exe", True),
+    (GAMES + "Azahar\\azahar.exe", True),
+    # Non-games (even if placed inside a game library folder)
+    (STEAM + "Godot Engine\\godot.windows.opt.tools.64.exe", False),
+    (GAMES + "Godot\\godot.exe", False),
+    (GAMES + "VMware\\vmware.exe", False),
+    (GAMES + "VMware\\vmware-vmx.exe", False),
+    (GAMES + "VirtualBox\\VirtualBoxVM.exe", False),
+    (GAMES + "VirtualBox\\VirtualBox.exe", False),
+    (GAMES + "HyperV\\vmconnect.exe", False),
+    (GAMES + "QEMU\\qemu-system-x86_64.exe", False),
+    (GAMES + "AnyDesk\\AnyDesk.exe", False),
+    (GAMES + "TeamViewer\\TeamViewer.exe", False),
+    (GAMES + "RustDesk\\rustdesk.exe", False),
+    (GAMES + "NoMachine\\nxplayer.exe", False),
+    (GAMES + "RealVNC\\vncviewer.exe", False),
+    (GAMES + "TightVNC\\tvnviewer.exe", False),
+    (GAMES + "Citrix\\wfica32.exe", False),
+    (GAMES + "DCV\\dcvviewer.exe", False),
+    (GAMES + "Horizon\\remotemks.exe", False),
+    (GAMES + "PSRemotePlay\\RemotePlay.exe", False),
+    (GAMES + "Chiaki\\chiaki.exe", False),
+    (STEAM + "Steam Link\\SteamLink.exe", False),
+    (GAMES + "Sunshine\\sunshine.exe", False),
+    (GAMES + "Adobe\\Acrobat.exe", False),
+    (GAMES + "Adobe\\AcroRd32.exe", False),
+    (GAMES + "Figma\\Figma.exe", False),
+    (GAMES + "SOLIDWORKS\\SLDWORKS.exe", False),
+    (GAMES + "MATLAB\\bin\\matlab.exe", False),
+    (GAMES + "AutoCAD\\acad.exe", False),
+    (GAMES + "Revit\\Revit.exe", False),
+    (GAMES + "Inventor\\inventor.exe", False),
+    (GAMES + "Fusion\\Fusion360.exe", False),
+    (GAMES + "Rhino\\Rhino.exe", False),
+    (GAMES + "SketchUp\\SketchUp.exe", False),
+    (GAMES + "FreeCAD\\FreeCAD.exe", False),
+    (GAMES + "ZBrush\\ZBrush.exe", False),
+    (GAMES + "Cinema 4D\\Cinema 4D.exe", False),
+    (GAMES + "CATIA\\cnext.exe", False),
+    (GAMES + "NX\\ugraf.exe", False),
+    (GAMES + "Creo\\parametric.exe", False),
+    (GAMES + "KiCad\\kicad.exe", False),
+    (GAMES + "ParaView\\paraview.exe", False),
+    (GAMES + "KeyShot\\keyshot.exe", False),
+    (GAMES + "Lumion\\lumion.exe", False),
+    (GAMES + "Twinmotion\\TwinmotionCookedEditor-Win64-Shipping.exe", False),
+    (STEAM + "Substance 3D Painter\\Adobe Substance 3D Painter.exe", False),
+    (GAMES + "Adobe\\Illustrator.exe", False),
+    (GAMES + "Adobe\\InDesign.exe", False),
+    (GAMES + "Affinity\\AffinityPhoto2.exe", False),
+    (GAMES + "Affinity\\AffinityDesigner2.exe", False),
+    (GAMES + "ClipStudio\\CLIPStudioPaint.exe", False),
+    (GAMES + "Inkscape\\inkscape.exe", False),
+    (STEAM + "Aseprite\\Aseprite.exe", False),
+    (GAMES + "PaintDotNet\\paintdotnet.exe", False),
+    (GAMES + "Kdenlive\\kdenlive.exe", False),
+    (GAMES + "Shotcut\\shotcut.exe", False),
+    (GAMES + "OpenShot\\openshot.exe", False),
+    (GAMES + "HitFilm\\HitFilm.exe", False),
+    (GAMES + "Filmora\\Wondershare Filmora.exe", False),
+    (GAMES + "Camtasia\\CamtasiaStudio.exe", False),
+    (GAMES + "Adobe\\Adobe Media Encoder.exe", False),
+    (GAMES + "Topaz\\Topaz Video AI.exe", False),
+    (GAMES + "Natron\\Natron.exe", False),
+    (GAMES + "GameMaker\\GameMaker.exe", False),
+    (STEAM + "Skyrim Special Edition\\CreationKit.exe", False),
+    (STEAM + "SourceFilmmaker\\sfm.exe", False),
+    (STEAM + "SourceSDK\\hammer.exe", False),
+    (GAMES + "Defold\\Defold.exe", False),
+    (GAMES + "Cocos\\CocosCreator.exe", False),
+    (GAMES + "MPC-HC\\mpc-hc.exe", False),
+    (GAMES + "MPC-BE\\mpc-be.exe", False),
+    (GAMES + "SMPlayer\\smplayer.exe", False),
+    (GAMES + "KMPlayer\\KMPlayer.exe", False),
+    (GAMES + "WMP\\wmplayer.exe", False),
+    (GAMES + "Stremio\\stremio.exe", False),
+    (GAMES + "Jellyfin\\jellyfinmediaplayer.exe", False),
+    (GAMES + "Jellyfin\\jellyfin-desktop.exe", False),
+    (GAMES + "Plex\\PlexHTPC.exe", False),
+    (GAMES + "Rainmeter\\Rainmeter.exe", False),
+    (GAMES + "Sucrose\\Sucrose.exe", False),
+    (GAMES + "DeskScapes\\DeskScapes.exe", False),
+    (GAMES + "DesktopHut\\DesktopHut.exe", False),
+    (GAMES + "TranslucentTB\\TranslucentTB.exe", False),
+    (GAMES + "FurMark2\\FurMark_GUI.exe", False),
+    (GAMES + "FurMark2\\furmark_vk.exe", False),
+    (GAMES + "Kombustor\\msi_kombustor.exe", False),
+    (STEAM + "3DMark\\dlc\\time-spy-test\\bin\\x64\\3DMarkTimeSpy.exe", False),
+    (STEAM + "3DMark\\dlc\\fire-strike-test\\bin\\x64\\3DMarkICFWorkload.exe", False),
+    (STEAM + "3DMark\\dlc\\speed-way-test\\bin\\x64\\3DMarkSpeedWay.exe", False),
+    (STEAM + "3DMark\\dlc\\steel-nomad-test\\windows\\bin\\x64\\3DMarkSteelNomad.exe", False),
+    (STEAM + "3DMark\\dlc\\port-royal-test\\bin\\x64\\3DMarkPortRoyal.exe", False),
+    (STEAM + "3DMark\\dlc\\wild-life-test\\bin\\x64\\3DMarkWildLife.exe", False),
+    (STEAM + "3DMark\\dlc\\night-raid-test\\bin\\x64\\3DMarkNightRaid.exe", False),
+    (STEAM + "3DMark\\dlc\\solar-bay-test\\bin\\x64\\3DMarkSolarBay.exe", False),
+    (STEAM + "3DMark\\dlc\\directx-raytracing-feature-test\\bin\\x64\\3DMarkDXRFeatureTest.exe", False),
+    (GAMES + "GravityMark\\GravityMark.exe", False),
+    (GAMES + "BasemarkGPU\\BasemarkGPU.exe", False),
+    (GAMES + "Novabench\\novabench.exe", False),
+    (GAMES + "Geekbench\\geekbench6.exe", False),
+    (GAMES + "PassMark\\PerformanceTest.exe", False),
+    (GAMES + "AIDA64\\aida64.exe", False),
+    (GAMES + "HWiNFO\\HWiNFO64.exe", False),
+    (GAMES + "GPU-Z\\GPU-Z.exe", False),
+    (GAMES + "CPU-Z\\cpuz.exe", False),
+    (GAMES + "MSIAfterburner\\MSIAfterburner.exe", False),
+    (GAMES + "RTSS\\RTSS.exe", False),
+    (GAMES + "CapFrameX\\CapFrameX.exe", False),
+    (GAMES + "PresentMon\\PresentMon.exe", False),
+    (GAMES + "AMD\\RadeonSoftware.exe", False),
+    (GAMES + "AMD\\AMDRSServ.exe", False),
+    (GAMES + "AMD\\amdow.exe", False),
+    (GAMES + "SteelSeries\\SteelSeriesGG.exe", False),
+    (GAMES + "SteelSeries\\SteelSeriesGGClient.exe", False),
+    (GAMES + "NZXT\\NZXT CAM.exe", False),
+    (GAMES + "Corsair\\iCUE.exe", False),
+    (GAMES + "ASUS\\ArmouryCrate.exe", False),
+    (GAMES + "GHelper\\G-Helper.exe", False),
+    (GAMES + "Playnite\\Playnite.DesktopApp.exe", False),
+    (GAMES + "Playnite\\Playnite.FullscreenApp.exe", False),
+    (GAMES + "LaunchBox\\LaunchBox.exe", False),
+    (GAMES + "LaunchBox\\BigBox.exe", False),
+    (GAMES + "Heroic\\Heroic.exe", False),
+    (GAMES + "SpecialK\\SKIF.exe", False),
+    (GAMES + "Streamlabs\\Streamlabs Desktop.exe", False),
+    (GAMES + "Streamlabs\\Streamlabs OBS.exe", False),
+    (GAMES + "XSplit\\XSplit.Core.exe", False),
+    (GAMES + "Bandicam\\bdcam.exe", False),
+    (GAMES + "Fraps\\fraps.exe", False),
+    (GAMES + "Medal\\Medal.exe", False),
+    (GAMES + "ShareX\\ShareX.exe", False),
+    (GAMES + "ScreenToGif\\ScreenToGif.exe", False),
+    (GAMES + "NVIDIA Broadcast\\NVIDIA Broadcast.exe", False),
+    # Benchmarks sharing a name with a game, plus launchers and helpers
+    ("c:\\program files (x86)\\unigine\\valley benchmark 1.0\\bin\\valley.exe", False),
+    (GAMES + "Valley Benchmark 1.0\\bin\\valley.exe", False),
+    ("c:\\tools\\valley\\bin\\valley.exe", False),
+    ("c:\\program files (x86)\\unigine\\heaven benchmark 4.0\\bin\\heaven.exe", False),
+    ("c:\\programdata\\battle.net\\agent\\agent.9166\\agent.exe", False),
+    ("c:\\program files\\windowsapps\\thebrowsercompany.arc_1.0_x64__abc\\arc.exe", False),
+    ("c:\\program files (x86)\\minecraft launcher\\minecraft.exe", False),
+    ("c:\\program files (x86)\\minecraft launcher\\minecraftlauncher.exe", False),
+    (RIOT + "League of Legends\\LeagueClient.exe", False),
+    (STEAM + "Skyrim Special Edition\\SkyrimSELauncher.exe", False),
+    (STEAM + "Cyberpunk 2077\\REDprelauncher.exe", False),
+    (STEAM + "MarvelRivals\\MarvelRivals_Launcher.exe", False),
+    (XBOX + "Microsoft Flight Simulator\\Content\\gamelaunchhelper.exe", False),
+    (GAMES + "shadPS4\\shadPS4QTLauncher.exe", False),
+    (GAMES + "App\\SomeUpdater.exe", False),
+]
+
+
+class Table(unittest.TestCase):
+    def setUp(self):
+        self.paths = {2000 + i: path for i, (path, _) in enumerate(CASES)}
+        self.f = games.Finder(self.paths.get)
+        self.f.libs = [STEAM, EPIC, BNET, EA, UBI, GOG, RIOT, XBOX, HOYO, GAMES]
+        self.f.known = {
+            "c:\\program files (x86)\\unigine\\valley benchmark 1.0\\bin\\valley.exe",
+            "c:\\tools\\valley\\bin\\valley.exe",
+        }
+
+    def test_table_of_games_and_other_programs(self):
+        for i, (path, expected) in enumerate(CASES):
+            pid = 2000 + i
+            name = path.rsplit("\\", 1)[1]
+            p = Proc(pid, name, 0, 1, 0, 0, None)
+            self.assertEqual(self.f.listed(p), expected, path)
+            if not expected and (games.stem(name).lower() in games.NOT_GAMES or games.stem(name).lower() == "valley"):
+                self.f.current, self.f.since = None, {}
+                self.assertIsNone(self.f.find({pid: p}, {pid: 90}, {pid: 2e9}, pid, True, 0), path)
+                self.assertIsNone(self.f.find({pid: p}, {pid: 90}, {pid: 2e9}, pid, True, 9), path)
+
+    def test_emulators_outside_game_folders_count_as_games(self):
+        for i, exe in enumerate(("Dolphin.exe", "rpcs3.exe", "yuzu.exe", "pcsx2-qt.exe")):
+            pid = 3000 + i
+            self.paths[pid] = f"c:\\emulators\\{exe}"
+            p = Proc(pid, exe, 0, 1, 0, 0, None)
+            self.f.current, self.f.since = None, {}
+            self.assertIsNone(self.f.find({pid: p}, {pid: 90}, {pid: 2e9}, pid, True, 0), exe)
+            self.assertEqual(self.f.find({pid: p}, {pid: 90}, {pid: 2e9}, pid, True, 9), p, exe)
+
+    def test_user_overrides_new_rules(self):
+        p = Proc(4000, "godot.exe", 0, 1, 0, 0, None)
+        self.paths[4000] = "c:\\tools\\godot.exe"
+        self.f.always = {"godot"}
+        self.assertTrue(self.f.listed(p))
+        v = Proc(4001, "valley.exe", 0, 1, 0, 0, None)
+        self.paths[4001] = "c:\\program files (x86)\\unigine\\valley benchmark 1.0\\bin\\valley.exe"
+        self.f.always = {"valley"}
+        self.assertTrue(self.f.listed(v))
+        sv = Proc(4002, "Valley.exe", 0, 1, 0, 0, None)
+        self.paths[4002] = STEAM + "Valley\\Valley.exe"
+        self.f.always, self.f.never = set(), {"valley"}
+        self.assertFalse(self.f.listed(sv))
+
+
 if __name__ == "__main__":
     unittest.main()

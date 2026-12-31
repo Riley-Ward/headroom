@@ -22,6 +22,8 @@ Download `Headroom-windows-x64.zip` from the [latest release](https://github.com
 
 Headroom is made for 64-bit Windows 11. It may work on Windows 10 as well, though I haven't tried it.
 
+Since Headroom never goes online, it can't tell you about updates by itself, but there's a link to the newest version in **Settings**. If you'd like to replace an older version and keep your reports, copy the `data` folder from the old `Headroom` folder into the new one.
+
 ### If Windows warns you
 
 The first time you run it, Windows may show a blue box that says **Windows protected your PC**. This is because Headroom is new and isn't code-signed yet (something I'm looking into), and Windows is cautious about programs it hasn't seen on many PCs. If you downloaded the zip from the link above, you can click **More info** and then **Run anyway**.
@@ -50,6 +52,8 @@ The **Programs** page shows what everything else on your PC is using. If Headroo
 
 The **Reports** page keeps a report for every game that lasted more than a minute, each of which opens in your browser. The **Compare** option puts two of them side by side, which is useful for seeing whether changing a setting actually did anything.
 
+If you've played the same game before, its report also tells you what was set differently since last time, as well as whether the frame rate changed by more than it already does within a single game (since one match can run at half the rate of another, a small difference usually doesn't mean much). Both games need to have lasted for more than about five minutes in order for this to work.
+
 The **Hardware** page lists what's in your laptop, which of its sensors Headroom is able to read, and what they said when you opened the page. It's also where you can copy all of that if you'd like to [share it with me](#bugs-ideas-and-hardware-info).
 
 Lastly, **Settings** has the light and dark themes, as well as the location of your reports.
@@ -62,9 +66,9 @@ There are a number of things that can limit a game, some of them more obvious th
 
 For the graphics card, Headroom looks at whether it's fully used, at its power limit, too hot, out of video memory, held back by the laptop, or switched off, as well as whether the game is even running on it in the first place. If it says that the card is fully used, that's actually a good sign, since it means nothing else seems to be holding the card back.
 
-For the processor, it looks at whether one core (or all of them) is full, along with heat, power limits (only if you use G-Helper), a capped speed, and boost being turned off.
+For the processor, it looks at whether one core (or all of them) is full, along with heat, power limits (only if you use G-Helper), a capped speed, and boost being turned off. Headroom also tells you if only one of your memory slots is in use, since this slows down games that wait for the processor.
 
-Outside of those two, it also looks for playing on battery, a weak charger, a quiet or power-saving mode, a frame cap, a screen that isn't at its highest refresh rate, low memory, a busy drive, slow drivers, and other programs getting in the way.
+Outside of those two, it also looks for playing on battery, a weak charger, a quiet or power-saving mode, a frame cap, a screen that isn't at its highest refresh rate or runs through the built-in graphics, low memory, a busy drive, slow drivers, and other programs getting in the way.
 
 Even with all of that, there are times when nothing clearly stands out. In those cases Headroom says that the cause is unclear, which seems better to me than having it guess.
 
@@ -145,13 +149,13 @@ Some of the tests compare Headroom's readings to those of Windows' own tools, so
 
 | File | What it does |
 |---|---|
-| `app/winapi.py`, `app/vendors.py` | Read Windows, NVIDIA, Intel, and AMD |
+| `app/winapi.py`, `app/vendors.py`, `app/sticks.py` | Read Windows, NVIDIA, Intel, AMD, and the memory sticks |
 | `app/ghelper.py` | Reads G-Helper's settings |
 | `app/sampler.py` | Takes one reading of everything per second |
 | `app/games.py` | Works out which program is the game |
 | `app/rules.py` | Decides what the limit is, and what to say about it |
 | `app/session.py` | Records a game and sums it up |
-| `app/report.py`, `app/report.html`, `app/compare.py` | Write the reports and comparisons |
+| `app/report.py`, `app/report.html`, `app/since.py`, `app/compare.py` | Write the reports and comparisons |
 | `app/probe.py` | The hardware report |
 | `app/ui.py`, `app/ink.py`, `app/look.py` | The window, its chart, and its colors |
 

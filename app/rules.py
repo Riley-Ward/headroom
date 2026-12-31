@@ -5,6 +5,7 @@ lists what else is taking performance; `precheck` judges the PC before a game.
 Causes that look alike are checked in a fixed order: a capped game and a
 CPU-limited one both leave the graphics card idle, so the cap is ruled out first.
 """
+import re
 from statistics import median
 
 WINDOW = 10             # seconds a verdict looks back on
@@ -338,6 +339,11 @@ def limiter(ss, facts, base=None):
     return "waiting", "low"
 
 
+def detour(ss):
+    """Whether the card draws the game, but the processor's graphics put it on the screen. On battery that's how it should be."""
+    return all(s["game"].get("via") and s["ac"] and s["game"]["gpu"] > max(10, s["game"]["igpu"]) for s in ss)
+
+
 def contributors(ss, facts, base=None, code=None):
     """Codes of what else takes performance now, worst first."""
     base = base or {}
@@ -349,6 +355,8 @@ def contributors(ss, facts, base=None, code=None):
         out.append("charger")
     if (facts.get("refresh") or (0, 0, 0, 0))[2] < 0.9 * (facts.get("refresh") or (0, 0, 0, 0))[3]:
         out.append("refresh")
+    if code not in ("wrong_gpu", "gpu_off", "cap") and detour(w):
+        out.append("detour")
     if code != "bg_cpu":
         one = top_apps(w, "cpu", 0, 1)
         if others(w, "cpu") >= 0.15 * cores or (one and one[0][1] >= 1.0):
@@ -394,7 +402,7 @@ def contributors(ss, facts, base=None, code=None):
 LEVEL = {"none": "ok", "away": "ok", "reading": "ok", "waiting": "wait", "cap": "ok", "gpu_full": "ok",
          "gpu_power": "info", "gpu_clock": "warn", "gpu_held": "warn", "cpu_thread": "info", "cpu_full": "warn", "bg_cpu": "warn",
          "bg_gpu": "warn", "gpu_heat": "bad", "cpu_heat": "bad", "gpu_brake": "bad", "battery": "bad",
-         "wrong_gpu": "bad", "vram": "bad", "paging": "bad", "charger": "bad", "refresh": "warn",
+         "wrong_gpu": "bad", "vram": "bad", "paging": "bad", "charger": "bad", "refresh": "warn", "detour": "info",
          "vram_tight": "warn", "ram_low": "warn", "budget_cut": "warn", "low_budget": "warn",
          "gpu_off": "bad", "cpu_power": "warn", "slow_mode": "warn", "boost_off": "warn", "cpu_slowed": "warn",
          "cpu_capped": "warn", "cpu_hot": "info", "dpc": "warn", "disk": "warn", "power_mode": "warn"}
@@ -409,6 +417,7 @@ NAME = {"gpu_off": "Graphics card switched off", "cpu_power": "Processor at its 
         "waiting": "Graphics card waiting, cause unclear", "away": "Game not in front",
         "starting": "Starting up", "reading": "Reading", "none": "No game",
         "charger": "Charger too weak", "refresh": "Screen below its top refresh rate",
+        "detour": "Screen runs through the built-in graphics",
         "vram_tight": "Video memory nearly full", "ram_low": "Memory nearly full",
         "budget_cut": "Power limit was lowered", "low_budget": "Low power limit",
         "cpu_slowed": "Processor slowed by heat", "cpu_capped": "Processor speed capped", "cpu_hot": "Processor very warm",
@@ -610,10 +619,10 @@ def explain(code, ss, facts, base=None):
         advice = _close_cpu(ss)
     elif code == "cpu_full":
         detail = "All processor cores are busy (%.0f%%), and the graphics card waits for them (%.0f%% busy)." % (n("cpu"), n("gpu"))
-        advice = "Lower settings that load the processor: crowds, view distance, physics, ray tracing. In-game DLSS or FSR Frame Generation can help, but adds a little input delay." + _faster_mode(ss, mode)
+        advice = "Lower settings that load the processor: crowds, view distance, physics, ray tracing. In-game DLSS or FSR Frame Generation can help, but adds a little input delay." + _faster_mode(ss, mode) + _second_stick(facts)
     elif code == "cpu_thread":
         detail = "The game relies mostly on one processor core (%.0f%%), so other cores can sit idle while the graphics card waits (%.0f%% busy). More cores would not help." % (100 * n("thread", True), n("gpu"))
-        advice = "Lower view distance, crowds, shadows, or physics. Lower resolution or texture quality won't help here. In-game DLSS or FSR Frame Generation can, but adds a little input delay." + _faster_mode(ss, mode)
+        advice = "Lower view distance, crowds, shadows, or physics. Lower resolution or texture quality won't help here. In-game DLSS or FSR Frame Generation can, but adds a little input delay." + _faster_mode(ss, mode) + _second_stick(facts)
         if not vals(ss, "fps", True):
             detail += " The frame rate can't be read here, and a frame cap can look the same."
         if boost_off(ss):
@@ -629,6 +638,17 @@ def explain(code, ss, facts, base=None):
     elif code == "refresh":
         detail = "The screen runs at %d Hz; at this resolution it can do %d Hz." % (hz[2], hz[3])
         advice = "Windows Settings > System > Display > Advanced display: choose the higher rate."
+    elif code == "detour":
+        via = next((s["game"]["via"] for s in reversed(ss) if s.get("game") and s["game"].get("via")), "")
+        via = " ".join(re.sub(r"(?i)\((R|TM|\d+ ?GB)\)", "", via).split())
+        detail = "The graphics card draws the game, but the processor's built-in graphics%s put each frame on the screen. This can cost a few frames, mostly at high frame rates." % (
+            " (%s)" % via if via else "")
+        if not has("batt"):
+            advice = "Plug the screen into the graphics card itself rather than into the mainboard."
+        else:
+            advice = ("In G-Helper, try Ultimate under GPU Mode if your laptop has it. " if facts.get("ghelper") else
+                      "See if the laptop's own app can connect the screen straight to the graphics card (often called a MUX switch or discrete graphics mode). ")
+            advice += "This may need a restart and uses more battery, so switch back afterwards. An external screen may only need another port."
     elif code == "vram_tight":
         detail = "%s of %s video memory is in use. A little more and the game will stutter." % (gb(n("vram")), gb(n("vram_total")))
         advice = "Lower the texture quality if you notice stutter. " + _vram_apps(ss)
@@ -678,12 +698,26 @@ def _faster_mode(ss, mode):
     return " A quiet performance mode can also hold the processor back, so try the fastest one in the laptop's own app."
 
 
+def one_stick(facts):
+    """What is known of the memory if only one slot is in use for certain, or None."""
+    m = facts.get("memory")
+    return m if m and m["alone"] else None
+
+
+def _second_stick(facts):
+    m = one_stick(facts)
+    return " A second memory stick would likely help as well, since only 1 of %d slots is in use." % m["slots"] if m else ""
+
+
 def _fans(mode, facts):
     if not mode:
         return "use the laptop's strongest fan mode"
-    # Turbo has stronger fans, but where only it lets the processor boost, it also makes far more heat
-    hotter = mode["boost"] == 0 and any(m["n"] == 1 and m["boost"] for m in facts.get("ghelper") or ())
-    return "set a steeper fan curve in G-Helper (Fans + Power)" if mode["base"] == 1 or hotter else "choose Turbo in G-Helper for stronger fans"
+    # Turbo has stronger fans, unless the user gave it or the mode in use a curve of their own (an older record doesn't say).
+    # Where only Turbo lets the processor boost, it also makes far more heat.
+    turbo = next((m for m in facts.get("ghelper") or () if m.get("n") == 1), None)
+    if mode["base"] == 1 or not turbo or turbo.get("fans", True) or mode.get("fans", True) or (mode["boost"] == 0 and turbo["boost"]):
+        return "set a steeper fan curve in G-Helper (Fans + Power)"
+    return "choose Turbo in G-Helper for stronger fans"
 
 
 def busy_cpu_threshold(facts):
@@ -829,6 +863,11 @@ def precheck(ss, facts):
     hz = facts.get("refresh")
     if hz and hz[2] < 0.9 * hz[3]:
         told("refresh")
+    m = one_stick(facts)
+    if m:
+        add("info", "Only one memory slot in use", "All %.0f GB sit in 1 of %d slots, so the processor reaches its memory at about half the speed that two sticks allow. "
+            "Games that wait for the processor lose frames that way." % (m["gb"], m["slots"]),
+            "Add a second stick of the same size and speed, if your PC can be opened.")
     if facts.get("background_recording"):
         add("info", "Background recording is on", "Windows records your play all the time; this usually costs a few frames per second.",
             "Windows Settings > Gaming > Captures.")

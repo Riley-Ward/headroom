@@ -38,8 +38,10 @@ jobs:
             tests.test_ghelper `
             tests.test_sampler `
             tests.test_vendors `
+            tests.test_sticks `
             tests.test_probe `
             tests.test_compare `
+            tests.test_since `
             tests.test_look.Room `
             tests.test_look.Report `
             tests.test_look.Window
