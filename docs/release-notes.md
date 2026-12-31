@@ -2,6 +2,8 @@ Headroom 0.1.4 fixes a wrong diagnosis. In one of my own Overwatch sessions, the
 
 It takes around half a minute of play for Headroom to notice a cap like this, so it may still say something else until then. Older reports also stay the way they are; only games you play from now on are affected. If Headroom tells you that a frame cap is the limit and you're sure that you don't have one set, please [let me know](https://github.com/Riley-Ward/headroom/issues/new/choose).
 
+Headroom's diagnosis also follows a sudden change within a couple of seconds now. Before this, it could keep saying that the graphics card was running at full power for a few seconds after its load had already dropped, or blame the processor while you were already in a menu. When it finds a frame cap, it also tells you where to look for it (the game's settings, as well as the NVIDIA app or AMD Software). On laptops that can switch the screen from one graphics chip to the other, a wrong frame rate could show up for a second right after the switch, which shouldn't happen anymore.
+
 I also rewrote parts of the README and SECURITY.md in order to make them clearer.
 
 ## Installing it
