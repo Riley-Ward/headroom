@@ -7,6 +7,7 @@ import re
 import shutil
 import tempfile
 import unittest
+from html.parser import HTMLParser
 from unittest import mock
 
 from app import compare, report, session, since, ui
@@ -24,11 +25,29 @@ def read(path):
         return f.read()
 
 
+class Text(HTMLParser):
+    """A page's text, without its styles and scripts."""
+    def __init__(self, page):
+        super().__init__()
+        self.said, self.code = [], False
+        self.feed(page)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        self.code = tag in ("script", "style")
+
+    def handle_endtag(self, tag):
+        self.code = False
+
+    def handle_data(self, data):
+        if not self.code:
+            self.said.append(data)
+
+
 def visible(page):
     """What a reader of the page can come to see: its text, and what its script writes."""
-    page = re.sub(r"<style>.*?</style>", "", page, flags=re.S)
     own = " ".join(re.findall(r"textContent: (?:shown \? )?('[^']*'(?: : '[^']*')?)", page))
-    return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", re.sub(r"<script.*?</script>", " ", page, flags=re.S)) + own).split())
+    return " ".join(" ".join([*Text(page).said, html.unescape(own)]).split())
 
 
 class Folder(unittest.TestCase):
