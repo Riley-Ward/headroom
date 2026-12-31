@@ -83,6 +83,12 @@ def text(rows):
 class Parts(unittest.TestCase):
     f = Made(LEGION)
 
+    def setUp(self):
+        if os.name == "nt":                             # there, Python looks for the C library in its own program file, and the Microsoft Store's Python may not be opened
+            p = mock.patch.object(look.platform, "libc_ver", lambda: ("", ""))
+            p.start()
+            self.addCleanup(p.stop)
+
     def test_model_and_driver_are_told_even_if_the_card_sleeps(self):
         said = text(look.system(self.f))
         self.assertIn("Model: LENOVO / 82RB / Legion 5 15IAH7H", said)
