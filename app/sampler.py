@@ -231,7 +231,7 @@ class Sampler:
         device, covers = winapi.window_monitor(hwnd) if hwnd else ("", False)
         flips, flips_at = self.frames.count(device), time.monotonic()
         cur = {"t": t, "procs": procs, "idle": idle, "total": total, "held": nv.get("held", {}),
-               "device": device, "flips": flips, "flips_at": flips_at, "shown": None}
+               "device": device, "flips": flips, "flips_at": flips_at, "card": self.frames.card(device), "shown": None}
         prev, self.prev = self.prev, cur
         gpu3d, gpu_other, vram, shared = self._gpu_by_pid(d)
         load = {pid: max(gpu3d.get(pid, 0), gpu_other.get(pid, 0)) for pid in set(gpu3d) | set(gpu_other)}
@@ -247,10 +247,9 @@ class Sampler:
             if device != self.settings["display"]:
                 self.settings.update(display=device, refresh=winapi.refresh(device), display_card=winapi.display(device)[1])     # the game's own screen counts
             if prev is not None and flips is not None and flips == prev["flips"] and device == prev["device"]:
-                was = self.frames.card(device)
                 self.frames.forget(device)              # not one new frame: the laptop may have switched the screen to its other chip
-                if self.frames.card(device) != was:
-                    cur["flips"] = None                 # the other chip has its own count, which says nothing next to this one
+                if self.frames.card(device) != cur["card"]:
+                    cur.update(card=self.frames.card(device), flips=self.frames.count(device), flips_at=time.monotonic())
         if prev is None or not 0.2 < t - prev["t"] < GAP:
             return None
         dt = t - prev["t"]
@@ -420,7 +419,8 @@ class Sampler:
             grown = [v - q.threads.get(tid, v) for tid, v in g.threads.items()]
             out["thread"] = round(min(1.0, max(grown) / 1e7 / dt), 2)
         steady = cur["shown"] is not None and cur["shown"] == prev["shown"]
-        if steady and cur["flips"] is not None and prev["flips"] is not None:
+        # each graphics chip has its own count: across a change of chips, the difference says nothing
+        if steady and cur["card"] == prev["card"] and cur["flips"] is not None and prev["flips"] is not None:
             n = (cur["flips"] - prev["flips"]) & 0xFFFFFFFF
             fps = n / (cur["flips_at"] - prev["flips_at"])
             if 0 <= fps < 2000:
