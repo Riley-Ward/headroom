@@ -124,6 +124,34 @@ class Limiter(unittest.TestCase):
         self.assertEqual(rules.limiter(run(gpu=62, g=flat(137, 0.5, thread=0.5)), FACTS), ("cap", "medium"))   # a cap without a known name
         self.assertIn("just under", rules.cap_name(141, 144))
 
+    # half a minute of a real game that was capped at 120: a sharp lower edge, and stray seconds above it
+    JUMPY = [120.1, 119.7, 122.4, 140.8, 144.6, 128.2, 126.5, 123.7, 122.7, 120.1, 128.8, 139.4, 121.9, 123.5, 121.4,
+             120.5, 119.5, 121.3, 119.4, 120.7, 120.2, 121.3, 121.7, 121.2, 120.1, 123.2, 123.5, 119.0, 119.4, 120.0]
+
+    def jumpy(self, rate=lambda f: f, **g):
+        return run(30, gpu=28, g=lambda i: dict({"thread": 0.79}, fps=rate(self.JUMPY[i]), **g))
+
+    def test_a_cap_that_the_rate_jumps_over(self):
+        ss = self.jumpy()
+        ss[12]["game"]["fps"] = 62.0                    # a hitch doesn't hide it
+        self.assertIsNone(rules.find_cap(ss[:20], FACTS))
+        self.assertEqual(rules.limiter(ss, FACTS), ("cap", "medium"))
+        self.assertIn("keeps coming back to 120 fps (a 120 fps cap)", rules.explain("cap", ss, FACTS)["detail"])
+
+    def test_a_full_processor_is_no_cap_that_the_rate_jumps_over(self):
+        full = [dict(s, game=dict(s["game"], thread=0.97)) for s in self.jumpy(lambda f: f + (f > 121) * 2)]
+        self.assertEqual(code(full), "cpu_thread")
+
+    def test_a_free_rate_near_a_cap_is_no_cap(self):
+        edge = lambda rate: rules.edge_cap(run(30, g=lambda i: {"fps": rate(i)}), FACTS)
+        self.assertIsNotNone(edge(lambda i: self.JUMPY[i]))
+        self.assertIsNone(edge(lambda i: 240 - self.JUMPY[i]))                      # the same, upside down: 120 is the most, not the least
+        self.assertIsNone(edge(lambda i: self.JUMPY[i] - 9))                        # a sharp edge at 111, which is no cap
+        self.assertIsNone(edge(lambda i: self.JUMPY[i] if i < 20 else 158.0 + i % 5))                   # lifted ten seconds ago
+        self.assertIsNone(edge(lambda i: 60.0 if i < 18 else 118.0))                # a menu, and then the game
+        taken = sum(bool(edge(lambda i: random.gauss(123, 5))) for _ in range(300))
+        self.assertLessEqual(taken, 6)
+
     def test_cap_on_a_card_that_slowed_its_clock(self):
         ss = run(gpu=95, gpu_mhz=1100, gpu_w=45.0, g=lambda i: {"fps": 60 + random.uniform(-.2, .2)})
         self.assertEqual(rules.limiter(ss, FACTS), ("cap", "medium"))

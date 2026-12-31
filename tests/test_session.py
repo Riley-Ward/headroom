@@ -128,6 +128,13 @@ class Records(unittest.TestCase):
         self.assertEqual(s["dips"], [])
         self.assertGreater(s["fps_low"], 130)
 
+    def test_a_cap_that_the_rate_jumps_over_is_named_while_playing(self):
+        rate, t = (120.0, 126.0, 121.0, 120.0, 129.0, 120.5), session.Tracker()
+        for s in run(70, gpu=28, g=lambda i: {"thread": 0.79, "fps": rate[i % 6]}):
+            v = t.add(s, FACTS)
+        self.assertEqual((v["code"], v["conf"]), ("cap", "medium"))
+        self.assertIn("120 fps cap", v["main"]["detail"])
+
     def test_menus_do_not_hide_the_real_drops(self):
         # as seen in Overwatch: menus and loading screens at 60 fps with little load, between stretches at about 250
         play = lambda n, at: run(n, at, gpu=57, g=lambda i: {"fps": 250 + random.uniform(-20, 20), "thread": 0.97})

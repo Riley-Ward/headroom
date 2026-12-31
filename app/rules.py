@@ -10,6 +10,7 @@ from statistics import median
 
 WINDOW = 10             # seconds a verdict looks back on
 CAP_WINDOW = 20         # a frame cap needs longer to show
+EDGE_WINDOW = 30        # and one that the frame rate keeps jumping over needs longer still
 REST = 6                # seconds after which a menu shows
 SETTLE = 30             # seconds after a game appears before a verdict counts (loading)
 PRECHECK = 30           # seconds the check before a game looks back on
@@ -200,6 +201,25 @@ def find_cap(ss, facts):
     return None
 
 
+def edge_cap(ss, facts):
+    """(fps, name) of a known cap that the frame rate keeps jumping over, or None.
+    In a real game at 120 fps, one second in three read 122 to 131, but hardly any just below 120. A game that
+    runs freely moves both ways, so a sharp lower edge at a known cap gives it away."""
+    v = sorted(f for f in vals(ss[-EDGE_WINDOW:], "fps", True) if f > 0)
+    n = len(v)
+    if n < 15:
+        return None
+    low = v[n // 10:max(n // 10 + 3, 2 * n // 5)]       # without the slowest tenth, which may be hitches
+    m = median(low)
+    name = cap_name(m, (facts.get("refresh") or (0, 0, 0, 0))[2])
+    if m < 20 or not name or low[-1] - low[0] > 0.02 * m or v[-1 - n // 10] > 1.12 * m:
+        return None
+    if sum(0.9 * m < f < 0.985 * m for f in v) > 0.05 * n:
+        return None
+    now = med(ss[-WINDOW:], "fps", 0, True)             # the cap may have been lifted since
+    return (m, name) if 0.985 * m <= now <= 1.05 * m else None
+
+
 def resting(ss, facts, share=0.8):
     """A menu or a loading screen: a known, steady frame rate with hardly any load. Shows within a few seconds."""
     v = [f for f in vals(ss, "fps", True) if f > 0]
@@ -250,7 +270,7 @@ def limiter(ss, facts, base=None):
     if not ss[-1]["game"]["fg"]:
         return "away", "high"
     cont = []                                           # the unbroken stretch in front
-    for s in reversed(ss[-CAP_WINDOW:]):
+    for s in reversed(ss[-EDGE_WINDOW:]):
         if not s.get("game") or not s["game"]["fg"]:
             break
         cont.append(s)
@@ -299,11 +319,13 @@ def limiter(ss, facts, base=None):
     if resting(w[-REST:], facts):
         return "cap", "high"
     cap = find_cap(cont, facts)
-    if cap and gpu < GPU_FULL and not (gpu >= 85 and at_limit):
+    if gpu < GPU_FULL and not (gpu >= 85 and at_limit):
         # a limiter may spin, but a processor that is full or held back can be flat too
         full = cpu >= 88 or thread >= 0.9 or cpu_slowed(w) or bool(cpu_at_limit(w))
-        if cap[2] or not full:
+        if cap and (cap[2] or not full):
             return "cap", "high" if cap[1] and not full else "medium"
+        if not full and edge_cap(cont, facts):
+            return "cap", "medium"
     if cap and cap[1] and gpu >= GPU_FULL and power < 0.5 and not at_limit \
             and med(w, "gpu_mhz") is not None and med(w, "gpu_mhz") < 0.7 * (facts.get("gpu_max_mhz") or 0) and not clock_at_limit(w):
         return "cap", "medium"                          # busy only because it has slowed its clock down
@@ -561,8 +583,11 @@ def explain(code, ss, facts, base=None):
         advice = "Close the biggest: %s." % (listing(_closable(ss), gb) or "apps you don't need")
     elif code == "cap":
         fps = n("fps", True)
-        detail = "The frame rate sits at %.0f fps (%s). The graphics card %s, so there is room to spare." % (
-            fps, cap_name(fps, hz[2]) or "a steady cap", "is only %.0f%% busy" % n("gpu") if n("gpu") < GPU_FULL else
+        name, sits = cap_name(fps, hz[2]), "sits at"
+        if not name and edge_cap(ss, facts):
+            (fps, name), sits = edge_cap(ss, facts), "keeps coming back to"
+        detail = "The frame rate %s %.0f fps (%s). The graphics card %s, so there is room to spare." % (
+            sits, fps, name or "a steady cap", "is only %.0f%% busy" % n("gpu") if n("gpu") < GPU_FULL else
             "runs at a low clock (%.0f MHz)" % n("gpu_mhz"))
         advice = "Nothing is wrong. For more frames, raise the cap or turn off V-Sync; for a better picture, raise the graphics settings."
         if n("gpu") < 50 and n("thread", True) < 0.6:

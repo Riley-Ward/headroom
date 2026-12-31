@@ -96,7 +96,8 @@ class Tracker:
         self.recent[-1] = s
         w = seen = ss[-rules.WINDOW:]
         if code == "cap":
-            seen = ss[-rules.REST:] if rules.resting(ss[-rules.REST:], facts) else ss[-rules.CAP_WINDOW:]
+            seen = ss[-rules.REST:] if rules.resting(ss[-rules.REST:], facts) else \
+                ss[-rules.CAP_WINDOW if rules.find_cap(ss, facts) else -rules.EDGE_WINDOW:]
         main = rules.explain(code, seen, facts, self.base)
         also_ex = [rules.explain(c, w, facts, self.base) for c in also]
         if code not in QUIET:
