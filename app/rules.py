@@ -712,9 +712,12 @@ def _second_stick(facts):
 def _fans(mode, facts):
     if not mode:
         return "use the laptop's strongest fan mode"
-    # Turbo has stronger fans, but where only it lets the processor boost, it also makes far more heat
-    hotter = mode["boost"] == 0 and any(m["n"] == 1 and m["boost"] for m in facts.get("ghelper") or ())
-    return "set a steeper fan curve in G-Helper (Fans + Power)" if mode["base"] == 1 or hotter else "choose Turbo in G-Helper for stronger fans"
+    # Turbo has stronger fans, unless the user gave it or the mode in use a curve of their own (an older record doesn't say).
+    # Where only Turbo lets the processor boost, it also makes far more heat.
+    turbo = next((m for m in facts.get("ghelper") or () if m.get("n") == 1), None)
+    if mode["base"] == 1 or not turbo or turbo.get("fans", True) or mode.get("fans", True) or (mode["boost"] == 0 and turbo["boost"]):
+        return "set a steeper fan curve in G-Helper (Fans + Power)"
+    return "choose Turbo in G-Helper for stronger fans"
 
 
 def busy_cpu_threshold(facts):
