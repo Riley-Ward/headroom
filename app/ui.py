@@ -885,7 +885,7 @@ class App:
         """The line under the verdict: the frame rate, and for how long this has been what limits it."""
         ss, code = v["recent"], v["code"]
         last_g = (v.get("sample") or {}).get("game") or {}
-        fps = rules.med([s for s in ss[-rules.WINDOW:] if s["game"]["fg"]], "fps", None, True)
+        fps = rules.med([s for s in rules.latest(ss) if s["game"]["fg"]], "fps", None, True)
         same = next((i for i, s in enumerate(reversed(ss)) if s.get("code") != code), len(ss))
         if fps:
             fps_txt = "%.0f fps" % fps
@@ -907,18 +907,18 @@ class App:
         if code == "starting":
             left_s = max(1, round(rules.SETTLE - v.get("played", 0)))
             title, sub = "Waiting for the game to load", "Judging starts in %d s · live bars show current readings right away." % left_s
-            pair_rows, parts, also = [], rules.room(v["recent"][-rules.WINDOW:]), v["also"]
+            pair_rows, parts, also = [], rules.room(rules.latest(v["recent"])), v["also"]
         elif code == "away" and la:
             title = "Paused while in background"
             sub = "Before you switched away: %s · switch back to your game to keep measuring." % rules.SAY.get(la["code"], (la["main"]["title"],))[0]
             pair_rows = [("Why", la["main"]["detail"]), ("What to do", la["main"]["advice"])]
-            parts, also = rules.room(la["recent"][-rules.WINDOW:]), la["also"]
+            parts, also = rules.room(la["recent"]), la["also"]
         elif code in ("away", "reading"):
             title, sub = ("The game is not in front", "Switch back to your game to keep measuring.") if code == "away" else (
                 "Reading", "This needs a few seconds with the game in front.")
-            pair_rows, parts, also = [], rules.room(v["recent"][-rules.WINDOW:]), v["also"]
+            pair_rows, parts, also = [], rules.room(rules.latest(v["recent"])), v["also"]
         else:
-            parts, also = rules.room(v["recent"][-rules.WINDOW:]), v["also"]
+            parts, also = rules.room(rules.latest(v["recent"])), v["also"]
             boost = rules.lever(main, also)
             also = [a for a in also if a is not boost]          # it stands at the top already
             other = "" if not boost else boost["advice"] if "boost" in main["detail"] else "%s. %s" % (boost["title"], boost["advice"])
@@ -1016,7 +1016,7 @@ class App:
         fs, sm, xs, num_fs = m["body"], m["sm"], m["xs"], m["num"]
         px, end = self.px, ss[-1]["t"]
         edge = self.edge if x0 is None else x0
-        lately = ss[-rules.WINDOW:]                     # the same seconds as in "In use now", so that both say the same
+        lately = rules.latest(ss)                       # the same seconds as in "In use now", so that both say the same
         get = lambda s, key, own: ((s["game"] or {}).get(key) if (s["game"] or {}).get("fg") else None) if own else s.get(key)
         _, _, unit, top, lines, limit = METRICS[self.metric]
         named = w >= 600                                # without the words, the key below names the colours

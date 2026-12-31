@@ -94,7 +94,7 @@ class Tracker:
         also = [] if code in QUIET else rules.contributors(ss, facts, self.base, code)
         s = dict(s, code=code, conf=conf, also=also)
         self.recent[-1] = s
-        w = seen = ss[-rules.WINDOW:]
+        w = seen = rules.latest(ss)
         if code == "cap":
             seen = ss[-rules.REST:] if rules.resting(ss[-rules.REST:], facts) else \
                 ss[-rules.CAP_WINDOW if rules.find_cap(ss, facts) else -rules.EDGE_WINDOW:]

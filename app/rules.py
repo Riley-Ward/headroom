@@ -13,6 +13,7 @@ CAP_WINDOW = 20         # a frame cap needs longer to show
 EDGE_WINDOW = 30        # and one that the frame rate keeps jumping over needs longer still
 REST = 6                # seconds after which a menu shows
 SETTLE = 30             # seconds after a game appears before a verdict counts (loading)
+CHANGED = 3             # seconds after which a clear change of load starts a new verdict
 PRECHECK = 30           # seconds the check before a game looks back on
 
 GPU_FULL = 93           # % busy from which the graphics card is the limit
@@ -155,6 +156,18 @@ def clock_at_limit(ss):
     return lim if lim and mhz and abs(mhz - lim) <= max(20, 0.015 * lim) else None
 
 
+def latest(ss):
+    """The seconds that a verdict is about: the last ten, or only the newest few if the load has clearly changed
+    since. Else a graphics card that went from 100% to 40% would count as the limit for five more seconds."""
+    w = ss[-WINDOW:]
+    old, new = w[:-CHANGED], w[-CHANGED:]
+    for key, game, by in (("gpu", False, 25), ("thread", True, 0.3)):
+        was, now = med(old, key, None, game), vals(new, key, game)
+        if was is not None and len(now) == CHANGED and (min(now) >= was + by or max(now) <= was - by):
+            return new
+    return w
+
+
 def boost_off(ss):
     """Windows' setting says that the processor may not boost, and no core has run faster than rated."""
     setting, rated = vals(ss, "boost"), med(ss, "cpu_base")
@@ -278,6 +291,7 @@ def limiter(ss, facts, base=None):
     w = cont[-WINDOW:]
     if len(w) < 6:
         return "reading", "low"
+    w = latest(cont)
     gpu, gpu_c = med(w, "gpu"), med(w, "gpu_c", 0)
 
     if gpu is None and w[-1].get("eco"):
@@ -589,7 +603,9 @@ def explain(code, ss, facts, base=None):
         detail = "The frame rate %s %.0f fps (%s). The graphics card %s, so there is room to spare." % (
             sits, fps, name or "a steady cap", "is only %.0f%% busy" % n("gpu") if n("gpu") < GPU_FULL else
             "runs at a low clock (%.0f MHz)" % n("gpu_mhz"))
-        advice = "Nothing is wrong. For more frames, raise the cap or turn off V-Sync; for a better picture, raise the graphics settings."
+        app = {0x10DE: "the NVIDIA app", 0x1002: "AMD Software"}.get(facts.get("gpu_vendor"))
+        advice = "Nothing is wrong. For more frames, raise the cap or turn off V-Sync (in the game's settings%s); for a better picture, raise the graphics settings." % (
+            ", or in %s" % app if app else "")
         if n("gpu") < 50 and n("thread", True) < 0.6:
             advice += " Many games cap their menus and loading screens."
         if hz[2] and fps < 0.8 * hz[2]:
