@@ -1,6 +1,6 @@
 # Security
 
-Since Headroom is a program from someone you likely don't know, I think it's only fair that you're able to see exactly what it does. This page lists everything that it uses on your PC, all of which can be checked against the code. In short, Headroom only reads information, runs as a normal user, and never asks for admin rights or goes online.
+Since Headroom is an executable program from the internet, I think it's only fair that you're able to see exactly what it does. This page lists everything that it uses on your PC, all of which can be checked against the code. In short, Headroom only reads information, runs with normal user permissiosn, and never asks for admin rights or goes online.
 
 If you find a security problem, please report it through [this private form](https://github.com/Riley-Ward/headroom/security/advisories/new) rather than as a public issue, so that it can be fixed before other people are able to misuse it.
 
@@ -58,13 +58,13 @@ Both of these libraries come with your graphics driver, and neither is included 
 |---|---|---|
 | `kernel32.dll` | `GetSystemFirmwareTable` (`RSMB`) | See whether only one memory slot is in use, along with the size, type, and speed of the memory. |
 
-Windows can only hand over this list as a whole, and it can also contain serial numbers. Headroom skips those, and doesn't save or show any part of the list other than the memory's size, type, speed, width, and slots.
+Windows can only hand over this list as a whole, and it can also contain serial numbers, so Headroom skips those, and doesn't save or show any part of the list other than the memory's size, type, speed, width, and slots.
 
 ### `app/ink.py`
 
 | Library | Functions | Why |
 |---|---|---|
-| `gdiplus.dll` | `GdiplusStartup`, `GdipCreateBitmapFromScan0`, `GdipGetImageGraphicsContext`, `GdipSetSmoothingMode`, `GdipSetPixelOffsetMode`, `GdipGraphicsClear`, `GdipCreatePen1`, `GdipSetPenLineJoin`, `GdipSetPenDashArray`, `GdipDrawLines`, `GdipDeletePen`, `GdipDeleteGraphics`, `GdipDisposeImage` | Draw smooth chart lines into an in-memory bitmap for Headroom's own window. |
+| `gdiplus.dll` | `GdiplusStartup`, `GdipCreateBitmapFromScan0`, `GdipGetImageGraphicsContext`, `GdipSetSmoothingMode`, `GdipSetPixelOffsetMode`, `GdipGraphicsClear`, `GdipCreatePen1`, `GdipSetPenLineJoin`, `GdipSetPenDashArray`, `GdipDrawLines`, `GdipDeletePen`, `GdipDeleteGraphics`, `GdipDisposeImage` | Draw smooth chart lines into an in-memory bitmap for Headroom's window. |
 
 ### `app/ui.py`
 
@@ -85,7 +85,7 @@ The tests also call `CreateDesktopW` and `SetThreadDesktop`, to keep their windo
 
 ## Registry keys
 
-All of these are only read.
+All of these are read-only.
 
 - `HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity` (`Enabled`)
 - `HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR` (`HistoricalCaptureEnabled`)
@@ -120,7 +120,7 @@ All of these are only read.
 
 ## Anti-cheat and the Windows warning
 
-Headroom gets its readings from Windows and the graphics driver, and never from the game itself. That being said, no anti-cheat company has approved it, and Overwatch is the only game with anti-cheat that I've used it with. The [README](README.md#anti-cheat) goes into more detail on this.
+Headroom gets its readings from Windows and the graphics driver, and never from the game itself. That being said, there is no official approval from any anti-cheat, and Overwatch is the only game with anti-cheat that I've used it with. The [README](README.md#anti-cheat) goes into more detail on this.
 
 The download also isn't code-signed yet, so Windows may warn you about it or block it. If that happens, the README explains [what you can do](README.md#if-windows-warns-you).
 
