@@ -246,7 +246,7 @@ def _cards():
 
 
 def _sleeps(place):
-    return files.read("/sys/bus/pci/devices/%s/power/runtime_status" % place) == "suspended"
+    return files.read("/sys/bus/pci/devices/%s/power/runtime_status" % place) in ("suspended", "suspending")
 
 
 def _luid(place):
@@ -273,18 +273,55 @@ def adapters():
 
 
 class Nvidia(nvml.Nvidia):
-    """A card that sleeps isn't asked anything, because that would wake it up. `resting` tells that this is why `ok` is False.
+    """A card that sleeps isn't asked anything, because that would wake it up. As long as the driver's library is open, it can't even
+    fall asleep. So Headroom lets go of a card that has had nothing to do for a while, and comes back when something else has woken it up."""
+    IDLE, SETTLE, KEEP = 10, 30, 300                    # seconds: without work, until it's let go; for the driver to put it to sleep; to stay if it doesn't
+    resting = False                                     # it sleeps or is about to, and that's why `ok` is False
+    mine, left, stay = (), None, 0                      # its places on the PCI bus; when it was let go; until when it isn't
 
-    As long as the library is open, the card can't fall asleep. For the hardware report, that's a few seconds.
-    Before Headroom may run all day, it must let go of a card that no program uses."""
-    resting = False
+    def __init__(self):
+        self.busy, self.resting = time.monotonic(), False       # busy: when it last had something to do
+        super().__init__()
 
     def load(self):
-        mine = [place for place, (maker, _) in _cards().items() if maker == 0x10DE]
-        self.resting = any(map(_sleeps, mine))
-        if self.resting or not mine:
+        self.mine = [place for place, (maker, _) in _cards().items() if maker == 0x10DE]
+        self.resting = any(map(_sleeps, self.mine))
+        if self.resting or not self.mine:
             raise OSError("no NVIDIA card is awake")
         return C.CDLL("libnvidia-ml.so.1")
+
+    def read(self):
+        out = super().read()
+        if out.get("gpu") != 0:                         # a card that doesn't answer isn't idle either
+            self.busy = time.monotonic()
+        return out
+
+    def _may_sleep(self):
+        """Whether Linux lets it sleep at all. A card that has a screen of its own can't."""
+        at = ["/sys/bus/pci/devices/" + place for place in self.mine]
+        return all(files.read(d + "/power/control") == "auto" for d in at) and not any(
+            files.read(p) == "connected" for d in at for p in files.find(d + "/drm/card*/card*-*/status"))
+
+    def rests(self):
+        """Whether to leave the card alone. To be asked once a second, before `read`."""
+        now = time.monotonic()
+        if self.ok:
+            if now - self.busy < self.IDLE or now < self.stay or not self._may_sleep():
+                return False
+            self.close()
+            self.resting, self.left = True, now
+            return True
+        if not self.resting:                            # no card or no driver
+            return False
+        if any(map(_sleeps, self.mine)):
+            self.left = None
+            return True
+        if self.left is not None:
+            if now - self.left < self.SETTLE:
+                return True
+            self.stay, self.left = now + self.KEEP, None        # another program keeps it awake, so asking it costs nothing
+        self.__init__()
+        return self.resting
 
 
 # ---------------------------------------------------------------- displays

@@ -27,11 +27,13 @@ def by_winget(here):
 
 
 def data_dir(here=None):
-    """Prefer `<here>\\data`, falling back to `%LOCALAPPDATA%\\Headroom\\data` if read-only, inside `%TEMP%` or winget's."""
+    """Prefer `<here>\\data`, falling back to `%LOCALAPPDATA%\\Headroom\\data` if read-only, inside `%TEMP%` or winget's.
+    On Linux, that's `~/.local/share/headroom`, and the short-lived folders are /tmp and $TMPDIR."""
     here = here or base_dir()
     # real paths, because %TEMP% can be in the short 8.3 form (C:\Users\SOMEON~1\...)
-    real = lambda p: os.path.normcase(os.path.realpath(p)).rstrip("\\") + "\\"
-    short_lived = any(real(here).startswith(real(t)) for t in (os.environ.get("TEMP"), os.environ.get("TMP")) if t) or by_winget(here)
+    real = lambda p: os.path.normcase(os.path.realpath(p)).rstrip(os.sep) + os.sep
+    passing = (os.environ.get("TEMP"), os.environ.get("TMP")) if os.name == "nt" else (os.environ.get("TMPDIR"), "/tmp", "/var/tmp")
+    short_lived = any(real(here).startswith(real(t)) for t in passing if t) or by_winget(here)
     candidate = os.path.join(here, "data")
     target = candidate if os.path.isdir(candidate) else here
     if not short_lived and (os.path.isdir(candidate) or not os.path.exists(candidate)):    # not if a file has that name
@@ -43,6 +45,8 @@ def data_dir(here=None):
             return candidate
         except OSError:
             pass
+    if os.name != "nt":
+        return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "headroom")
     local = os.environ.get("LOCALAPPDATA") or here
     return os.path.join(local, "Headroom", "data")
 
@@ -119,6 +123,41 @@ def probe_mode(args):
         print("Saved JSON probe to %s" % path)
 
 
+def stopped(data):
+    """Keeps the present error in the log. Returns what to tell the user."""
+    import traceback
+    why = traceback.format_exc()
+    try:
+        os.makedirs(data, exist_ok=True)
+        log = os.path.join(data, "error.log")
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S\n") + why + "\n")
+        where = "Details are in %s." % log
+    except OSError:
+        where = "This folder can't be written to: " + data
+    return "Headroom has stopped: %s\n\n%s" % (why.strip().splitlines()[-1], where)
+
+
+def on_linux():
+    """The window on Linux: so far, it shows the live readings only."""
+    from app import desktop
+    lock = desktop.OnlyOne()
+    if not lock.first():
+        print("Headroom is already open.")
+        return
+    data = data_dir(HERE)
+    try:
+        import tkinter                                  # noqa: F401
+    except ImportError:
+        sys.exit("Headroom's window needs Tk, which Linux often leaves out of Python. On Arch and CachyOS it's in the package tk, "
+                 "on Debian, Ubuntu and Mint in python3-tk, and on Fedora in python3-tkinter.")
+    try:
+        from app.ui import App
+        App(data, lock=lock).run()
+    except Exception:                                   # noqa: BLE001 - it goes into the log as well
+        sys.exit(stopped(data))
+
+
 def main():
     if sys.maxsize <= 2 ** 32:
         msg = "Headroom needs 64-bit Python 3.13 (32-bit Python can't read 64-bit Windows process info or NVIDIA NVML)."
@@ -137,7 +176,10 @@ def main():
         probe_mode(sys.argv[2:])
         return
     if sys.platform != "win32":
-        sys.exit("On Linux, only the hardware report works so far: python3 headroom.pyw --probe")
+        if len(sys.argv) > 1:
+            sys.exit("On Linux, only the window and the hardware report work so far: python3 headroom.pyw, or the same with --probe")
+        on_linux()
+        return
     if len(sys.argv) > 1 and sys.argv[1] in ("--check", "--watch"):
         try:
             seconds = float(sys.argv[2]) if len(sys.argv) > 2 else 15 if sys.argv[1] == "--check" else 60
@@ -160,17 +202,7 @@ def main():
         from app.ui import App
         App(data).run()
     except Exception:                                   # noqa: BLE001 - pythonw would hide it
-        import traceback
-        why = traceback.format_exc()
-        try:
-            os.makedirs(data, exist_ok=True)
-            log = os.path.join(data, "error.log")
-            with open(log, "a", encoding="utf-8") as f:
-                f.write(time.strftime("%Y-%m-%d %H:%M:%S\n") + why + "\n")
-            where = "Details are in %s." % log
-        except OSError:
-            where = "This folder can't be written to: " + data
-        u.MessageBoxW(None, "Headroom has stopped: %s\n\n%s" % (why.strip().splitlines()[-1], where), "Headroom", 0x10)
+        u.MessageBoxW(None, stopped(data), "Headroom", 0x10)
 
 
 if __name__ == "__main__":

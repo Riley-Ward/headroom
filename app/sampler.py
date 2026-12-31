@@ -90,7 +90,7 @@ class Sampler:
         self.cards = {a["luid"] for a in cards}
         self.inside = {a["luid"]: a["name"] for a in cards if _in_processor(a)}
         has_nv = any(a["vendor"] == 0x10DE for a in cards)
-        self.lost = not (self.nv.ok and has_nv)         # both must know the NVIDIA card
+        self.lost = not ((self.nv.ok or getattr(self.nv, "resting", False)) and has_nv)          # both must know the NVIDIA card
         mine = [a for a in cards if a["vendor"] == 0x10DE]              # with two, the one that the driver's library reads
         self.nv_luid = next((a["luid"] for a in mine if self.nv.ok and a["name"].endswith(self.nv.name)), mine[0]["luid"] if mine else None)
         if self.nv_luid is None and cards:              # no NVIDIA card: the one with the most memory
@@ -333,8 +333,8 @@ class Sampler:
         """On battery an unused card switches itself off, and asking it anything would wake it up.
         Windows' own counters tell without the card whether a program draws on it."""
         self.drawn, before = 2, self.drawn
-        if getattr(self.nv, "resting", False):          # Linux says so itself
-            return True
+        if winapi.LINUX:                                # there, the system itself tells
+            return hasattr(self.nv, "rests") and self.nv.rests()
         if power["ac"] or self.game_pid or not self.nv.ok or self._chip() or not d.get("gpu_engine"):
             return False
         if self.gh and self.gh["eco"]:                  # it is being switched off: only asking shows that it is gone

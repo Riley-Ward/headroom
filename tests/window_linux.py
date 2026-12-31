@@ -1,0 +1,241 @@
+"""Opens the Linux window with a made-up laptop, on a screen that nobody sees. test_live_linux starts it there:
+
+    python -m tests.window_linux 1.5            every page in every state and at many widths, on a screen with that scale, and a click on all there is to click
+"""
+import ctypes as C
+import math
+import os
+import shutil
+import sys
+import tempfile
+import time
+import tkinter as tk
+from unittest import mock
+
+if os.environ.get("HEADROOM_HIDDEN") != "1":
+    sys.exit("This opens many windows. tests.test_live_linux runs it on a screen that nobody sees.")
+SCALE = float(sys.argv[1]) if len(sys.argv) > 1 else 1.0
+
+
+def tell_scale():
+    """As KDE does it: a line among the X server's resources, which Tk and the font library read for themselves."""
+    x = C.CDLL("libX11.so.6")
+    x.XOpenDisplay.restype, x.XDefaultRootWindow.restype = C.c_void_p, C.c_ulong
+    x.XDefaultRootWindow.argtypes = x.XCloseDisplay.argtypes = [C.c_void_p]
+    x.XChangeProperty.argtypes = [C.c_void_p, C.c_ulong, C.c_ulong, C.c_ulong, C.c_int, C.c_int, C.c_char_p, C.c_int]
+    x.XSetCloseDownMode.argtypes = [C.c_void_p, C.c_int]
+    d, said = x.XOpenDisplay(None), b"Xft.dpi:\t%d\n" % round(96 * SCALE)
+    x.XChangeProperty(d, x.XDefaultRootWindow(d), 23, 31, 8, 0, said, len(said))            # RESOURCE_MANAGER, STRING, replace
+    x.XSetCloseDownMode(d, 1)                           # the server starts afresh when its last program leaves, unless something stays
+    x.XCloseDisplay(d)
+
+
+if SCALE != 1:
+    tell_scale()
+
+from app import desktop, linux, sampler, ui             # noqa: E402
+from tests.test_linux import CARD, LEGION, Library, Made, stat          # noqa: E402
+
+faults, opened, clock = [], [], [5000.0]
+progs = {}
+NAMES = dict(enumerate(("firefox", "steam", "kwin_wayland", "a-very-long-program-name-that-nobody-shortened", "Web Content"), 800))
+for pid, name in NAMES.items():
+    progs["/proc/%d/stat" % pid], progs["/proc/%d/statm" % pid] = stat(pid, name, 0), "900000 %d 900 1 0 1 0" % (pid * 90)
+made = Made({**LEGION, **progs, CARD + "/power/control": "auto"})
+
+
+class Lib(Library):
+    def __getattr__(self, name):
+        w = 60 + 40 * math.sin(clock[0] / 23)
+        self.NUMBERS = {**Library.NUMBERS, "nvmlDeviceGetPowerUsage": int(w * 1000), "nvmlDeviceGetTemperature": int(55 + w / 6)}
+        return super().__getattr__(name)
+
+
+def readings(n, **changes):
+    """That many seconds of the made-up laptop, through the real sampler."""
+    out = []
+    made.files.update(changes)
+    with mock.patch("time.monotonic", lambda: clock[0]), mock.patch("time.time", lambda: 1.7e9 + clock[0]):
+        s = sampler.Sampler()
+        for _ in range(n + 1):
+            clock[0] += 1
+            t = int(clock[0])
+            if made.files:
+                made.files["/proc/stat"] = "cpu  %d 0 0 %d 0 0 0 0 0 0" % (t * 700, t * 900)
+                made.files.update({"/proc/%d/stat" % pid: stat(pid, name, (t - 4000) * (pid - 795) * 5) for pid, name in NAMES.items()})
+            x = s.read()
+            if x:
+                out.append((x, s.facts()))
+    return s, out
+
+
+def expect(true, what):
+    if not true:
+        faults.append(what)
+
+
+def create_text(view, *at, text="", **how):
+    i = tk.Canvas.create_text(view, *at, text=text, **how)
+    view.written.append((i, text))
+    return i
+
+
+def delete(view, *what):
+    view.written = []
+    tk.Canvas.delete(view, *what)
+
+
+def settle():
+    a.root.update()
+    a.root.update()
+
+
+def feed(s, ss):
+    a.loop = mock.Mock(sampler=s)
+    for x, facts in ss:
+        a._sink(x, facts)
+    a.shared = None
+    a.tick()
+    settle()
+
+
+def say():
+    return "\n".join(t for view in (a.head, a.body) for _, t in view.written)
+
+
+def check(*where):
+    """No text may run over another or out of the window, and nothing may speak of what isn't there on Linux."""
+    for view in (a.head, a.body):
+        found, wide = sorted(((view.bbox(i), t) for i, t in view.written if t), key=lambda x: x[0][1]), view.winfo_width()
+        expect(found, (*where, "nothing drawn"))
+        for i, (p, s) in enumerate(found):
+            for word in ("Windows", "G-Helper", "This is my game", "None,", "not running", "Something went wrong"):
+                expect(word not in s, (*where, "speaks of " + word, s))
+            expect(p[0] >= 0 and p[2] <= wide, (*where, "leaves the window", s))
+            for q, r in found[i + 1:]:
+                if q[1] >= p[3] - 3 * SCALE:
+                    break
+                expect(min(p[2], q[2]) - max(p[0], q[0]) <= 1, (*where, "touch", s, r))
+
+
+def every_page(state, widths):
+    for w in widths:
+        a.root.geometry("%dx%d" % (a.px(w), a.px(700)))
+        settle()
+        for page in PAGES:
+            a.show(page)
+            settle()
+            expect(abs(a.body.winfo_width() / a.scale - w) < 3, ("not as wide as asked", w, a.body.winfo_width()))
+            check(state, page, w)
+
+
+def click_everything(state):
+    for page in PAGES:
+        for view in (a.head, a.body):
+            a.show(page)
+            settle()
+            for key in [x[4] for x in view.hits]:
+                a.show(page)
+                settle()
+                spot = next((x for x in view.hits if x[4] == key), None)
+                if spot is None:
+                    continue
+                x, y = (spot[0] + spot[2]) / 2, (spot[1] + spot[3]) / 2
+                if view is a.body:
+                    view.yview_moveto(max(0, y - 100) / float(view.cget("scrollregion").split()[3]))
+                    settle()
+                for what in ("<Motion>", "<Button-1>"):
+                    view.event_generate(what, x=int(x), y=int(y - view.canvasy(0)))
+                    settle()
+                check(state, page, "clicked", key)
+
+
+ui.View.create_text, ui.View.delete = create_text, delete
+folder = os.path.join(tempfile.mkdtemp(), "not there yet")
+home = tempfile.mkdtemp()
+os.environ["XDG_CONFIG_HOME"] = home
+PAGES = [p for p, _ in ui.PAGES]
+lock = desktop.OnlyOne(home)
+expect(lock.first(), "the first window isn't the first")
+copied = []
+with mock.patch.object(linux, "files", made), mock.patch.object(linux.C, "CDLL", mock.Mock(side_effect=lambda name: Lib())) as load:
+    awake, first = readings(310)
+    asleep, second = readings(3, **{CARD + "/power/runtime_status": "suspended"})
+with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_path", opened.append):
+    a = ui.App(folder, start=False, lock=lock)
+    a.root.report_callback_exception = lambda *e: (faults.append(repr(e[1])), a._fault(*e))
+    a.root.clipboard_clear, a.root.clipboard_append = copied.clear, copied.append
+    settle()
+    expect(abs(a.scale - SCALE) < 0.02, ("scale", a.scale))
+    line = a.font(14).metrics("linespace") / a.scale
+    expect(15 <= line <= 24, ("text isn't as large as it should be", line))        # with the scale counted twice, it's far more
+    every_page("empty", (560, 1060))
+    feed(awake, first)
+    every_page("awake", (560, 640, 779, 780, 899, 900, 1060, 1600))
+    a.root.geometry("%dx%d" % (a.px(1060), a.px(700)))
+    settle()
+    click_everything("awake")
+    a.show("now")
+    settle()
+    expect("early version for Linux" in say() and "frame rate" in say(), "it doesn't say what is missing")
+    expect(copied and "CachyOS" in copied[0], "the report wasn't copied")
+    expect(opened and all(x.startswith(ui.HOME) for x in opened), ("opened", opened))
+    expect(a.body.find_withtag("all") and a.drawn[1] is not None, "no chart")
+
+    for key, want in (("<Tab>", True), ("<ISO_Left_Tab>", True)):       # the keyboard and the wheel, as the X server names them
+        a.focused = None
+        a.root.focus_force()
+        a.root.event_generate(key)
+        settle()
+        expect((a.focused is not None) == want, (key, a.focused))
+    a.show("hardware")
+    settle()
+    a.body.yview_moveto(0)
+    a.root.event_generate("<Button-5>")
+    settle()
+    down = a.body.canvasy(0)
+    a.root.event_generate("<Button-4>")
+    settle()
+    expect(down > 0 and a.body.canvasy(0) < down, ("the wheel", down, a.body.canvasy(0)))
+
+    feed(asleep, second)
+    every_page("asleep", (560, 1060))
+    a.show("now")
+    settle()
+    expect("Nothing uses the graphics card" in say(), "it doesn't say why the card shows nothing")
+
+    a.config.d["theme"] = "windows"
+    for back, colors in (("35,38,41", ui.look.DARK), ("239,240,241", ui.look.LIGHT)):       # the desktop's colours change while Headroom is open
+        made.files[home + "/kdeglobals"] = "[Colors:Window]\nBackgroundAlternate=1,2,3\nBackgroundNormal=%s\n" % back
+        a.dress()
+        expect(a.colors is colors, ("colours", back))
+
+    works, ui.ink.picture = ui.ink.picture, mock.Mock(side_effect=OSError)       # without Cairo
+    a.root.geometry("%dx%d" % (a.px(1000), a.px(700)))
+    settle()
+    check("without Cairo")
+    ui.ink.picture = works
+
+    expect(not desktop.OnlyOne(home).first(), "a second window could open")
+    a.root.withdraw()
+    settle()
+    a.tick()
+    expect(a.root.state() == "normal", "the first window doesn't come back when Headroom is started again")
+    for command in (("send", "headroom", "set x 1"), ("exec", "true")):         # nobody can run Tcl in here, and Tcl starts no program
+        try:
+            a.root.tk.call(*command)
+            faults.append((*command, "works"))
+        except tk.TclError as e:
+            expect("invalid command" in str(e), str(e))
+
+    made.files.clear()                                  # a PC on which hardly anything can be read
+    a.past.clear()
+    feed(*readings(3))
+    every_page("nothing", (560, 1060))
+    a.quit()
+expect(os.path.exists(os.path.join(folder, "config.json")), "the settings weren't kept")
+expect(not os.path.exists(os.path.join(folder, "sessions")), "records are kept, though there are none on Linux yet")
+shutil.rmtree(os.path.dirname(folder))
+shutil.rmtree(home)
+print("faults", len(faults), *faults[:12], sep="\n")
+sys.exit(bool(faults))

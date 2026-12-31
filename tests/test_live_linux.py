@@ -1,5 +1,5 @@
 """The readings on a real Linux, against Linux' own tools. Light: one busy core for a few seconds.
-What this PC or its tools lack is skipped. The frames need `kwin_wayland` and `Xwayland`: they run on a desktop of their own that nobody sees."""
+What this PC or its tools lack is skipped. The frames need `kwin_wayland` and `Xwayland`, the window needs `Xvfb`: both run on a screen of their own that nobody sees."""
 import json
 import os
 import re
@@ -10,12 +10,14 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LINUX = sys.platform.startswith("linux")
 if LINUX:
     from app import linux, probe, sampler
 QUIET = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+SCALES = "1", "1.25", "1.5", "2"
 SPIN = "import threading, time\nt = time.time()\ndef go():\n    while time.time() - t < %s: pass\ngo()"
 
 
@@ -147,6 +149,55 @@ class Live(unittest.TestCase):
         self.assertEqual(len([c for c in calls if c.startswith("execve")]), 1)          # no other program is started
         private = [c for c in opened if re.search(r'"/proc/\d+/(?!stat"|statm"|task"|task/\d+/stat")', c)]
         self.assertEqual(private, [])
+
+
+@unittest.skipUnless(LINUX and shutil.which("Xvfb"), "needs an X server without a screen")
+class Window(unittest.TestCase):
+    def hidden(self, *cmd, seconds=100, **env):
+        """Runs a program on an X server that has no screen, and returns (exit code, what it said)."""
+        r, w = os.pipe()
+        x = subprocess.Popen(["Xvfb", "-displayfd", str(w), "-screen", "0", "3840x2400x24", "-nolisten", "tcp", "-noreset"], pass_fds=[w], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.close(w)
+        try:
+            with os.fdopen(r) as f:
+                number = f.readline().strip()
+            env = {**{k: v for k, v in QUIET.items() if k not in ("WAYLAND_DISPLAY", "XAUTHORITY")}, "DISPLAY": ":" + number, "HEADROOM_HIDDEN": "1", **env}
+            p = subprocess.run(cmd, cwd=HERE, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=seconds)
+            return p.returncode, p.stdout
+        finally:
+            x.terminate()
+            x.wait()
+
+    def test_every_page(self):
+        with ThreadPoolExecutor(3) as pool:
+            for scale, (code, said) in zip(SCALES, pool.map(lambda s: self.hidden(sys.executable, "-W", "error", "-m", "tests.window_linux", s), SCALES)):
+                with self.subTest(scale):
+                    self.assertEqual(code, 0, said[-3000:])
+
+    def test_the_program_itself(self):
+        """As its user starts it, with this PC's own readings. What it writes, starts and connects to, as the kernel sees it."""
+        if not shutil.which("strace"):
+            self.skipTest("no strace")
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(d + "/run")
+            log, at = d + "/log", {"XDG_DATA_HOME": d + "/data", "XDG_RUNTIME_DIR": d + "/run", "HOME": d}
+            shutil.copytree(HERE, d + "/program", ignore=shutil.ignore_patterns(".git", "data", "__pycache__", "tests"))
+            os.chmod(d + "/program", 0o500)             # as if a package had put it there
+            code, said = self.hidden("timeout", "8", "strace", "-f", "-qq", "-s", "300", "-o", log, "-e", "trace=openat,open,creat,openat2,rename,renameat2,unlink,unlinkat,"
+                                     "mkdir,mkdirat,chmod,fchmod,truncate,ftruncate,socket,connect,bind,listen,ptrace,kill,process_vm_readv,execve",
+                                     sys.executable, d + "/program/headroom.pyw", **at)
+            os.chmod(d + "/program", 0o700)
+            with open(log) as f:
+                calls = [line.rstrip().split(None, 1)[1] for line in f if " " in line]
+            self.assertEqual((code, said), (124, ""))   # it was still open, and complained about nothing
+            self.assertFalse(os.path.exists(d + "/data/headroom/error.log"))
+        self.assertGreater(len(calls), 300)
+        wrote = {c.split('"')[1].replace(d, "~") for c in calls if re.search(r"O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|O_APPEND", c) and "/dev/" not in c}
+        self.assertLessEqual({p for p in wrote if not re.search(r"/\.?(cache/)?fontconfig/|/\.cache/", p)}, {"~/run/.headroom-one-window", "~/program/.write_test"})
+        # only to the X server, and Ubuntu's C library looks for a local program that remembers the names of users
+        self.assertEqual({c for c in calls if c.startswith("connect") and "/tmp/.X11-unix/X" not in c and "/nscd/socket" not in c}, set())
+        self.assertEqual({c for c in calls if re.match(r"(socket\((?!AF_UNIX)|bind|listen|ptrace|kill|process_vm)", c)}, set())
+        self.assertEqual({c.split('"')[1] for c in calls if c.startswith("execve")}, {sys.executable})                   # no other program is started, or even looked for
 
 
 # A game's part: a window that shows a certain number of frames per second, through the X server's Present extension as graphics drivers do it

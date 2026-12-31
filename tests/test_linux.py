@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from app import games, ghelper, linux, probe, sampler, sticks, vendors
+from app import desktop, games, ghelper, linux, probe, sampler, sticks, vendors
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SECRET = "PF0SECRET"
@@ -265,6 +265,115 @@ class Readings(unittest.TestCase):
             self.assertEqual(linux.display()[0], "card2-HDMI-A-1")
 
 
+class Driver(Library):
+    """NVIDIA's driver as its manual describes it: the card falls asleep some time after the last program has let go of it, and any use wakes it up."""
+
+    def __init__(self, made, load=0, others=0, falls=5):
+        self.made, self.load, self.others, self.falls = made, load, others, falls      # others: how many other programs have it open
+        self.mine, self.since, self.woken = 0, made.clock[0], 0
+
+    def __getattr__(self, name):
+        def call(*a):
+            if name == "nvmlShutdown":
+                self.mine, self.since = 0, self.made.clock[0]
+                return 0
+            self.woken += self.asleep()
+            self.mine, self.since = 1, self.made.clock[0]
+            r = Library.__getattr__(self, name)(*a)
+            if name == "nvmlDeviceGetUtilizationRates":
+                a[1][0] = self.load
+            return r
+        return call
+
+    def asleep(self):
+        return not self.mine and not self.others and self.made.clock[0] - self.since >= self.falls
+
+    def second(self):
+        self.made.clock[0] += 1
+        if self.mine or self.others:
+            self.since = self.made.clock[0]
+        self.made.files[CARD + "/power/runtime_status"] = "suspended" if self.asleep() else "active"
+
+
+class Sleep(unittest.TestCase):
+    """A window that stays open all day must not keep the graphics card awake."""
+
+    @contextlib.contextmanager
+    def card(self, changes=(), **how):
+        with on_linux({CARD + "/power/control": "auto", **dict(changes)}) as made:
+            driver = Driver(made, **how)
+            with mock.patch.object(linux.C, "CDLL", lambda name: driver):
+                yield driver, linux.Nvidia()
+
+    def seconds(self, driver, nv, n):
+        """What Headroom shows in each of these seconds: the load, or None while it leaves the card alone."""
+        out = []
+        for _ in range(n):
+            driver.second()
+            out.append(None if nv.rests() else nv.read().get("gpu"))
+        return out
+
+    def test_an_unused_card_falls_asleep_and_is_never_woken(self):
+        with self.card() as (driver, nv):
+            said = self.seconds(driver, nv, 3600)
+            self.assertEqual(said, [0] * 9 + [None] * 3591)
+            self.assertEqual((driver.asleep(), driver.woken, nv.ok, nv.name), (True, 0, False, "RTX 5070 Laptop GPU"))
+
+    def test_it_is_back_as_soon_as_a_game_uses_the_card(self):
+        with self.card() as (driver, nv):
+            self.seconds(driver, nv, 60)
+            driver.others, driver.load = 1, 90
+            self.assertEqual(self.seconds(driver, nv, 600), [90] * 600)
+            driver.others, driver.load = 0, 0                       # and the game closes again
+            said = self.seconds(driver, nv, 60)
+            self.assertEqual((said[0], said[-1], driver.asleep(), driver.woken), (0, None, True, 0))
+
+    def test_a_short_game_right_after_it_fell_asleep(self):
+        with self.card() as (driver, nv):
+            self.seconds(driver, nv, 20)
+            self.assertTrue(driver.asleep())
+            driver.others, driver.load = 1, 90
+            self.assertEqual(self.seconds(driver, nv, 20), [90] * 20)
+            driver.others, driver.load = 0, 0
+            self.assertEqual(self.seconds(driver, nv, 40)[12:], [None] * 28)        # and it may sleep again at once
+
+    def test_a_card_that_works_is_never_let_go(self):
+        with self.card(load=1) as (driver, nv):
+            self.assertEqual(self.seconds(driver, nv, 600), [1] * 600)
+
+    def test_a_card_that_another_program_keeps_awake(self):
+        with self.card(others=1) as (driver, nv):
+            said = self.seconds(driver, nv, 3600)
+        self.assertLess(said.count(None) / 3600, 0.1)               # seldom without a reading for nothing
+        self.assertGreater(said.count(None), 60)                    # but it's tried again: the other program may have gone
+
+    def test_a_card_that_can_not_sleep_is_not_let_go(self):
+        for changes in ({CARD + "/power/control": "on"}, {CARD + "/power/control": None}, {CARD + "/drm/card2/card2-HDMI-A-1/status": "connected"}):
+            with self.subTest(changes), self.card(changes) as (driver, nv):
+                self.assertEqual(self.seconds(driver, nv, 120), [0] * 120)
+
+    def test_asleep_from_the_start(self):
+        with self.card({CARD + "/power/runtime_status": "suspended"}) as (driver, nv):
+            driver.since = -1000
+            self.assertEqual((self.seconds(driver, nv, 60), driver.woken), ([None] * 60, 0))
+            driver.others, driver.load = 1, 50
+            self.assertEqual(self.seconds(driver, nv, 3), [50] * 3)
+
+    def test_the_whole_reading(self):
+        """Through the sampler, which looks for a lost card every 30 seconds: one that rests isn't lost."""
+        with self.card() as (driver, _):
+            s, said = sampler.Sampler(), []
+            for _ in range(200):
+                driver.second()
+                said.append(s.read() or {})
+            self.assertEqual((said[5]["gpu"], said[-1]["gpu"], said[-1]["asleep"], driver.woken, driver.asleep()), (0, None, True, 0, True))
+            self.assertEqual(s.facts()["gpu_name"], "RTX 5070 Laptop GPU")
+            driver.others, driver.load = 1, 90
+            driver.second()
+            x = s.read()
+            self.assertEqual((x["gpu"], x.get("asleep")), (90, None))
+
+
 class Report(unittest.TestCase):
     def report(self, changes=(), library=Library):
         with on_linux(changes) as made, mock.patch.object(linux.C, "CDLL", mock.Mock(side_effect=lambda name: library())) as load, \
@@ -329,6 +438,53 @@ class Report(unittest.TestCase):
         self.assertNotIn("None", said.replace("None (the laptop's power mode)", ""))
 
 
+class Desktop(unittest.TestCase):
+    """What the window asks of a Linux desktop. The window itself is in test_live_linux."""
+
+    def test_the_scale(self):
+        for said, want in (("Xft.antialias:\t1\nXft.dpi:\t144\nXft.rgba:\trgb", 1.5), ("Xft.dpi: 192.0", 2), ("Xft.dpi:\t72", 1), ("Xft.dpi:\t0", 1), ("", 1), ("*Xft.dpi.x: 144", 1)):
+            root = mock.Mock()
+            with self.subTest(said), mock.patch.object(desktop, "_resources", return_value=said):
+                self.assertEqual(desktop.scale(root), want)
+                self.assertEqual(root.tk.call.called, want != 1 or "72" in said)        # Tk must reckon with the same number as the font library
+
+    def test_dark_or_light(self):
+        kde = "[General]\nColorScheme=%s\n\n[Colors:View]\nBackgroundNormal=0,0,0\n\n[Colors:Window]\nBackgroundAlternate=9,9,9\nBackgroundNormal=%s\n"
+        env = {"XDG_CONFIG_HOME": "/c", "XDG_CONFIG_DIRS": "/etc/xdg/cachy:/etc/xdg"}
+        for files, want in (({"/c/kdeglobals": kde % ("CachyOSNord", "35,38,41")}, True), ({"/c/kdeglobals": kde % ("Dark", "239,240,241")}, False),
+                            ({"/c/kdeglobals": "[General]\nColorScheme=BreezeDark"}, True), ({"/etc/xdg/cachy/kdeglobals": "[General]\nColorScheme=BreezeDark"}, True),
+                            ({"/c/kdeglobals": "[General]\nColorScheme=BreezeLight", "/etc/xdg/kdeglobals": "[General]\nColorScheme=BreezeDark"}, False),
+                            ({"/c/kdeglobals": "[Colors:Window]\nForegroundNormal=1,1,1\n[Colors:Header]\nBackgroundNormal=0,0,0"}, False),
+                            ({"/c/gtk-3.0/settings.ini": "[Settings]\ngtk-application-prefer-dark-theme=true"}, True), ({}, False)):
+            with self.subTest(files), mock.patch.object(linux, "files", Made(files)), mock.patch.dict(os.environ, env):
+                self.assertIs(desktop.dark(), want)
+
+    def test_the_icon(self):
+        found = desktop.icons(os.path.join(HERE, "headroom.ico"))
+        self.assertEqual(len(found), 7)
+        self.assertTrue(all(x.startswith(b"\x89PNG") and x.endswith(b"IEND\xaeB`\x82") for x in found))
+        self.assertEqual(int.from_bytes(found[0][16:20], "big"), 256)               # the largest first
+        self.assertEqual(desktop.icons(os.path.join(HERE, "none.ico")), [])
+
+    def test_what_it_starts(self):
+        with open(desktop.__file__, encoding="utf-8") as f:
+            code = f.read()
+        self.assertEqual(re.findall(r"Popen\((\[[^\]]*\])", code), ['["xdg-open", path]'])
+        for word in ("os.system", "shell=", "socket", "urllib", "http"):
+            self.assertNotIn(word, code)
+
+    @unittest.skipIf(os.name == "nt", "Windows has no fcntl")
+    def test_one_window(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b = desktop.OnlyOne(d), desktop.OnlyOne(d)
+            self.assertEqual((a.first(), a.called(), b.first(), a.called(), a.called()), (True, False, False, True, False))
+            a.file.close()                              # as when it ends, however it ends
+            c = desktop.OnlyOne(d)
+            self.assertTrue(c.first())
+            c.file.close()
+            self.assertTrue(desktop.OnlyOne(d + "/none").first())                   # no such folder: better two windows than none
+
+
 class Portable(unittest.TestCase):
     """The shared code, in a Python from which everything is gone that only Windows has."""
     WITHOUT = ("import ctypes, os, platform, sys, runpy, subprocess, glob, json, gzip, threading, html, statistics\n"
@@ -343,23 +499,31 @@ class Portable(unittest.TestCase):
         return subprocess.run([sys.executable, "-W", "error", "-c", self.WITHOUT + then], capture_output=True, text=True, encoding="utf-8", timeout=60)
 
     def test_it_loads(self):
-        r = self.run_it("from app import compare, games, ghelper, look, probe, report, rules, sampler, session, since, sticks, vendors\n"
-                        "print(sampler.winapi.__name__, 'app.winapi' in sys.modules)")
-        self.assertEqual((r.stdout.strip(), r.stderr), ("app.linux False", ""))
+        r = self.run_it("from app import compare, desktop, games, ghelper, look, probe, report, rules, sampler, session, since, sticks, ui, vendors\n"
+                        "print(sampler.winapi.__name__, 'app.winapi' in sys.modules, 'app.ink' in sys.modules, *[p for p, _ in ui.PAGES])")
+        self.assertEqual((r.stdout.strip(), r.stderr), ("app.linux False False now programs hardware settings", ""))
 
     def test_the_command(self):
         go = "sys.argv = ['headroom.pyw'%s]\nrunpy.run_path(%r, run_name='__main__')" % ("%s", os.path.join(HERE, "headroom.pyw"))
         r = self.run_it(go % ", '--probe', '--json'")
         self.assertEqual(r.stderr, "")
         self.assertIn("linux", json.loads(r.stdout))
-        for more in ("", ", '--check'"):                        # these aren't ready, and say so
-            r = self.run_it(go % more)
-            self.assertEqual((r.returncode, r.stdout), (1, ""))
-            self.assertIn("only the hardware report works so far", r.stderr)
-            self.assertNotIn("Traceback", r.stderr)
-        r = self.run_it("os.geteuid = lambda: 0\n" + go % ", '--probe'")
-        self.assertIn("needs no root rights", r.stderr)
+        r = self.run_it(go % ", '--check'")                     # not ready, and says so
         self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("only the window and the hardware report work so far", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        for more in ("", ", '--probe'"):
+            r = self.run_it("os.geteuid = lambda: 0\n" + go % more)
+            self.assertIn("needs no root rights", r.stderr)
+            self.assertEqual((r.returncode, r.stdout), (1, ""))
+
+    def test_without_tk(self):
+        """Many Linux systems leave it out of Python. That must be said, not end in a list of errors."""
+        go = "sys.argv = ['headroom.pyw']\nrunpy.run_path(%r, run_name='__main__')" % os.path.join(HERE, "headroom.pyw")
+        r = self.run_it("sys.modules['tkinter'] = None\nfrom app import desktop\ndesktop.OnlyOne.first = lambda self: True\n" + go)
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("in the package tk", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
 
 
 if __name__ == "__main__":
