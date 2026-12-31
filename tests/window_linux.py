@@ -3,6 +3,7 @@
     python -m tests.window_linux 1.5            every page in every state and at many widths, on a screen with that scale, and a click on all there is to click
 """
 import ctypes as C
+import json
 import math
 import os
 import re
@@ -123,7 +124,7 @@ def check(*where):
         found, wide = sorted(((view.bbox(i), t) for i, t in view.written if t), key=lambda x: x[0][1]), view.winfo_width()
         expect(found, (*where, "nothing drawn"))
         for i, (p, s) in enumerate(found):
-            for word in ("Windows", "G-Helper", "This is my game", "None,", "not running", "Something went wrong"):
+            for word in ("Windows", "G-Helper", "None,", "not running", "Something went wrong"):
                 expect(word not in s, (*where, "speaks of " + word, s))
             expect(p[0] >= 0 and p[2] <= wide, (*where, "leaves the window", s))
             for q, r in found[i + 1:]:
@@ -141,6 +142,39 @@ def every_page(state, widths):
             settle()
             expect(abs(a.body.winfo_width() / a.scale - w) < 3, ("not as wide as asked", w, a.body.winfo_width()))
             check(state, page, w)
+
+
+def press(key):
+    x = next((x for x in a.body.hits if x[4] == key), None)
+    if not x:
+        return faults.append(("nothing to click", key, [x[4] for x in a.body.hits]))
+    for what in ("<Motion>", "<Button-1>"):
+        a.body.event_generate(what, x=int((x[0] + x[2]) / 2), y=int((x[1] + x[3]) / 2 - a.body.canvasy(0)))
+        settle()
+
+
+def point(name):
+    """Moves the pointer onto a program's row, and says which button is there then."""
+    x = next((x for x in a.body.hits if x[4] == "app " + name), None)
+    if not x:
+        return faults.append(("no such program", name))
+    a.body.event_generate("<Motion>", x=int(x[0] + 5), y=int((x[1] + x[3]) / 2 - a.body.canvasy(0)))
+    settle()
+    return next((t for _, t in a.body.written if t.startswith(("This is", "Click again"))), None)
+
+
+def said():
+    """The user's corrections, on the disk as well."""
+    with open(os.path.join(folder, "config.json"), encoding="utf-8") as f:
+        d = json.load(f)
+    expect(all(d[k] == a.config.d[k] for k in ("always", "never")), ("a correction wasn't saved", d, a.config.d))
+    return d["always"], d["never"]
+
+
+def forget_all():
+    a.config.d["always"], a.config.d["never"], a.sure = [], [], None
+    a.config.save()
+    a.tracker.set_discard(None)
 
 
 def click_everything(state):
@@ -196,13 +230,37 @@ with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_p
     a.root.geometry("%dx%d" % (a.px(1060), a.px(700)))
     settle()
     click_everything("awake")
-    a.show("now")
+    a.show("programs")
     settle()
-    expect("Early version for Linux" in say() and "start your game from Steam" in say(), "it doesn't say how it goes on")
+    can = {n: point(n) for n in ("firefox", "steam", "Web Content", "kwin_wayland", "Linux kernel")}
+    expect([n for n in can if can[n] == "This is my game"] == ["firefox", "Web Content"], ("what can be chosen", can))         # with Steam, all that it starts would be one game
+    a.config.d["always"] = ["known%02d" % n for n in range(9)] + ["a-very-long-pro"]
+    a.config.d["never"] = [TITLE.lower(), "x", "gamethread", "soundpad", "y"]
+    every_page("corrected", (560, 779, 780, 1060, 1360, 1600))
+    a.show("programs")
+    settle()
+    expect("3 more in Settings" in say(), ("corrections are left out without a word", say()))
+    forget_all()
+    a.root.geometry("%dx%d" % (a.px(1060), a.px(700)))
+    settle()
+
+    expect("Early version for Linux" in say(), "it doesn't say that it's an early version")
+    expect("“This is my game” if Headroom missed it" in say(), ("the page doesn't say how to choose a game", say()))
+    point("firefox")
+    press("pick firefox")
+    expect(said() == (["firefox"], []) and a.page == "now" and a.loop.sampler.finder.said == (frozenset(), {"firefox"}, "firefox"), ("the click chose nothing", said()))
     a.show("settings")
     settle()
-    expect("knows only games that are started from Steam." in say() and "no reports" not in say(), "it doesn't say what is missing")
-    expect(os.path.join(folder, "sessions") in say() and "Your corrections" not in say(), ("the settings don't say where the reports are", say()))
+    expect("Your corrections" in say() and "is a game" in say() and "firefox" in say(), ("the correction isn't in the settings", say()))
+    press("forget firefox")
+    expect(said() == ([], []) and a.loop.sampler.finder.said == (frozenset(), frozenset(), None), ("the correction isn't forgotten", said()))
+    a.show("now")
+    settle()
+    expect("start your game. Headroom finds games from Steam by itself" in say(), "it doesn't say how it goes on")
+    a.show("settings")
+    settle()
+    expect("finds only games from Steam by itself" in say() and "no reports" not in say(), "it doesn't say what is missing")
+    expect(os.path.join(folder, "sessions") in say() and "If you choose another game or correct Headroom under Programs" in say(), ("the settings don't say where the reports are", say()))
     expect(any("CachyOS" in x for x in copied) and os.path.join(folder, "sessions") in copied, ("the report or the path wasn't copied", copied))
     expect(any(x.startswith(ui.HOME) for x in opened) and all(x.startswith((ui.HOME, folder)) for x in opened), ("opened", opened))
     a.show("reports")
@@ -238,6 +296,7 @@ with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_p
     a.root.geometry("%dx%d" % (a.px(1060), a.px(700)))
     settle()
     click_everything("game")
+    forget_all()
     a.root.geometry("%dx%d" % (a.px(1340), a.px(700)))              # the most room for names: from 1360 on, there is a column beside them
     a.show("programs")
     settle()
@@ -247,13 +306,21 @@ with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_p
     expect("Linux kernel" in rows and "with its drivers" in rows, ("the kernel's own work isn't named", rows))
     expect("firefox" in rows, ("another program is missing", rows))
     expect("wineserver" not in rows, ("the game's own programs aren't counted with it", rows))
+    expect(point(TITLE) == "This is not a game", ("the game can't be denied", say()))
+    press("pick " + TITLE)                              # there's more than a minute in its record, so one click only asks
+    expect(said() == ([], []) and "Click again: this deletes the" in say(), ("one click denies the game", said(), say()))
+    press("pick " + TITLE)
+    expect(said() == ([], [TITLE.lower()]) and a.tracker.discard == 9100, ("two clicks don't deny the game", said()))
+    a.loop.sampler.finder.denied = {"gamethread": TITLE.lower()}        # as the finder has it a second later
+    a.choose("GameThread")
+    expect(said() == ([], []) and a.tracker.discard is None and a.loop.sampler.finder.said[2] == TITLE.lower(), ("the game doesn't come back", said()))
     a.root.geometry("%dx%d" % (a.px(1060), a.px(700)))
     feed(asleep, second)                                # it closes: its report is there, and the page with it comes to the front
     expect(a.page == "reports" and "report is ready" in say() and TITLE[:20] in say(), ("no report after the game", a.page, say()))
     every_page("asleep", (560, 1060))
     a.show("now")
     settle()
-    expect("start your game from Steam" in say() and TITLE[:20] not in say(), "the game is still there after it closed")
+    expect("start your game." in say() and TITLE[:20] not in say(), "the game is still there after it closed")
     expect("Nothing uses the graphics card" in say(), "it doesn't say why the card shows nothing")
 
     a.show("now")
@@ -270,13 +337,6 @@ with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_p
     del opened[:], fails[:]
     newest, first = (s["report"] for s in a.rows)
 
-    def press(key):
-        x = next((x for x in a.body.hits if x[4] == key), None)
-        if not x:
-            return faults.append(("nothing to click", key, [x[4] for x in a.body.hits]))
-        for what in ("<Motion>", "<Button-1>"):
-            a.body.event_generate(what, x=int((x[0] + x[2]) / 2), y=int((x[1] + x[3]) / 2 - a.body.canvasy(0)))
-            settle()
     a.show("reports")
     settle()
     press("open " + newest)

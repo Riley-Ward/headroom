@@ -1,5 +1,6 @@
 """The readings on a real Linux, against Linux' own tools. Light: one busy core for a few seconds.
 What this PC or its tools lack is skipped. The frames need `kwin_wayland` and `Xwayland`, the window needs `Xvfb`: both run on a screen of their own that nobody sees."""
+import gzip
 import json
 import os
 import re
@@ -507,6 +508,33 @@ class Records(unittest.TestCase):
                         page = f.read()
                     self.assertIn("as the X server counts them", page)
                     self.assertNotRegex(page, r"https?://(?!www\.w3\.org/2000/svg)")
+
+    def test_a_game_from_elsewhere(self):
+        """Something other than Steam has started it. It counts once the user has said that it's a game."""
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(d + "/run")
+            shutil.copytree(HERE, d + "/program", ignore=shutil.ignore_patterns(".git", "data", "__pycache__", "tests"))
+            data = d + "/data/headroom"
+            for name, text in (("TestGame.x86_64", "#!%s\n%s" % (sys.executable, GAME)), ("lutris-wrapper", '#!/bin/sh\n"$@"\nexit\n')):
+                with open(d + "/" + name, "w") as f:
+                    f.write(text)
+                os.chmod(d + "/" + name, 0o700)
+            play = " ".join(map(shlex.quote, ["setsid", d + "/lutris-wrapper", d + "/TestGame.x86_64", "40", "60", "alone", "large"]))
+            sit = " ".join(map(shlex.quote, [sys.executable, "-c", SITTING, d + "/program/headroom.pyw"]))
+            script = """%(play)s > %(d)s/game.log 2>&1 & game=$!; trap 'kill -9 -- -$game 2>/dev/null' EXIT; sleep 2
+                sit() { %(sit)s & it=$!; sleep $1; kill -TERM $it; wait $it; echo "$? /" $(ls %(data)s/sessions 2>/dev/null | wc -l); }
+                sit 10; echo '{"always": ["testgame.x86_64"]}' > %(data)s/config.json; sit 15""" % {"play": play, "sit": sit, "d": d, "data": data}
+            code, said = Window().hidden("bash", "-c", script, HOME=d, XDG_DATA_HOME=d + "/data", XDG_RUNTIME_DIR=d + "/run")
+            self.assertEqual(said.split("\n")[:-1], ["0 / 0", "0 / 3"], said)
+            self.assertFalse(os.path.exists(data + "/error.log"))
+            name = next(x for x in os.listdir(data + "/sessions") if x.endswith(".json"))
+            with open(data + "/sessions/" + name) as f:
+                s = json.load(f)
+            self.assertEqual((s["game"], s["exe"], "steam" in s), ("TestGame.x86_64", "TestGame.x86_64", False))
+            self.assertTrue(8 <= s["seconds"] <= 16, s["seconds"])
+            with gzip.open(data + "/sessions/" + name.replace(".json", ".jsonl.gz"), "rt", encoding="utf-8") as f:
+                rates = [x["game"]["fps"] for x in map(json.loads, f) if x.get("game") and "head" not in x]
+            self.assertTrue(all(38 <= x <= 42 for x in rates[-8:]), rates)       # it's too short a game for a usual frame rate in its summary
 
 
 @unittest.skipUnless(KDE, "needs KDE's desktop and Xwayland")

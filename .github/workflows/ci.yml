@@ -70,7 +70,7 @@ jobs:
           if ($null -eq $read -or $read -lt $used - 15) { throw "Headroom reads too little: $read% instead of at least $used%" }
 
   linux:
-    # An early version: it knows only games that are started from Steam. These machines are virtual: they have no graphics card, battery, or heat sensors.
+    # An early version: it finds only games from Steam by itself. These machines are virtual: they have no graphics card, battery, or heat sensors.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

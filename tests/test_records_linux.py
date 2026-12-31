@@ -119,6 +119,13 @@ class Reports(Folder):
             page = self.play(day, game={"exe": "main", "name": "main", "steam": number})
             self.assertEqual(self.rows(page)[0] is not None, there, number)
 
+    def test_games_from_elsewhere(self):
+        """They have no number, so a name that many games share says nothing of last time."""
+        for day, name, there in ((1, "Overwatch", False), (2, "Overwatch", True), (3, "GameThread", False), (4, "GameThread", False)):
+            page = self.play(day, game={"exe": name + ".exe", "name": name, "steam": None})
+            self.assertEqual(self.rows(page)[0] is not None, there, (day, name))
+            self.assertIsNone(FOREIGN.search(visible(page)), name)
+
     def test_what_was_set_differently(self):
         self.play(1, facts=on(dynamic_boost=False, gpu_driver="610.1"))
         say, rows = self.rows(self.play(2, facts=on(dynamic_boost=True, gpu_driver="610.1")))

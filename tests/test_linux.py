@@ -389,7 +389,7 @@ class Steam(unittest.TestCase):
 
     def test_the_game_closes(self):
         found, f = self.finds(steam_game(5, "X", PROTON + [(9100, "Game.exe", 9005, 3000)]))
-        self.assertEqual((self.finds(steam_game(5, "X", PROTON), 1, f)[0], f.family), (None, set()))
+        self.assertEqual((self.finds(steam_game(5, "X", PROTON), 1, f)[0], f.family, f.number), (None, set(), None))
         self.assertIsNone(self.finds({}, 1, f)[0])
         self.assertEqual(self.finds(steam_game(7, "Next", [(9500, "next", 9400, 3000)], reaper=9400), 1, f)[0], (9500, "Next"))
 
@@ -416,6 +416,143 @@ class Steam(unittest.TestCase):
             files = {**steam_game(5, "X", game), at + "appmanifest_5.acf": None, "%s/%s/steamapps/appmanifest_5.acf" % (home, root): '"name"\t"Here"'}
             self.assertEqual(self.finds(files)[0][1], "Here")
 
+    def runs(self, *programs, more=None):
+        """The files of programs from elsewhere: (pid, name, parent, megabytes)."""
+        out = dict(more or {})
+        for pid, name, parent, mb in programs:
+            out["/proc/%d/stat" % pid] = stat(pid, name, 0, parent=parent, pages=mb * 10 ** 6 // linux.PAGE)
+            out["/proc/%d/statm" % pid] = "9 %d 0" % (mb * 10 ** 6 // linux.PAGE)
+        return out
+
+    def follow(self, f, files, seconds, start, front=0):
+        """The pids that the finder follows, second by second, with this program in front."""
+        out = []
+        with on_linux(files) as made:
+            for t in range(seconds):
+                p = f.find(linux.processes(), {}, {}, front, False, start + t)
+                out.append(p and p.pid)
+        self.asked = made.asked
+        return out
+
+    def test_a_game_from_elsewhere(self):
+        """Only once the user has said so, and then with what starts it and Wine's own programs."""
+        files = self.runs((800, "lutris", 1, 200), (810, "lutris-wrapper:", 800, 20), (811, "bash", 810, 2), (820, "Overwatch.exe", 811, 5000), (821, "helper.exe", 820, 30),
+                          (830, "wineserver", 1, 40), (831, "services.exe", 1, 10), (900, "browser", 1, 900))
+        self.assertEqual(self.follow(steam.Finder(), files, 60, 0), [None] * 60)
+        f = steam.Finder((), ("overwatch",))
+        self.assertEqual(self.follow(f, files, 3, 0), [820] * 3)
+        self.assertFalse([p for p in self.asked if re.match(r"/proc/\d+/(?!stat$|statm$)", p)])         # nobody's command line
+        self.assertEqual((f.title(linux.Proc(820, "Overwatch.exe", 0, 0, 0, 0, None)), f.number), ("Overwatch", None))
+        self.assertEqual(f.family, {810, 811, 820, 821, 830, 831})              # without the launcher and the browser
+        self.assertFalse(f.running())
+        self.assertEqual(self.follow(f, self.runs((800, "lutris", 1, 200)), 1, 3), [None])
+        self.assertEqual((f.family, f.name, f.number), (set(), "", None))
+
+    def test_a_small_game_that_was_just_chosen(self):
+        files = self.runs((820, "celeste", 1, 30))
+        f = steam.Finder()
+        f.configure((), ("celeste",), "celeste")
+        self.assertEqual(self.follow(f, files, 2, 0), [820] * 2)                # the user has said so: nothing to wait for
+        self.assertEqual(self.follow(steam.Finder((), ("celeste",)), files, 32, 0), [None] * 30 + [820] * 2)
+
+    def test_what_was_just_chosen_replaces_the_game(self):
+        both = self.runs((820, "Small.exe", 1, 300), more=steam_game(5, "X", [(9100, "Game.exe", 9000, 3000)]))
+        f = steam.Finder()
+        self.assertEqual(self.follow(f, both, 2, 0), [9100] * 2)
+        f.configure((), ("small",), "small")
+        self.assertEqual(self.follow(f, both, 3, 2, front=820), [820] * 3)
+        self.assertEqual(self.follow(f, both, 30, 5, front=9100), [820] * 8 + [9100] * 22)     # from now on it's a game like any other
+        f.configure((), ("small", "game"), "game")
+        self.assertEqual(self.follow(f, both, 2, 40), [9100] * 2)               # it was the game already
+        f = steam.Finder((), ("small",))
+        self.follow(f, both, 1, 0, front=820)
+        self.follow(f, both, 6, 1, front=9100)
+        f.configure((), ("small",), "small")
+        self.assertEqual(self.follow(f, both, 9, 7, front=9100), [820] * 9)     # a new choice, and a new wait: what was in front before doesn't count
+
+    def test_two_games_at_once(self):
+        """Whichever is in front for a while. What else is in front changes nothing."""
+        both = self.runs((820, "Small.exe", 1, 300), (900, "browser", 1, 900), more=steam_game(5, "X", [(9100, "Game.exe", 9000, 3000)]))
+        f = steam.Finder((), ("small",))
+        self.assertEqual(self.follow(f, both, 1, 0, front=820), [820])
+        self.assertEqual(self.follow(f, both, 60, 1, front=900), [820] * 60)
+        self.assertEqual(self.follow(f, both, 5, 61, front=9100), [820] * 5)    # only for a moment
+        self.assertEqual(self.follow(f, both, 5, 66, front=820), [820] * 5)
+        self.assertEqual(self.follow(f, both, 10, 71, front=9100), [820] * 8 + [9100] * 2)
+        self.assertEqual(self.follow(f, both, 20, 81), [9100] * 20)
+        f = steam.Finder((), ("small",))
+        self.follow(f, both, 1, 0, front=820)
+        self.assertEqual(self.follow(f, both, 10, 1), [820] * 8 + [9100] * 2)   # nobody tells what's in front: the much larger one
+
+    def test_two_games_from_elsewhere(self):
+        both = self.runs((820, "One.exe", 1, 3000), (840, "Two.exe", 1, 3000), (850, "Two.exe", 1, 2000))
+        f = steam.Finder((), ("one", "two"))
+        self.assertEqual(self.follow(f, both, 1, 0, front=820), [820])
+        self.assertEqual(self.follow(f, both, 30, 1, front=820), [820] * 30)
+        self.assertEqual(self.follow(f, both, 10, 31, front=840), [820] * 8 + [840] * 2)
+        self.assertEqual(self.follow(f, both, 10, 41, front=850), [840] * 8 + [850] * 2)        # the same program, started twice
+        self.assertEqual(f.family, {850})
+
+    def test_not_everything_that_runs_is_the_game(self):
+        """Where the system's first program is a shell, as in a container, all others are below it."""
+        f = steam.Finder((), ("game",))
+        self.assertEqual(self.follow(f, self.runs((1, "bash", 0, 5), (820, "game", 1, 3000), (900, "browser", 1, 900)), 1, 0), [820])
+        self.assertEqual(f.family, {820})
+
+    def test_a_steam_game_that_is_none(self):
+        """It goes by the name from Steam's library: another game's program may have the same name."""
+        files = steam_game(5, "Soundpad", PROTON + [(9100, "GameThread", 9005, 3000)])
+        f = steam.Finder(("soundpad",))
+        self.assertEqual(self.follow(f, files, 40, 0), [None] * 40)
+        self.assertFalse(f.running())
+        self.assertEqual(f.denied, {"gamethread": "soundpad"})
+        self.assertEqual(self.finds(steam_game(7, "Another", [(9100, "GameThread", 9000, 3000)]), 1, steam.Finder(("soundpad",)))[0], (9100, "Another"))
+        f.configure((), (), "soundpad")                 # it is one after all
+        self.assertEqual((self.follow(f, files, 1, 40), f.denied), ([9100], {}))
+        f = steam.Finder(("soundpad",))
+        both = {**files, **steam_game(7, "Larger", [(9500, "Larger.exe", 9400, 9000)], reaper=9400)}
+        self.assertEqual(self.follow(f, both, 2, 0), [9500] * 2)
+        f.configure((), (), "soundpad")
+        self.assertEqual(self.follow(f, both, 2, 2), [9100] * 2)                # at once, although another game is open
+        self.assertEqual(self.follow(steam.Finder(("gamethread",)), files, 1, 0), [9100])       # that was another game, from elsewhere
+        f = steam.Finder(("soundpad",), ("gamethread",))
+        self.assertEqual(self.follow(f, files, 40, 0), [None] * 40)             # the game's name counts more than its program's
+        unnamed = steam_game(5, "X", [(9100, "Tool.exe", 9000, 3000)])
+        del unnamed[os.path.expanduser("~") + "/.local/share/Steam/steamapps/appmanifest_5.acf"]
+        self.assertEqual(self.follow(steam.Finder(("tool",)), unnamed, 40, 0), [None] * 40)
+
+    def test_a_steam_game_whose_program_looks_like_none(self):
+        for number, name in ((5, "MyLauncher.exe"), (250820, "vrmonitor")):
+            with self.subTest(name):
+                files = steam_game(number, "X", PROTON + [(9100, name, 9005, 3000)])
+                self.assertEqual(self.follow(steam.Finder(), files, 40, 0), [None] * 40)
+                self.assertEqual(self.finds(files, 1, steam.Finder((), (steam.word(name),)))[0], (9100, "X"))
+        both = steam_game(5, "X", [(9100, "Movie.exe", 9000, 4000), (9200, "Game.exe", 9000, 500)])
+        self.assertEqual(self.finds(both, 1, steam.Finder((), ("game",)))[0], (9200, "X"))      # the user knows better than the size
+
+    def test_a_game_that_never_comes(self):
+        """What Steam has started long ago isn't starting any more, and what's busy then counts as "before the game" again."""
+        f = steam.Finder()
+        for t, starting in ((0, True), (119, True), (121, False)):
+            self.follow(f, steam_game(5, "X", PROTON), 1, t)
+            self.assertEqual(f.running(), starting, t)
+        f, files = steam.Finder(), steam_game(5, "X", PROTON + [(9100, "Game.exe", 9005, 3000)])
+        self.follow(f, files, 300, 0)
+        self.follow(f, steam_game(5, "X", PROTON), 1, 300)
+        self.assertTrue(f.running())                    # it's just closing: what's busy now is still the game's
+        self.follow(f, steam_game(5, "X", PROTON), 1, 450)
+        self.assertFalse(f.running())
+
+    def test_programs_that_start_each_other_in_a_circle(self):
+        files = self.runs((820, "game", 821, 3000), (821, "bash", 820, 5))      # a number that was used again
+        self.assertEqual(self.follow(steam.Finder((), ("game",)), files, 1, 0), [820])
+
+    def test_what_can_be_chosen(self):
+        for name in ("GameThread", "Overwatch", "java", "browser", "MyLauncher"):
+            self.assertTrue(steam.choosable(name), name)
+        for name in ("python3", "bash", "reaper", "services", "wineserver", "Proton", "lutris-wrapper:"):       # as the window names them, without ".exe"
+            self.assertFalse(steam.choosable(name), name)
+
     def test_the_library_is_read_once(self):
         f, files = steam.Finder(), steam_game(5, "X", [(9100, "Game.exe", 9000, 3000)])
         with mock.patch.object(steam, "app_name", side_effect=steam.app_name) as name, mock.patch.object(steam, "app_id", side_effect=steam.app_id) as number:
@@ -438,6 +575,16 @@ class Steam(unittest.TestCase):
         self.assertEqual((g["name"], g["pid"], g["cpu"], g["thread"]), ("ELDEN RING", 9100, 3.0, .95))          # with its part of Wine
         self.assertAlmostEqual(g["ram"] / 1e6, 6000 + 4.1 + sum(mb for *_, mb in PROTON), delta=1)            # 4.1: the reaper
         self.assertEqual([a["name"] for a in said[-1]["apps"]], ["browser"])
+
+    def test_the_whole_reading_with_corrections(self):
+        """The sampler hands them on from the start."""
+        files = self.runs((820, "Overwatch.exe", 1, 5000), (830, "wineserver", 1, 40), (900, "browser", 1, 900), more=steam_game(5, "Soundpad", [(9100, "Soundpad.exe", 9000, 9000)]))
+        with on_linux(files) as made:
+            s = sampler.Sampler(("soundpad",), ("overwatch",))
+            for n in range(3):
+                made.clock[0] += 1
+                x = s.read()
+        self.assertEqual((x["game"]["name"], x["game"]["pid"], x["game"]["steam"]), ("Overwatch", 820, None))
 
 
 class Advice(unittest.TestCase):

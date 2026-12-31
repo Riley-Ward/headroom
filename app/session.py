@@ -308,7 +308,8 @@ def sessions(folder):
     return out
 
 
-GENERIC = {"game", "java", "javaw", "client", "launcher", "main", "app", "application", "player", "start", "nw"}      # names that say nothing of the game
+GENERIC = {"game", "java", "javaw", "client", "launcher", "main", "app", "application", "player", "start", "nw",
+           "gamethread", "main thread", "mainthread", "main_thread", "renderthread"}                # names that say nothing of the game
 
 
 def _passed_over(error):

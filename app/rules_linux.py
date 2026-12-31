@@ -34,10 +34,20 @@ def faster(facts):
         ", or press %s until it's on" % key if key else "")
 
 
-def _one_game(facts):
+def _elsewhere(ss):
+    """Was the game started by something other than Steam? If nothing tells, Steam is the best guess."""
+    return any(s.get("game") and s["game"].get("steam", "") is None for s in ss)
+
+
+PREFIX = "(Lutris calls this Command prefix, and Heroic Wrapper command)"               # as both name it in their settings
+
+
+def _one_game(ss, facts):
     """CachyOS brings a small program that does it for as long as a game runs."""
-    return " To use it only while a game runs, put game-performance %command% into the game's launch options in Steam." if (
-        facts.get("linux") or "").startswith("CachyOS") else ""
+    if not (facts.get("linux") or "").startswith("CachyOS"):
+        return ""
+    return " To use it only while a game runs, put %s." % (
+        "game-performance in front of the game's command " + PREFIX if _elsewhere(ss) else "game-performance %command% into the game's launch options in Steam")
 
 
 def faster_mode(ss, facts):
@@ -46,7 +56,7 @@ def faster_mode(ss, facts):
     if not how or not vals(ss, "batt") or sum(vals(ss, "batt_w")) <= -3 * len(vals(ss, "batt_w")):
         return ""
     now = facts.get("power_mode")
-    return " %s can also hold the processor back, so %s." % ("The laptop's power mode (%s)" % now if now else "A quiet power mode", how) + _one_game(facts)
+    return " %s can also hold the processor back, so %s." % ("The laptop's power mode (%s)" % now if now else "A quiet power mode", how) + _one_game(ss, facts)
 
 
 def close_cpu(names):
@@ -65,7 +75,7 @@ def more_watts(ss, facts, lim):
     if service:                                         # Windows' driver does this by itself
         return said + " " * bool(said) + ("NVIDIA's Dynamic Boost can raise the limit%s (RTX 30 and newer), but its service isn't running. "
                                           "To start it for good: sudo systemctl enable --now nvidia-powerd" % (" too" if said else ""))
-    return said + _one_game(facts) if said else (
+    return said + _one_game(ss, facts) if said else (
         "The laptop is already in its fastest usual power mode (%s), so the laptop itself is holding the card at %.0f W. "
         "Heat, a busy processor or a weak charger can cause this." % (facts["power_mode"], lim))
 
@@ -73,13 +83,15 @@ def more_watts(ss, facts, lim):
 def words(code, detail, advice, ss, facts):
     """(detail, advice) for Linux. What isn't named here is the same on both systems."""
     n = lambda key, d=0: med(ss, key, d) or 0
-    steam = "In Steam, open the game's Properties and put %s into the launch options."
     if code == "boost_off":
         advice = ("A power-saving mode can switch boost off, so %s first." % faster(facts) if facts.get("power_mode") in SAVING else
                   "The BIOS or a program that saves power (such as TuneD, TLP or auto-cpufreq) may have switched it off. Look there for \"boost\" or \"turbo\".")
     elif code == "wrong_gpu":
         nvidia = facts.get("gpu_vendor") == 0x10DE
-        advice = steam % ("prime-run %command%" if nvidia else "DRI_PRIME=1 %command%")
+        first = "prime-run" if nvidia else "DRI_PRIME=1"
+        advice = ("In Steam, open the game's Properties and put %s %%command%% into the launch options." % first if not _elsewhere(ss) else
+                  "In the settings of the program that starts the game, put prime-run in front of the game's command %s." % PREFIX if nvidia else
+                  "In the settings of the program that starts the game, set the environment variable DRI_PRIME to 1.")
         if nvidia:
             advice += " On Arch and CachyOS, prime-run comes with the package nvidia-prime."
     elif code in ("cpu_heat", "cpu_slowed"):
@@ -89,7 +101,8 @@ def words(code, detail, advice, ss, facts):
     elif code == "cap":
         advice = advice.replace("in the game's settings, or in the NVIDIA app or Control Panel", "in the game's settings", 1).replace(
             "in the game's settings, or in AMD Software", "in the game's settings", 1).replace(
-            "; for a better picture", ", and look for a limit in MangoHud, Gamescope or the launch options in Steam, if you use them; for a better picture", 1)
+            "; for a better picture", ", and look for a limit in %s, if you use them; for a better picture" % (
+                "MangoHud or Gamescope" if _elsewhere(ss) else "MangoHud, Gamescope or the launch options in Steam"), 1)
         _, _, now, most = facts.get("refresh") or (0, 0, 0, 0)
         if most > now and "your screen's" in detail:    # the screen itself is the cap, and it can do more
             advice = advice.replace("Nothing is wrong. For more frames, raise", "Your screen can do %d Hz at this resolution, so choose that first (%s). If the frame rate doesn't "
@@ -118,5 +131,5 @@ def words(code, detail, advice, ss, facts):
         advice = "Drivers come with the system on Linux, so install its updates; try without USB devices you don't need."
     elif code == "power_mode":
         detail = "The laptop is set to save power (power mode: %s)." % facts.get("power_mode")
-        advice = "While you play, %s." % faster(facts) + _one_game(facts)
+        advice = "While you play, %s." % faster(facts) + _one_game(ss, facts)
     return detail, advice

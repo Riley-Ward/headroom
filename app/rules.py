@@ -914,7 +914,8 @@ def precheck(ss, facts):
             add("bad" if g >= 30 else "warn", "Graphics card already %.0f%% busy" % g,
                 ("Used by: %s." % apps if apps else "Which program it is can't be read on Linux yet." if linux else "No single app stands out.") +
                 (" It draws %.0f W." % draws if draws is not None else ""),
-                "Close %s, or pause video and animated wallpapers." % ("programs that draw a lot" if linux else "these"))
+                "If your game is already running, choose it under Programs. Else close programs that draw a lot, or pause video and animated wallpapers." if linux else
+                "Close these, or pause video and animated wallpapers.")
         else:
             add("ok", "Graphics card is free", "%.0f%% busy%s." % (g, ", %.0f W" % draws if draws is not None else ""))
         used, total = med(w, "vram", 0), med(w, "vram_total", 0)

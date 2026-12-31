@@ -71,7 +71,7 @@ class Sampler:
         self._find_card()
         if winapi.LINUX:
             from . import steam                         # nothing on Windows needs it
-            self.finder = steam.Finder()
+            self.finder = steam.Finder(never, always)
         else:
             self.finder = games.Finder(winapi.process_path, never, always)
         self.cores = os.cpu_count() or 1

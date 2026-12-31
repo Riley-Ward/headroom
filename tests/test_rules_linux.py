@@ -75,7 +75,7 @@ class Wording(unittest.TestCase):
 
     def test_a_busy_card_before_a_game(self):
         """Nobody tells which program it is, so nothing may sound as if Headroom had looked."""
-        for facts, detail, advice in ((on(), "Which program it is can't be read on Linux yet. It draws 40 W.", "Close programs that draw a lot, or pause video and animated wallpapers."),
+        for facts, detail, advice in ((on(), "Which program it is can't be read on Linux yet. It draws 40 W.", "If your game is already running, choose it under Programs. Else close programs that draw a lot, or pause video and animated wallpapers."),
                                       ({}, "No single app stands out. It draws 40 W.", "Close these, or pause video and animated wallpapers.")):
             x = next(i for i in rules.precheck(played(n=30, game=False, gpu=40, gpu_w=40.0, apps=[]), facts)["items"] if i["title"].startswith("Graphics card already"))
             self.assertEqual((x["detail"], x["advice"]), (detail, advice))
@@ -124,6 +124,27 @@ class Wording(unittest.TestCase):
         says = lambda mode: rules.explain("boost_off", ss, on(power_mode=mode))["advice"]
         self.assertRegex(says("Low power"), "^A power-saving mode can switch boost off, so choose Performance")
         self.assertIn("TuneD", says("Performance"))
+
+    def test_a_game_from_elsewhere(self):
+        """It has no launch options in Steam."""
+        facts, seen = on(), 0
+        for steam, there, gone in (("620", "Steam", "Lutris"), (None, "Lutris", "Steam")):
+            ss = [{"game": {"steam": steam, "fps": 60}, "batt": 80, "batt_w": 0}] * 5
+            for f in (dict(facts, gpu_vendor=0x10DE), dict(facts, gpu_vendor=0x1002)):
+                advice = rules_linux.words("wrong_gpu", "", "", ss, f)[1]
+                self.assertEqual("Steam" in advice, steam is not None, advice)
+                self.assertIn("prime-run" if f["gpu_vendor"] == 0x10DE else "DRI_PRIME", advice)
+            cachy = dict(facts, linux="CachyOS", power_mode="Balanced")
+            for advice in (rules_linux.faster_mode(ss, cachy), rules_linux.more_watts(ss, cachy, 60), rules_linux.words("power_mode", "", "", ss, cachy)[1]):
+                self.assertIn("game-performance", advice)
+                self.assertIn(there, advice)
+                self.assertNotIn(gone, advice)
+                seen += 1
+            cap = rules_linux.words("cap", "", "raise the cap; for a better picture, raise the graphics settings", ss, facts)[1]
+            self.assertEqual("launch options in Steam" in cap, steam is not None, cap)
+            self.assertIn("Gamescope", cap)
+        self.assertEqual(seen, 6)
+        self.assertIn("Steam", rules_linux.words("power_mode", "", "", [{"game": None}], dict(facts, linux="CachyOS", power_mode="Low power"))[1])
 
     def test_a_frame_cap(self):
         for maker in (0x10DE, 0x1002, 0x8086, None):

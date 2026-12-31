@@ -1,4 +1,4 @@
-"""Finds the running Steam game on Linux.
+"""Finds the running game on Linux: one from Steam by itself, and any other once the user has said which program it is.
 
 Steam starts each game through a small program of its own, `reaper SteamLaunch AppId=1245620 -- ...`, and everything that the
 game starts stays below it. So only that program's command line is read, and nothing of the game but what `linux.processes` tells.
@@ -15,8 +15,11 @@ TOOLS = {
     "sh", "bash", "env", "python3", "python", "proton", "umu-run", "gamescope", "gamescope-wl", "gamescopereaper", "gamemoderun", "mangohud", "mangoapp",
     "game-performanc", "wine", "wine64", "wine-preloader", "wine64-preloade", "wineserver", "wineserver64", "wineboot.exe", "winedevice.exe",
     "services.exe", "plugplay.exe", "svchost.exe", "explorer.exe", "rpcss.exe", "tabtip.exe", "conhost.exe", "start.exe", "cmd.exe", "winemenubuilde",
-    "xalia.exe", "steam.exe", "iscriptevaluato", "gameoverlayui", "steamwebhelper", "fossilize_repla",
+    "xalia.exe", "steam.exe", "iscriptevaluato", "gameoverlayui", "steamwebhelper", "fossilize_repla", "lutris-wrapper", "lutris-wrapper:", "legendary", "gogdl", "nile",
 }
+# What Wine runs for all Windows programs together. It's below Steam's `reaper` as well, but with other launchers it can be anywhere.
+WINE = {"wineserver", "wineserver64", "wineboot.exe", "winedevice.exe", "services.exe", "plugplay.exe", "svchost.exe", "explorer.exe", "rpcss.exe", "tabtip.exe",
+        "conhost.exe", "winemenubuilde", "xalia.exe"}
 NOT_GAMES = {"250820"}                                  # SteamVR
 LETTERS = 15                                            # of a program's name; the kernel tells no more
 KNOWN = TOOLS | {x[:LETTERS] for n in games.NOT_GAMES for x in (n, n + ".exe")}
@@ -60,20 +63,35 @@ def app_name(number):
     return ""
 
 
-class Finder:
-    """As games.Finder: picks the game out of the running programs, and stays with it."""
-    REAL = 100e6                                        # bytes; what uses less is still starting, or a small game after SMALL seconds
-    SMALL, HOLD = 30, 8                                 # seconds; HOLD: before a much larger program below the same `reaper` takes over, as after a launcher
+def choosable(name):
+    """Can the user say that this program is a game? With one that starts others, everything it ever starts would be the game."""
+    return not {name.lower(), name.lower() + ".exe"} & TOOLS
 
-    def __init__(self):
-        self.apps = {}                                  # (pid, created) of a `reaper`: [number, name or None if it wasn't looked up]
+
+def word(name):
+    """A program's or a game's name, as the user's corrections have it."""
+    return games.stem(name).lower()
+
+
+class Finder:
+    """As games.Finder: picks the game out of the running programs, and stays with it until it closes or another one has been in front for a while."""
+    REAL = 100e6                                        # bytes; what uses less is still starting, or a small game after SMALL seconds
+    SMALL, HOLD = 30, 8                                 # seconds; HOLD: before another program takes over, as after a launcher
+    STARTS = 120                                        # seconds in which a program from Steam may still become a game
+
+    def __init__(self, never=(), always=()):
+        self.apps = {}                                  # (pid, created) of a `reaper`: [number, name, when it was last new or the game]
         self.since = {}                                 # (pid, created) of what may be a game: when it was first seen
-        self.current = self.larger = None               # (pid, created) of the game; (that of a larger program, since when)
+        self.current = self.larger = self.rival = None  # (pid, created) of the game; (that of a larger program, since when); (what should be the game, since when)
         self.family, self.name = set(), ""              # the game's processes, with all that it has started
         self.number = None                              # Steam's own for the game: unlike the program's name, it's always the same
+        self.starting, self.denied = False, {}          # denied: {a running program: what the user has said is no game, and it belongs to}
+        self.done = None
+        self.configure(never, always)
 
     def configure(self, never, always, wanted=None):
-        """Corrections by the user aren't there on Linux yet."""
+        """The user's corrections, and what was just chosen. The window's thread calls this, so it's a single step."""
+        self.said = frozenset(map(word, never)), frozenset(map(word, always)), wanted and word(wanted)
 
     def end(self, p):
         self.current, self.family = None, set()
@@ -85,51 +103,116 @@ class Finder:
         return self.name or games.stem(p.name)
 
     def running(self):
-        """Has Steam started a game, whether or not it has got as far as being recognized?"""
-        return any(number and number not in NOT_GAMES for number, _ in self.apps.values())
+        """Has Steam started a game that isn't recognized yet, or one that is just closing?"""
+        return self.starting
 
-    def find(self, procs, load, vram, fg_pid, fg_covers, now, memory=None):
-        """The game's Proc, or None. Which program is in front, and what each one uses of the graphics card, isn't known here."""
+    def _games(self, procs, never, always, now):
+        """[(which one, {pid: program that may be the game}, {pid: all that belongs to it}, Steam's number, its name)]"""
         key = lambda p: (p.pid, p.created)
         reapers = {key(p): p for p in procs.values() if p.name == "reaper"}
-        self.apps = {k: self.apps.get(k) or [app_id(p.pid), None] for k, p in reapers.items()}
-        below = {}
-        if any(number for number, _ in self.apps.values()):
+        self.apps = {k: self.apps.get(k) or [app_id(p.pid), None, now] for k, p in reapers.items()}
+        chosen = [p for p in procs.values() if word(p.name) in always] if always else []
+        below, out, steams, denied, self.starting = {}, [], set(), {}, False
+        if chosen or any(app[0] for app in self.apps.values()):
             for p in procs.values():
                 below.setdefault(p.parent, []).append(p)
-        found, since = [], {}                           # (the game's program, its reaper, everything below that)
-        for k, p in reapers.items():
-            if not self.apps[k][0] or self.apps[k][0] in NOT_GAMES:
-                continue
+
+        def tree(p):
             family, more = {p.pid: p}, [p]
             while more:
                 new = [q for q in below.get(more.pop().pid, ()) if q.pid not in family]
                 family.update((q.pid, q) for q in new)
                 more += new
-            for q in family.values():
-                if beside(q.name):
-                    continue
+            return family
+
+        for k, p in reapers.items():
+            app = self.apps[k]
+            if not app[0]:
+                continue
+            if app[1] is None:
+                app[1] = app_name(app[0])
+            family, game = tree(p), app[0] not in NOT_GAMES
+            steams.update(family)
+            may = {q.pid: q for q in family.values() if game and not beside(q.name)}
+            names = [word(app[1])] if app[1] else [word(q.name) for q in may.values()]
+            no = next((n for n in names if n in never), None)
+            if no:
+                denied.update((word(q.name), no) for q in family.values() if q.name.lower() not in TOOLS)
+                continue
+            self.starting = self.starting or game and now - app[2] < self.STARTS
+            may.update((q.pid, q) for q in family.values() if word(q.name) in always)
+            out.append((k, may, family, app[0], app[1]))
+        self.denied = denied
+
+        seen = set(steams)
+        for p in sorted(chosen, key=lambda p: -p.private):
+            if p.pid in seen:
+                continue
+            top, way = p, {p.pid}                       # up through what only starts it, to have what runs beside it as well
+            while True:
+                q = procs.get(top.parent)
+                if not q or q.pid < 2 or q.pid in way or q.name != p.name and q.name.lower() not in TOOLS:
+                    break
+                top = q
+                way.add(q.pid)
+            family = {pid: q for pid, q in tree(top).items() if pid not in seen}
+            family.update((q.pid, q) for q in procs.values() if q.name.lower() in WINE and q.pid not in seen)
+            seen.update(family)
+            out.append((key(top), {q.pid: q for q in family.values() if word(q.name) in always}, family, None, ""))
+        return out
+
+    def find(self, procs, load, vram, fg_pid, fg_covers, now, memory=None):
+        """The game's Proc, or None. What each program uses of the graphics card isn't known here, and which one is in front (`fg_pid`) not always."""
+        key, said = lambda p: (p.pid, p.created), self.said
+        never, always, wanted = said
+        if said is self.done:
+            wanted = None                               # it was found; from now on it's a game like any other
+        found, since = [], {}
+        for which, may, family, number, name in self._games(procs, never, always, now):
+            asked = bool(wanted) and (wanted == word(name) or any(word(q.name) == wanted for q in may.values()))
+            ready = []
+            for q in may.values():
                 since[key(q)] = self.since.get(key(q), now)
-                if q.private >= self.REAL or now - since[key(q)] >= self.SMALL or key(q) == self.current:
-                    found.append((q, k, family))
+                if asked or q.private >= self.REAL or now - since[key(q)] >= self.SMALL or key(q) == self.current:
+                    ready.append(q)
+            if ready:
+                found.append((which, ready, family, number, name, asked))
         self.since = since
         if not found:
-            self.current = self.larger = None
-            self.family, self.name = set(), ""
+            self.current = self.larger = self.rival = None
+            self.family, self.name, self.number = set(), "", None
             return None
-        best = max(found, key=lambda x: x[0].private)
-        kept = next((x for x in found if key(x[0]) == self.current), None)
-        if kept and best[0].private < 2 * kept[0].private:
-            best = kept
-        if not kept or best is kept:
+
+        # Which game: the one just chosen, else the one so far, until another has been in front instead for a while
+        size = lambda g: max(q.private for q in g[1])
+        kept = next((g for g in found if any(key(q) == self.current for q in g[1])), None)
+        ahead = next((g for g in found if fg_pid in g[2]), None)
+        largest = max(found, key=size)
+        best = next((g for g in found if g[5]), None)
+        if best:
+            self.done, self.rival = said, None
+        elif not kept:
+            best, self.rival = ahead or largest, None
+        else:                                           # with nothing known to be in front, a much larger program counts as the next game
+            other = ahead or (largest if not fg_pid and size(largest) >= 2 * size(kept) else kept)
+            if not self.rival or self.rival[0] != other[0]:
+                self.rival = other[0], now
+            best = other if now - self.rival[1] >= self.HOLD else kept
+
+        # Which of its programs: a launcher makes way for the game that it has started
+        which, ready, self.family, self.number, self.name = best[0], best[1], set(best[2]), best[3], best[4]
+        rank = lambda q: (word(q.name) in always, q.private)                # the user's word counts more than the size
+        p, old = max(ready, key=rank), next((q for q in ready if key(q) == self.current), None)
+        if old and rank(p)[0] == rank(old)[0] and p.private < 2 * old.private:
+            p = old
+        if not old or p is old:
             self.larger = None
         else:
-            if not self.larger or self.larger[0] != key(best[0]):
-                self.larger = key(best[0]), now
+            if not self.larger or self.larger[0] != key(p):
+                self.larger = key(p), now
             if now - self.larger[1] < self.HOLD:
-                best = kept
-        p, k, family = best
-        if self.apps[k][1] is None:
-            self.apps[k][1] = app_name(self.apps[k][0])
-        self.current, self.family, (self.number, self.name) = key(p), set(family), self.apps[k]
+                p = old
+        if which in self.apps:
+            self.apps[which][2] = now
+        self.current = key(p)
         return p

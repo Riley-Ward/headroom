@@ -34,6 +34,7 @@ SPAN = 300              # seconds the chart shows
 MOST = 200              # reports in the list; all of them are in the folder
 COLUMNS = (("cpu", "Processor"), ("gpu", "Graphics card"), ("vram", "Video memory"), ("ram", "Memory"), ("io", "Reads and writes"))
 if winapi.LINUX:                                        # not everything is known of each program there
+    from . import steam
     COLUMNS = COLUMNS[0], COLUMNS[3]
 
 
@@ -913,7 +914,8 @@ class App:
         facts = v.get("facts") or {}
         checks = "load, heat, power and G-Helper" if facts.get("ghelper") else "load, heat and power"
         wait_msg = "Sample %d of 5 · checking %s." % (k["seconds"], checks) if k.get("seconds") else "This takes a few seconds."
-        start = "eave this window open (you can minimize it) and start your game%s." % (" from Steam" if winapi.LINUX else "")
+        start = "eave this window open (you can minimize it) and start your game.%s" % (
+            " Headroom finds games from Steam by itself; any other needs one click under Programs." if winapi.LINUX else "")
         subtitle = {"wait": wait_msg, "bad": "Then l" + start}.get(k["level"], "L" + start)
         if w >= 1320:
             rail_w, gap = m["rail"], m["gap"]
@@ -1316,8 +1318,10 @@ class App:
         side_rail = w >= 1360
         rail_w, gap = (m["rail"], m["gap"]) if side_rail else (0, 0)
         tw = w - rail_w - gap if side_rail else w
-        intro = (("Following %s and everything that it has started. " % self.fit(g["name"], 360, fs) if g else "") +
-                 "Click a heading to sort. What each program uses of the graphics card can't be read on Linux yet." if winapi.LINUX else
+        intro = ("Following %s and everything that belongs to it. Click a heading to sort. What each program uses of the graphics card "
+                 "can't be read on Linux yet." % self.fit(g["name"], 360, fs) if g and winapi.LINUX else
+                 "Click a heading to sort · point at a program and choose “This is my game” if Headroom missed it. "
+                 "Some games go by an odd name here, such as GameThread." if winapi.LINUX else
                  "Following %s. Click a heading to sort · everything else that runs is listed below it." % self.fit(g["name"], 360, fs) if g else
                  "Click a heading to sort · point at a program and choose “This is my game” if Headroom missed it.")
         ly = c.text(edge, y, intro, fs, "soft", width=tw) + (18 if fs >= 15 else 16)
@@ -1348,11 +1352,9 @@ class App:
         why_off = round((row_h - sm * 1.38) / 2)
         for name, values, game in rows + [(n, {k: use[k][n] for k in use}, False) for n in names]:
             act = None
-            if winapi.LINUX:                                    # nothing to correct there yet
-                pass
-            elif game:
+            if game:
                 act = "Click again: this deletes the %s recorded" % report.length(v["played"]) if self.sure else "This is not a game", self.deny
-            elif name.lower() not in rules.SYSTEM:
+            elif name.lower() not in rules.SYSTEM and (not winapi.LINUX or steam.choosable(name)):
                 act = "This is my game", lambda n=name: self.choose(n)
             hot = c.hit(edge, ly, edge + tw, ly + row_h, "app " + name, None, act and act[1])
             hot = hot or c.hot == "pick " + name or self.focused == "app " + name
@@ -1669,15 +1671,14 @@ class App:
             c.text(x + 13, ly, text, fs, "ink" if on else "soft")
             x += width + 30
         ly += fs + 38
-        if not winapi.LINUX:                            # nothing to correct there yet
-            ly = self.corrected(c, at, ly, lw, side_rail, section)
+        ly = self.corrected(c, at, ly, lw, side_rail, section)
         ly = self.kept(c, at, ly, lw, section)
         s = self.tracker.view["sample"]
         facts = self.tracker.view.get("facts") or {}
         sys_rows = self.system_rows(facts, s)
         about = "Headroom v%s only reads: it changes no setting, touches no game and sends nothing anywhere." % __version__ + (
             " It now uses %.1f%% of the processor itself." % (100 * s["own_cpu"] / s["cores"]) if s else "") + (
-            " This early version for Linux knows only games that are started from Steam." if winapi.LINUX else "")
+            " This early version for Linux finds only games from Steam by itself; any other has to be chosen once." if winapi.LINUX else "")
         if not side_rail:
             c.rule(edge, edge + lw, ly)
             ly = section(ly + 24, "About")
@@ -1724,7 +1725,8 @@ class App:
                 c.text(forget_x, ly, "Forget", fs, "soft")
             ly += fs + 20
         if not known:
-            ly = c.text(at, ly, "Headroom finds games by itself. If you correct it under Programs, that is kept here.", fs, "soft", width=min(680, edge + lw - at)) + 6
+            ly = c.text(at, ly, "Headroom finds games from Steam by itself. If you choose another game or correct Headroom under Programs, that is kept here." if winapi.LINUX else
+                        "Headroom finds games by itself. If you correct it under Programs, that is kept here.", fs, "soft", width=min(680, edge + lw - at)) + 6
             self.link(c, at, ly, "Go to Programs", lambda: self.show("programs"), size=fs, key="goto programs")
             ly += fs + 16
         return ly + 10
@@ -1822,12 +1824,15 @@ class App:
         elif g:
             self.sure = None
             self.tracker.set_discard(g["pid"])
-            self.oops = self.config.mark(g["exe"], False)
+            # on Linux, many games call themselves the same, so it's the name from Steam's library that counts
+            self.oops = self.config.mark(g["name"] if winapi.LINUX else g["exe"], False)
             self._tell_finder()
 
     def choose(self, name):
         self.tracker.set_discard(None)
-        said = self.config.mark(name, True)
+        denied = self.loop.sampler.finder.denied.get(name.lower()) if winapi.LINUX and self.loop and self.loop.sampler else None
+        name = denied or name                           # what belongs to a game from Steam brings that game back
+        said = self.config.mark(name, None if denied else True)
         self._tell_finder(name.lower())
         self.show("now")
         self.oops = said
