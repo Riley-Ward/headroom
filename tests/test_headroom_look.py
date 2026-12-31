@@ -40,7 +40,7 @@ RAPL, WMI = "/sys/class/powercap/intel-rapl:0", "/sys/class/firmware-attributes/
 LEGION = {
     "/etc/os-release": 'NAME="CachyOS Linux"\nPRETTY_NAME="CachyOS"\nID=cachyos',
     "/sys/class/dmi/id/sys_vendor": "LENOVO", "/sys/class/dmi/id/product_name": "82RB", "/sys/class/dmi/id/product_version": "Legion 5 15IAH7H",
-    "/sys/class/dmi/id/product_serial": None,
+    "/sys/class/dmi/id/product_serial": None, "/sys/module/nvidia/version": "620.85.02",
     "/proc/cpuinfo": "processor\t: 0\nmodel name\t: 12th Gen Intel(R) Core(TM) i7-12700H\nprocessor\t: 1\nmodel name\t: 12th Gen Intel(R) Core(TM) i7-12700H",
     CPU + "cpufreq/policy0/scaling_driver": "intel_pstate", CPU + "cpufreq/policy0/scaling_governor": "powersave",
     CPU + "cpufreq/policy0/energy_performance_preference": "balance_performance",
@@ -82,6 +82,12 @@ def text(rows):
 
 class Parts(unittest.TestCase):
     f = Made(LEGION)
+
+    def test_model_and_driver_are_told_even_if_the_card_sleeps(self):
+        said = text(look.system(self.f))
+        self.assertIn("Model: LENOVO / 82RB / Legion 5 15IAH7H", said)
+        self.assertIn("NVIDIA driver: 620.85.02", said)
+        self.assertIn("NVIDIA driver: not loaded", text(look.system(Made({}))))
 
     def test_processor(self):
         said = text(look.processor(self.f))

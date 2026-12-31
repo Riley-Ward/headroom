@@ -77,6 +77,7 @@ def system(f):
             ("Python", "%s, tkinter: %s" % (platform.python_version(), window)),
             ("C library", " ".join(platform.libc_ver())),
             ("Model", tidy(" / ".join(dict.fromkeys(x for x in dmi if x)), 160)),
+            ("NVIDIA driver", f.read("/sys/module/nvidia/version") or "not loaded"),       # known without asking the card, which may be asleep
             ("MangoHud", "installed" if f.there("/usr/bin/mangohud") else "not found")]
 
 
