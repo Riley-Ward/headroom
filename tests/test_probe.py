@@ -78,7 +78,7 @@ class Probe(unittest.TestCase):
         cards = [{"name": "AMD Radeon RX 7600S", "vendor": 0x1002, "vram": 8 * 2 ** 30, "soft": False, "luid": (0, 1)},
                  {"name": "SomeProgram Virtual Display", "vendor": 0x1AB8, "vram": 0, "soft": False, "luid": (0, 2)}]
         nv = mock.Mock(ok=True, source="adlx", has=frozenset(vendors._ADLX_METRICS) - {5})
-        running = mock.Mock(raw={}, prev=None, pdh=mock.Mock(c={"energy": 1}), nv=nv, sticks=([], None))
+        running = mock.Mock(raw={}, prev=None, pdh=mock.Mock(c={"energy": 1}), nv=nv, sticks=([], None), _off=lambda: False)
         f = dict(FACTS, gpu_source="adlx", display="SecretScreen", display_card="SecretScreen",
                  ghelper=[{"name": "SecretMode", "cpu_w": 55, "gpu_w": None, "boost": 1}])
         s = sample(0, mode="SecretMode", apps=[app("SecretApp", cpu=2.0)], g={"name": "SecretGame", "exe": "SecretGame.exe"})
@@ -97,14 +97,14 @@ class Probe(unittest.TestCase):
         facts = dict(FACTS, gpu_source="pdh", gpu_name=card["name"], gpu_vendor=card["vendor"])
         for now, said in (([card], "unnamed (0.0 GB, maker 0x1AB8)"), ([], "Game open")):       # also once it has gone
             with mock.patch.object(probe.winapi, "adapters", lambda: now):
-                d = probe.report(facts, sample(0), mock.Mock(raw={}, prev=None, nv=None, pdh=mock.Mock(c={}), sticks=([], None)))
+                d = probe.report(facts, sample(0), mock.Mock(raw={}, prev=None, nv=None, pdh=mock.Mock(c={}), sticks=([], None), _off=lambda: False))
             for x in (probe.text(probe.lines(d)), json.dumps(d)):
                 self.assertNotIn("SomeProgram", x)
             self.assertIn(said, probe.text(probe.lines(d)))
 
     def test_every_crashed_library_is_named(self):
         with mock.patch.object(probe.winapi.Nvidia, "broken", True), mock.patch.object(vendors.AmdGpu, "broken", True):
-            d = probe.details(mock.Mock(raw={}, prev=None, nv=None, pdh=mock.Mock(c={}), sticks=([], None)))
+            d = probe.details(mock.Mock(raw={}, prev=None, nv=None, pdh=mock.Mock(c={}), sticks=([], None), _off=lambda: False))
         self.assertEqual(d["gpu_library"]["crashed"], ["nvml", "adlx"])
 
     def test_every_amd_reading_has_a_name(self):
@@ -112,7 +112,7 @@ class Probe(unittest.TestCase):
 
     def test_what_is_unknown_leaves_no_loose_ends(self):
         with mock.patch.object(probe.winapi, "adapters", lambda: []):
-            said = probe.text(probe.lines(probe.report({"cpu_name": ""}, {"cores": 16}, mock.Mock(raw={}, prev=None, nv=None, pdh=mock.Mock(c={}), sticks=([], None)))))
+            said = probe.text(probe.lines(probe.report({"cpu_name": ""}, {"cores": 16}, mock.Mock(raw={}, prev=None, nv=None, pdh=mock.Mock(c={}), sticks=([], None), _off=lambda: False))))
         self.assertIn("  Processor: 16 threads\n", said)
         self.assertNotIn("0 adapters", said)
 
@@ -122,7 +122,7 @@ class Probe(unittest.TestCase):
         self.assertIn("Game open: no", said)
 
     def test_this_pcs_report_leaves_its_owner_out(self):
-        said = probe.text(probe.lines(probe.report({}, {}, mock.Mock(raw={}, prev=None, nv=None, pdh=mock.Mock(c={}), sticks=([], None)))))
+        said = probe.text(probe.lines(probe.report({}, {}, mock.Mock(raw={}, prev=None, nv=None, pdh=mock.Mock(c={}), sticks=([], None), _off=lambda: False))))
         for x in ("USERNAME", "COMPUTERNAME", "USERPROFILE"):
             if len(os.environ.get(x, "")) > 3:
                 self.assertNotIn(os.environ[x].lower(), said.lower())
@@ -177,6 +177,22 @@ class Probe(unittest.TestCase):
     def test_a_card_that_is_off_is_called_off(self):
         off = sample(0, eco=True, gpu=None, gpu_w=None, gpu_c=None, gpu_mhz=None, vram=None, vram_total=None)
         self.assertIn("switched off", dict(probe.capabilities(dict(FACTS, gpu_source=""), off))["GPU load"])
+        nv = mock.Mock(ok=True, source="adlx", has=frozenset(vendors._ADLX_METRICS))
+        running = mock.Mock(raw={}, prev={"held": {}}, nv=nv, pdh=mock.Mock(c={}), sticks=([], None), _off=lambda: True)
+        with mock.patch.object(probe.winapi, "adapters", lambda: []):
+            d = probe.report(dict(FACTS, gpu_source=""), off, running)
+        self.assertEqual(d["gpu_library"]["in_use"], "")
+        self.assertEqual(d["gpu_library"]["has"], [])
+
+    def test_no_fake_slowdown_timers_when_driver_reports_none(self):
+        nv = mock.Mock(ok=True, source="adlx", has=frozenset({4, 5, 7, 9, 10, 12}))
+        running = mock.Mock(raw={}, prev={"held": {}}, nv=nv, pdh=mock.Mock(c={}), sticks=([], None), _off=lambda: False)
+        s = sample(0, gpu=97.0, gpu_w=95.0, gpu_lim=None, gpu_c=78, gpu_target=None, gpu_mhz=2200)
+        with mock.patch.object(probe.winapi, "adapters", lambda: []):
+            d = probe.report(dict(FACTS, gpu_source="adlx", ghelper=None), s, running)
+        self.assertEqual(d["sensors"]["nvml_held_keys"], [])
+        self.assertEqual(d["nvml_field_check"]["fields_ok"], [])
+        self.assertNotIn("Slowdown timers", probe.text(probe.lines(d)))
 
     def test_a_resting_card_is_not_called_unreadable(self):
         caps = dict(probe.capabilities(FACTS, sample(0, asleep=True, gpu=0.0, gpu_w=None, gpu_c=None, gpu_mhz=None)))

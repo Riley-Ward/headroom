@@ -17,7 +17,7 @@ def capabilities(facts, sample):
     facts, sample = facts or {}, sample or {}
     out = []
     src = facts.get("gpu_source")
-    if src == "pdh":
+    if src == "pdh" and sample.get("gpu") is not None:
         out.append(("GPU load", "PDH (load & VRAM only)"))
     elif src == "adlx":
         out.append(("GPU load", "ADLX (AMD)"))
@@ -137,12 +137,13 @@ def details(s):
     """What Windows and the driver offer beyond the readings in use, from a running sampler. Asks the card nothing."""
     raw, held, nv = s.raw, (s.prev or {}).get("held") or {}, getattr(s, "nv", None)
     cards = winapi.adapters()
+    asked = nv and nv.ok and not s._off()
     return {
         "model": winapi.model(),
         "memory_sticks": _sticks(*s.sticks),
         "gpu_library": {
-            "in_use": (getattr(nv, "source", "nvml") if nv and nv.ok else ""),
-            "has": [vendors.ADLX_NAMES[n] for n in sorted(getattr(nv, "has", ()))] if nv and nv.ok else [],
+            "in_use": (getattr(nv, "source", "nvml") if asked else ""),
+            "has": [vendors.ADLX_NAMES[n] for n in sorted(getattr(nv, "has", ()))] if asked else [],
             "crashed": [getattr(c, "source", "nvml") for c in (winapi.Nvidia, vendors.AmdGpu, vendors.IntelGpu) if c.broken],
         },
         # a virtual screen counts as a card too, and its name would tell which program made it
@@ -164,7 +165,11 @@ def details(s):
 
 def report(facts, sample, running=None):
     """The whole hardware report: the same from --probe as from the page in the window."""
-    return dict(snapshot(facts, sample), **(details(running) if running else {}))
+    d = snapshot(facts, sample)
+    if running:
+        d.update(details(running))
+        d["sensors"]["nvml_held_keys"] = d["nvml_field_check"]["fields_ok"]        # a sample has all four, whether the driver told them or not
+    return d
 
 
 def lines(d):
@@ -216,7 +221,7 @@ def lines(d):
             ("Driver library", of(lib.get("in_use", ""), ", ".join(lib.get("has", ())), ": ") or ("none" if lib else "")),
             ("Crashed", ", ".join(lib.get("crashed", ()))),
             ("Missing sensors", ", ".join(k for k, v in d["sensors"].items() if v is False) or "none"),
-            ("Slowdown timers", ", ".join(held.get("fields_ok") or d["sensors"]["nvml_held_keys"])
+            ("Slowdown timers", ", ".join(d["sensors"]["nvml_held_keys"])
              + (" (heat and power say the same)" if held.get("swtherm_equals_power") else "")),
             ("Counters", ", ".join(pdh.get("counters_present", ()))),
             ("Energy meters", ", ".join(pdh.get("energy_instances", ())) or ("none" if pdh else "")),

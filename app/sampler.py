@@ -9,9 +9,10 @@ from . import games, ghelper, sticks, vendors, winapi
 GAP = 6.0                       # a longer pause (sleep, freeze) makes the differences meaningless
 STUCK = 30                      # seconds, both calm and busy, after which a sensor that never moved is no sensor
 DRAWS = ("3D", "Graphics", "Compute", "Cuda")           # engines a game needs; video has parts of its own
-# Intel exposes RAPL_Package0_PKG; AMD Windows Energy Meter providers typically use Package_0 / Package0.
-# Reject sub-domains (_PP0, _PP1, _DRAM, _CORE, _GFX) so power isn't double-counted.
+# Windows' power meters for the whole processor: RAPL_Package0_PKG, one for each package. Their parts (_PP0, _DRAM, _CORE) would count twice.
 PKG_ENERGY = re.compile(r"_PKG$|(?:^|_)PACKAGE(?:_?\d+)?$", re.I)
+# Many AMD laptops have these instead. They measure the same thing, so only the first one counts; the last leaves out the built-in graphics.
+AMD_ENERGY = ("current socket power", "socket power", "apu power", "cpu power")
 
 
 def _first(rows, default=None):
@@ -29,14 +30,17 @@ def _whose(name):
 
 def _plain(name):
     """A card's name without the marks that Windows writes and the driver's library may not."""
-    return " ".join(re.sub(r"\((tm|r)\)", " ", name.lower()).split())
+    return " ".join(re.sub(r"\((tm|r)\)|[™®]", " ", name.lower()).split())
 
 
 def _built_in(card):
-    """AMD's names for graphics inside a processor end in "Graphics" (Radeon 780M Graphics). Its cards' names don't,
-    but for the old Vega M. How much memory they have says little: a laptop can set 4 GB or more aside for them."""
+    """AMD's names for graphics inside a processor end in "Graphics" (Radeon 780M Graphics) or have a number of their own (610M to 890M,
+    8040S to 8060S). RX and Pro cards and the old Vega M are none, whatever the end of the name says.
+    How much memory they have says little: a laptop can set 4 GB or more aside for them."""
     name = _plain(card["name"])
-    return card["vendor"] == 0x1002 and name.endswith("graphics") and "vega m " not in name
+    if card["vendor"] != 0x1002 or "vega m " in name or re.search(r"\b(rx \d|pro (?:w|wx|v)\s?\d)", name):
+        return False
+    return name.endswith("graphics") or bool(re.search(r"\bradeon (?:[678]\d0m|80\d0s)\b", name))
 
 
 def _in_processor(card):
@@ -53,7 +57,7 @@ def _listed(alt, cards):
     mine = [a for a in cards if a["vendor"] == (0x1002 if alt.source == "adlx" else 0x8086)]
     kind, size = getattr(alt, "integrated", None), getattr(alt, "vram_total", None) or 0
     fits = [a for a in mine if kind is None or _built_in(a) == kind]            # a card is never the processor's graphics
-    short = lambda name: _plain(name).removesuffix(" graphics")
+    short = lambda name: _plain(name).removeprefix("amd ").removesuffix(" graphics")
     named = ([a for a in fits + mine if _plain(a["name"]) == _plain(alt.name)]
              or [a for a in fits if short(a["name"]) == short(alt.name)])
     sized = [a for a in fits if size and abs(a["vram"] - size) <= 0.1 * size]
@@ -95,9 +99,10 @@ class Sampler:
                    else vendors.IntelGpu(target_luid=picked["luid"]) if picked["vendor"] == 0x8086 else None)
             if alt and alt.ok:
                 # AMD's library picks by itself: Windows' counters must be about the same card, and a card
-                # that Windows no longer lists has been switched off
+                # that Windows no longer lists has been switched off. A card that Windows lists, but the library
+                # doesn't, is still the main one: the library must not talk of the processor's graphics instead
                 mine = _listed(alt, cards)
-                if mine:
+                if mine and (mine is picked or _built_in(picked) or not getattr(alt, "integrated", None)):
                     self.nv, picked, self.nv_luid = alt, mine, mine["luid"]
                 else:
                     alt.close()
@@ -370,7 +375,10 @@ class Sampler:
 
     @staticmethod
     def _cpu(d):
-        watts = [v / 1000 for n, v in d.get("energy", ()) if PKG_ENERGY.search(n)]
+        meters = {n.lower(): v for n, v in d.get("energy", ())}
+        watts = [v / 1000 for n, v in meters.items() if PKG_ENERGY.search(n)]
+        if not any(watts):
+            watts = [meters[n] / 1000 for n in AMD_ENERGY if meters.get(n)][:1]
         zones = [v / 10 - 273.15 for _, v in d.get("zone_temp", ()) if v > 2732]
         reasons = 0
         for _, v in d.get("zone_reason", ()):

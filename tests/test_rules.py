@@ -197,6 +197,21 @@ class Limiter(unittest.TestCase):
             ss = run(7, gpu=98, **calm) + run(1, 107, **light, **blip) + run(2, 108, **light, **calm)
             self.assertEqual(code(ss), "waiting", blip)
 
+    def test_dlss_only_for_nvidia(self):
+        say = lambda code, vendor: rules.explain(code, run(10), dict(FACTS, gpu_vendor=vendor))["advice"]
+        for code in ("gpu_full", "cpu_full", "cpu_thread"):
+            self.assertIn("DLSS", say(code, 0x10DE))
+            self.assertIn("DLSS", say(code, None))      # a game recorded by an older Headroom may not tell
+            for vendor in (0x1002, 0x8086):
+                self.assertNotIn("DLSS", say(code, vendor))
+                self.assertIn("FSR", say(code, vendor))
+
+    def test_the_processors_short_name(self):
+        for name, short in (("Intel(R) Core(TM) Ultra 9 285H", "Core Ultra 9 285H"), ("Intel(R) Core(TM) i7-10750H CPU @ 2.60GHz", "Core i7-10750H"),
+                            ("AMD Ryzen 9 8945HS w/ Radeon 780M Graphics", "Ryzen 9 8945HS"), ("AMD Ryzen 5 5600H with Radeon Graphics", "Ryzen 5 5600H"),
+                            ("AMD Ryzen AI 9 HX 370 w/ Radeon 890M", "Ryzen AI 9 HX 370"), ("AMD Ryzen 7 5800X 8-Core Processor", "Ryzen 7 5800X"), ("", "")):
+            self.assertEqual(rules.chip({"cpu_name": name}), short)
+
     def test_where_to_look_for_a_cap(self):
         advice = lambda vendor: rules.explain("cap", run(20, gpu=40, g=lambda i: {"fps": 60.0}), dict(FACTS, gpu_vendor=vendor))["advice"]
         self.assertIn("(in the game's settings, or in the NVIDIA app or Control Panel)", advice(0x10DE))

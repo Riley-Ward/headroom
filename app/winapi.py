@@ -8,6 +8,7 @@ import ctypes as C
 import ctypes.wintypes as W
 import os
 import struct
+import sys
 import uuid
 import winreg
 
@@ -604,6 +605,7 @@ def settings():
     return {
         "display": dev, "display_card": card, "refresh": refresh(dev),
         "power_mode": power_mode(),
+        "windows": 11 if sys.getwindowsversion().build >= 22000 else 10,        # the paths in Windows Settings differ
         "memory_integrity": reg(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\DeviceGuard"
                                 r"\Scenarios\HypervisorEnforcedCodeIntegrity", "Enabled", 0) == 1,
         "background_recording": reg(winreg.HKEY_CURRENT_USER,

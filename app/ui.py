@@ -199,7 +199,11 @@ class App:
         self.records = os.path.join(folder, "sessions")
         self.config = Config(os.path.join(folder, "config.json"))
         try:
-            C.windll.user32.SetProcessDpiAwarenessContext(C.c_void_p(-4))
+            if not C.windll.user32.SetProcessDpiAwarenessContext(C.c_void_p(-4)):
+                C.windll.user32.SetProcessDpiAwarenessContext(C.c_void_p(-3))       # the oldest versions of Windows 10 know only this one
+        except (AttributeError, OSError):
+            pass
+        try:
             C.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Headroom")
         except (AttributeError, OSError):
             pass
@@ -328,7 +332,9 @@ class App:
         ref = lambda c: int(c[5:7] + c[3:5] + c[1:3], 16)
         try:
             w = C.c_void_p(int(self.root.wm_frame(), 16))
-            for what, value in ((20, int(dark)), (35, ref(colors["ground"])), (36, ref(colors["ink"]))):
+            if dwmapi.DwmSetWindowAttribute(w, 20, C.byref(C.c_int(int(dark))), 4):
+                dwmapi.DwmSetWindowAttribute(w, 19, C.byref(C.c_int(int(dark))), 4)       # its number before version 2004 of Windows 10
+            for what, value in ((35, ref(colors["ground"])), (36, ref(colors["ink"]))):
                 dwmapi.DwmSetWindowAttribute(w, what, C.byref(C.c_int(value)), 4)
         except (OSError, ValueError):
             pass
@@ -633,7 +639,7 @@ class App:
                 g += " · up to %.0f W" % facts["gpu_max_w"]
             rows.append(("Graphics", g))
         if facts.get("cpu_name"):
-            chip = re.sub(r"\(R\)|\(TM\)|^Intel|^AMD| CPU.*", "", facts["cpu_name"]).strip()
+            chip = rules.chip(facts)
             cores = (sample or {}).get("cores") or facts.get("cores")
             rows.append(("Processor", "%s (%d threads)" % (chip, cores) if cores else chip))
         hz = facts.get("refresh")

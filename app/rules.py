@@ -162,6 +162,20 @@ def clock_at_limit(ss):
     return lim if lim and mhz and abs(mhz - lim) <= max(20, 0.015 * lim) else None
 
 
+def chip(facts):
+    """The processor's name without what only makes it longer. AMD's names also tell of the graphics inside."""
+    return re.sub(r"\(R\)|\(TM\)|[®™]|^Intel|^AMD| CPU.*| (w/|with) .*| \d+-Core Processor.*", "", facts.get("cpu_name") or "").strip()
+
+
+def _upscaling(facts):
+    """What the graphics chip can do: DLSS is only for NVIDIA's."""
+    return {0x1002: "FSR or XeSS", 0x8086: "XeSS or FSR"}.get(facts.get("gpu_vendor"), "DLSS, FSR or XeSS")
+
+
+def _more_frames(facts):
+    return {0x1002: "FSR", 0x8086: "XeSS or FSR"}.get(facts.get("gpu_vendor"), "DLSS or FSR") + " Frame Generation"
+
+
 def in_front(ss, most):
     """The unbroken stretch with the game in front that `ss` ends with, at most so many seconds of it."""
     out = []
@@ -560,6 +574,7 @@ def explain(code, ss, facts, base=None, now=None):
     """{code, level, title, detail, advice} in plain words, with the numbers of these samples."""
     base = base or {}
     ss = ss or []
+    ten = facts.get("windows") == 10                    # some names and paths are other ones than in Windows 11
     n = lambda key, game=False, d=0: med(ss, key, d, game) or 0
     has = lambda key: bool(vals(ss, key))               # what can't be read must not show as 0
     watts, lim, top = n("gpu_w"), n("gpu_lim"), facts.get("gpu_max_w") or 0
@@ -597,7 +612,7 @@ def explain(code, ss, facts, base=None, now=None):
             + (", or choose %s, where it is on." % better if better else "."))
     elif code == "wrong_gpu":
         detail = "The game is running on the processor's built-in graphics, not on the %s." % (facts.get("gpu_name") or "graphics card")
-        advice = "Windows Settings > System > Display > Graphics: add the game and pick High performance."
+        advice = "Windows Settings > System > Display > Graphics%s: add the game and pick High performance." % (" settings" if ten else "")
     elif code == "battery":
         now = [s for s in ss if not s["ac"]]            # not the seconds before the charger was unplugged
         both = med(now, "gpu_w"), med(now, "cpu_w")
@@ -644,7 +659,7 @@ def explain(code, ss, facts, base=None, now=None):
         if top and lim >= 0.9 * top and lim > base.get("gpu_lim", 0) - 10:
             title = "Graphics card running at full power"
             detail = "The graphics card is %.0f%% busy and %s the %.0f W this laptop allows. This is normal full-power operation." % (n("gpu"), uses, lim)
-            advice = "This is as fast as this laptop's card goes. For more frames, lower the graphics settings or use DLSS, FSR or XeSS."
+            advice = "This is as fast as this laptop's card goes. For more frames, lower the graphics settings or use %s." % _upscaling(facts)
         elif not lim:                                   # Intel's library says that power is the limit, but not always how much
             detail = "The graphics card is %.0f%% busy%s, and its power limit sets the speed." % (n("gpu"), " and uses %.0f W" % watts if watts else "")
             advice = "Choose the fastest performance mode in %s, with the original charger. Lower graphics settings also help." % (
@@ -667,17 +682,17 @@ def explain(code, ss, facts, base=None, now=None):
     elif code == "gpu_full":
         if facts.get("gpu_source") == "pdh" or not (has("gpu_w") or has("gpu_c")):
             detail = "The graphics card is %.0f%% busy. Power and heat can't be read on this graphics chip without admin drivers." % n("gpu")
-            advice = "For more frames, lower the graphics settings or use DLSS, FSR or XeSS. If speed feels low, check airflow and power mode."
+            advice = "For more frames, lower the graphics settings or use %s. If speed feels low, check airflow and power mode." % _upscaling(facts)
         elif not (has("gpu_w") and has("gpu_c") and has("gpu_mhz")):
             bits = [fmt % n(key) for key, fmt in (("gpu_mhz", "%.0f MHz"), ("gpu_w", "%.0f W"), ("gpu_c", "%.0f °C")) if has(key)]
             detail = "The graphics card is %.0f%% busy%s." % (n("gpu"), " (%s)" % ", ".join(bits) if bits else "")
-            advice = "For more frames, lower the graphics settings or use DLSS, FSR or XeSS. Some sensors aren't exposed on this graphics chip."
+            advice = "For more frames, lower the graphics settings or use %s. Some sensors aren't exposed on this graphics chip." % _upscaling(facts)
         elif facts.get("gpu_source") == "adlx":         # AMD's library names no reason, so none must not be claimed
             detail = "The graphics card is %.0f%% busy at %.0f MHz (%.0f W, %.0f °C). AMD's driver doesn't say whether power or heat holds it back." % (n("gpu"), n("gpu_mhz"), watts, n("gpu_c"))
-            advice = "For more frames, lower the graphics settings or use DLSS, FSR or XeSS. If speed feels low, check airflow and power mode."
+            advice = "For more frames, lower the graphics settings or use %s. If speed feels low, check airflow and power mode." % _upscaling(facts)
         else:
             detail = "The graphics card is %.0f%% busy at %.0f MHz and nothing is holding it back (%.0f W, %.0f °C)." % (n("gpu"), n("gpu_mhz"), watts, n("gpu_c"))
-            advice = "This is the healthy case. For more frames, lower the graphics settings or use DLSS, FSR or XeSS."
+            advice = "This is the healthy case. For more frames, lower the graphics settings or use %s." % _upscaling(facts)
     elif code == "bg_gpu":
         detail = "Other apps use the graphics card while you play: %s." % (listing(top_apps(ss, "gpu", 1), lambda v: "%.0f%%" % v) or "%.0f%% together" % others(ss, "gpu"))
         advice = "Close them, or pause videos and recording."
@@ -689,10 +704,10 @@ def explain(code, ss, facts, base=None, now=None):
         advice = _close_cpu(ss)
     elif code == "cpu_full":
         detail = "All processor cores are busy (%.0f%%), and the graphics card waits for them (%.0f%% busy)." % (n("cpu"), n("gpu"))
-        advice = "Lower settings that load the processor: crowds, view distance, physics, ray tracing. In-game DLSS or FSR Frame Generation can help, but adds a little input delay." + _faster_mode(ss, mode) + _second_stick(facts)
+        advice = "Lower settings that load the processor: crowds, view distance, physics, ray tracing. In-game %s can help, but adds a little input delay." % _more_frames(facts) + _faster_mode(ss, mode) + _second_stick(facts)
     elif code == "cpu_thread":
         detail = "The game relies mostly on one processor core (%.0f%%), so other cores can sit idle while the graphics card waits (%.0f%% busy). More cores would not help." % (100 * n("thread", True), n("gpu"))
-        advice = "Lower view distance, crowds, shadows, or physics. Lower resolution or texture quality won't help here. In-game DLSS or FSR Frame Generation can, but adds a little input delay." + _faster_mode(ss, mode) + _second_stick(facts)
+        advice = "Lower view distance, crowds, shadows, or physics. Lower resolution or texture quality won't help here. In-game %s can, but adds a little input delay." % _more_frames(facts) + _faster_mode(ss, mode) + _second_stick(facts)
         if not vals(ss, "fps", True):
             detail += " The frame rate can't be read here, and a frame cap can look the same."
         if boost_off(ss):
@@ -707,7 +722,7 @@ def explain(code, ss, facts, base=None, now=None):
         advice = "Use the laptop's original charger rather than USB-C."
     elif code == "refresh":
         detail = "The screen runs at %d Hz; at this resolution it can do %d Hz." % (hz[2], hz[3])
-        advice = "Windows Settings > System > Display > Advanced display: choose the higher rate."
+        advice = "Windows Settings > System > Display > Advanced display%s: choose the higher rate." % (" settings" if ten else "")
     elif code == "detour":
         via = next((s["game"]["via"] for s in reversed(ss) if s.get("game") and s["game"].get("via")), "")
         via = " ".join(re.sub(r"(?i)\((R|TM|\d+ ?GB)\)", "", via).split())
@@ -750,10 +765,12 @@ def explain(code, ss, facts, base=None, now=None):
         advice = "Pause downloads and updates while you play."
     elif code == "power_mode":
         detail = "Windows is set to save power."
-        advice = "Windows Settings > System > Power: choose Best performance while you play."
+        advice = "Windows Settings > System > Power: choose Best performance while you play." if not ten else (
+            "Click the battery in the taskbar and move the slider to Best performance while you play.")
         if ss and ss[-1]["saver"]:                      # stays on whatever the mode
-            detail = "Windows' energy saver is on."
-            advice = "Windows Settings > System > Power & battery: turn off Energy saver (Battery saver on older versions) while you play."
+            detail = "Windows' %s saver is on." % ("battery" if ten else "energy")
+            advice = "Windows Settings > System > Power & battery: turn off Energy saver (Battery saver on older versions) while you play." if not ten else (
+                "Windows Settings > System > Battery: turn off Battery saver while you play.")
         elif mode and mode["power_mode"] == "Best power efficiency":    # G-Helper would set it back
             advice = "G-Helper sets this with its mode %s. Choose %s there while you play." % (
                 mode["name"], other_modes(ss, facts, lambda m: m["power_mode"] != "Best power efficiency") or "another mode")
