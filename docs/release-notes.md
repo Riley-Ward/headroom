@@ -4,6 +4,8 @@ It takes around half a minute of play for Headroom to notice a cap like this, so
 
 Headroom's diagnosis also follows a sudden change within about three seconds now. Before this, it could keep saying that the graphics card was running at full power for a few seconds after its load had already dropped, or blame the processor while you were already in a menu. The same goes for the list of what else is in the way. When it finds a frame cap, it also tells you where to look for it (the game's settings, as well as the NVIDIA app, NVIDIA Control Panel, or AMD Software). On laptops that can switch the screen from one graphics chip to the other, a wrong frame rate could show up for a second right after the switch, which shouldn't happen anymore.
 
+There are also a few fixes for laptops that I can't test on myself. On many laptops with an AMD processor (CPU), Windows lists the processor's power under different names than it does with Intel, so Headroom likely couldn't show it; it knows those names now. It's also better at telling an AMD graphics card (GPU) apart from the graphics built into the processor, and it no longer suggests DLSS if you have an AMD or Intel graphics card, since DLSS only works on NVIDIA's. On Windows 10, the advice now points to where the settings are in that version. If you have a laptop with AMD or Windows 10, [sharing your hardware info](https://github.com/Riley-Ward/headroom#bugs-ideas-and-hardware-info) would help me find out whether all of this works.
+
 I also rewrote parts of the README and SECURITY.md in order to make them clearer.
 
 ## Installing it
