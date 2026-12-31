@@ -1,0 +1,117 @@
+"""What `rules` says differently on Linux. The findings are the same, but the settings that help have other names and places there.
+
+As in `rules`, these are pure functions over samples and facts, so all of it is tested on any system.
+"""
+FAST = "Performance", "Maximum power"                   # the laptop's power modes with nothing to gain above them
+KNOWN = {                                               # names have 15 letters at most
+    "linux kernel": "with its drivers", "kwin_wayland": "KDE drawing the desktop", "kwin_x11": "KDE drawing the desktop",
+    "plasmashell": "KDE's desktop", "gnome-shell": "GNOME's desktop", "xwayland": "windows of older programs", "xorg": "draws the desktop",
+    "baloo_file": "KDE indexing files for search", "baloo_file_extr": "KDE indexing files for search",
+    "localsearch-3": "GNOME indexing files for search", "tracker-miner-f": "GNOME indexing files for search",
+    "packagekitd": "installing updates", "pacman": "installing programs", "pamac-daemon": "installing programs",
+    "steamwebhelper": "Steam's window", "fossilize_repla": "Steam preparing shaders", "obs": "OBS recording or streaming",
+}
+SYSTEM = {"linux kernel", "kwin_wayland", "kwin_x11", "plasmashell", "gnome-shell", "xwayland", "xorg", "systemd", "pipewire", "wireplumber"}
+ENDS = {"baloo_file", "baloo_file_extr", "localsearch-3", "tracker-miner-f", "packagekitd", "pacman", "pamac-daemon", "fossilize_repla"}       # by themselves
+
+from .rules import SAVING, chip, gb, med, vals          # noqa: E402 (on Linux, that file wants the names above)
+
+
+def _where(facts, kde, gnome, other):
+    """The way to a setting on this desktop."""
+    desktop = (facts.get("desktop") or "").lower()
+    return kde if "kde" in desktop else gnome if "gnome" in desktop else other
+
+
+def faster(facts):
+    """How to choose the fastest power mode, as the middle of a sentence, or "" if it's on already."""
+    if facts.get("power_mode") in FAST:
+        return ""
+    key = facts.get("mode_key")
+    return "choose Performance %s%s" % (
+        _where(facts, "under the battery icon in the system tray", "in Settings > Power", "in your desktop's power settings"),
+        ", or press %s until it's on" % key if key else "")
+
+
+def _one_game(facts):
+    """CachyOS brings a small program that does it for as long as a game runs."""
+    return " To use it only while a game runs, put game-performance %command% into the game's launch options in Steam." if (
+        facts.get("linux") or "").startswith("CachyOS") else ""
+
+
+def faster_mode(ss, facts):
+    """For a processor that holds the game back; it follows other advice. A draining battery would only be empty sooner."""
+    how = faster(facts)
+    if not how or not vals(ss, "batt") or sum(vals(ss, "batt_w")) <= -3 * len(vals(ss, "batt_w")):
+        return ""
+    now = facts.get("power_mode")
+    return " %s can also hold the processor back, so %s." % ("The laptop's power mode (%s)" % now if now else "A quiet power mode", how) + _one_game(facts)
+
+
+def close_cpu(names):
+    """What to do about programs that keep the processor busy; the busiest one is first."""
+    if names and names[0] in ENDS:
+        return "This ends by itself: let it finish, or play later. Close the other apps you don't need."
+    if names and all(n in SYSTEM for n in names):
+        return "This is the system itself; restarting the PC often clears it."
+    return "Close the ones you don't need before you play."
+
+
+def more_watts(ss, facts, lim):
+    """How to give the graphics card more power."""
+    how, service = faster(facts), facts.get("gpu_vendor") == 0x10DE and facts.get("dynamic_boost") is False and vals(ss, "batt")
+    said = how and how[0].upper() + how[1:] + ", with the original charger."
+    if service:                                         # Windows' driver does this by itself
+        return said + " " * bool(said) + ("NVIDIA's Dynamic Boost can raise the limit%s (RTX 30 and newer), but its service isn't running. "
+                                          "To start it for good: sudo systemctl enable --now nvidia-powerd" % (" too" if said else ""))
+    return said + _one_game(facts) if said else (
+        "The laptop is already in its fastest usual power mode (%s), so the laptop itself is holding the card at %.0f W. "
+        "Heat, a busy processor or a weak charger can cause this." % (facts["power_mode"], lim))
+
+
+def words(code, detail, advice, ss, facts):
+    """(detail, advice) for Linux. What isn't named here is the same on both systems."""
+    n = lambda key, d=0: med(ss, key, d) or 0
+    steam = "In Steam, open the game's Properties and put %s into the launch options."
+    if code == "boost_off":
+        advice = ("A power-saving mode can switch boost off, so %s first." % faster(facts) if facts.get("power_mode") in SAVING else
+                  "The BIOS or a program that saves power (such as TuneD, TLP or auto-cpufreq) may have switched it off. Look there for \"boost\" or \"turbo\".")
+    elif code == "wrong_gpu":
+        nvidia = facts.get("gpu_vendor") == 0x10DE
+        advice = steam % ("prime-run %command%" if nvidia else "DRI_PRIME=1 %command%")
+        if nvidia:
+            advice += " On Arch and CachyOS, prime-run comes with the package nvidia-prime."
+    elif code in ("cpu_heat", "cpu_slowed"):
+        detail = detail.replace("Windows reports that it is slowing the processor", "Linux reports that the processor is slowed", 1)
+    elif code == "paging":
+        detail = "Only %s of memory is free, and Linux keeps bringing back memory that it had to push out, which causes stutter." % gb(n("ram_free"))
+    elif code == "cap":
+        advice = advice.replace("in the game's settings, or in the NVIDIA app or Control Panel", "in the game's settings", 1).replace(
+            "in the game's settings, or in AMD Software", "in the game's settings", 1).replace(
+            "; for a better picture", ", and look for a limit in MangoHud, Gamescope or the launch options in Steam, if you use them; for a better picture", 1)
+    elif code == "gpu_power" and not n("gpu_lim"):
+        how = faster(facts)
+        advice = (how[0].upper() + how[1:] + ", with the original charger. " if how else "") + "Lower graphics settings%s help." % (" also" if how else "")
+    elif code == "gpu_full":
+        detail = detail.replace(" without admin drivers", "", 1)
+    elif code == "bg_gpu":
+        advice = advice.replace("This is Windows drawing the desktop along with the game.", "This is the desktop, which is drawn along with the game.", 1)
+    elif code == "refresh":
+        advice = _where(facts, "System Settings > Display & Monitor", "Settings > Displays", "Your desktop's display settings") + ": choose the higher refresh rate."
+    elif code == "detour" and vals(ss, "batt"):
+        advice = ("See if the laptop's BIOS can connect the screen straight to the graphics card (often called discrete graphics or a MUX switch). "
+                  "This uses more battery, so switch back afterwards. An external screen may only need another port.")
+    elif code == "ram_low" and n("commit") >= 95:
+        detail = "Only %s of memory is free, and memory and swap together are %.0f%% full." % (gb(n("ram_free")), n("commit"))
+    elif code == "cpu_capped":
+        limit, rated = n("cpu_limit", 100), n("cpu_base")
+        detail = "Linux's settings let the %s run at no more than %.0f%% of its rated speed%s." % (
+            chip(facts) or "processor", limit, " (%.1f GHz)" % (rated / 1000) if rated else "")
+        how = faster(facts)
+        advice = how[0].upper() + how[1:] + "." if how else "A program that saves power (such as TuneD, TLP or auto-cpufreq) may have set this limit."
+    elif code == "dpc":
+        advice = "Drivers come with the system on Linux, so install its updates; try without USB devices you don't need."
+    elif code == "power_mode":
+        detail = "The laptop is set to save power (power mode: %s)." % facts.get("power_mode")
+        advice = "While you play, %s." % faster(facts) + _one_game(facts)
+    return detail, advice

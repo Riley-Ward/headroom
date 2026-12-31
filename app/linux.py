@@ -115,7 +115,7 @@ def processes(threads_of=None):
                 if len(f) > 12:
                     threads[int(t)] = (int(f[11]) + int(f[12])) * TICK
         # how much a program reads and writes isn't open to everyone, so it stays 0
-        out[pid] = Proc(pid, "System" if flags & _KERNEL else name, cpu * TICK, created, private, 0, threads if pid == threads_of else None, parent)
+        out[pid] = Proc(pid, "Linux kernel" if flags & _KERNEL else name, cpu * TICK, created, private, 0, threads if pid == threads_of else None, parent)
     return out
 
 
@@ -491,7 +491,14 @@ def settings():
     """Settings that matter to games. Slow-changing: read once in a while."""
     dev, card = display()
     return {"display": dev, "display_card": card, "refresh": refresh(dev), "power_mode": power_mode(), "linux": _which(),
+            "desktop": _tidy(os.environ.get("XDG_CURRENT_DESKTOP"), 40), "mode_key": "Fn+Q" if re.search(r"LENOVO.*\b(Legion|LOQ)\b", model(), re.I) else "",
+            "dynamic_boost": dynamic_boost(),
             "memory_integrity": False, "background_recording": False, "cpu_name": cpu_name(), "cores": os.cpu_count() or 1}
+
+
+def dynamic_boost():
+    """Is NVIDIA's service running that gives a laptop's card more power while the processor needs less?"""
+    return any(p.name == "nvidia-powerd" for p in processes().values())
 
 
 def details():
@@ -513,6 +520,7 @@ def details():
     return {k: v for k, v in (
         ("Desktop", _tidy(", ".join(filter(None, map(os.environ.get, ("XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE")))))),
         ("NVIDIA driver", said("/sys/module/nvidia/version")),
+        ("NVIDIA's Dynamic Boost service", files.there("/sys/module/nvidia") and ("running" if dynamic_boost() else "not running")),
         ("Cards", ", ".join(cards)),
         ("Clock driver", said(first + "scaling_driver", first + "scaling_governor", first + "energy_performance_preference")),
         ("Power modes", said("/sys/firmware/acpi/platform_profile_choices")),

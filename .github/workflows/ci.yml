@@ -82,7 +82,7 @@ jobs:
           python-version: "3.13"
 
       - name: Run unit tests
-        run: python -m unittest tests.test_linux tests.test_headroom_look tests.test_rules tests.test_since tests.test_compare tests.test_sticks
+        run: python -m unittest tests.test_linux tests.test_headroom_look tests.test_rules tests.test_rules_linux tests.test_since tests.test_compare tests.test_sticks
 
       - name: Try the hardware report
         run: python headroom.pyw --probe

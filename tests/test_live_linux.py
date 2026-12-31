@@ -63,8 +63,8 @@ class Live(unittest.TestCase):
     def test_every_program_is_seen(self):
         said = {int(pid): name for pid, name in re.findall(r"^\s*(\d+) (.*)$", out("ps", "-eo", "pid,comm", "--no-headers"), re.M)}
         mine = linux.processes()
-        both = [i for i in said if i in mine and mine[i].name != "System"]
-        self.assertGreaterEqual(len(both) + sum(p.name == "System" for p in mine.values()), 0.9 * len(said))
+        both = [i for i in said if i in mine and mine[i].name != "Linux kernel"]
+        self.assertGreaterEqual(len(both) + sum(p.name == "Linux kernel" for p in mine.values()), 0.9 * len(said))
         self.assertGreaterEqual(sum(mine[i].name == said[i].removesuffix(" <defunct>") for i in both), 0.95 * len(both))
 
     def test_memory(self):

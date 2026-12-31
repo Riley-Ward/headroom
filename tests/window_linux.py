@@ -41,6 +41,7 @@ progs = {}
 NAMES = dict(enumerate(("firefox", "steam", "kwin_wayland", "a-very-long-program-name-that-nobody-shortened", "Web Content"), 800))
 for pid, name in NAMES.items():
     progs["/proc/%d/stat" % pid], progs["/proc/%d/statm" % pid] = stat(pid, name, 0), "900000 %d 900 1 0 1 0" % (pid * 90)
+progs["/proc/2/stat"] = stat(2, "kworker/0:1", 0, flags=0x208040)
 made = Made({**LEGION, **progs, CARD + "/power/control": "auto"})
 
 
@@ -68,6 +69,7 @@ def readings(n, **changes):
             if made.files:
                 made.files["/proc/stat"] = "cpu  %d 0 0 %d 0 0 0 0 0 0" % (t * 700, t * 900)
                 made.files.update({"/proc/%d/stat" % pid: stat(pid, name, (t - 4000) * (pid - 795) * 5) for pid, name in NAMES.items()})
+                made.files["/proc/2/stat"] = stat(2, "kworker/0:1", (t - 4000) * 30, flags=0x208040)
             x = s.read()
             if x:
                 out.append((x, s.facts()))
@@ -219,6 +221,7 @@ with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_p
     rows = [t for _, t in a.body.written]
     expect(any(t.startswith(TITLE[:30]) for t in rows), ("the game has no row", rows))
     expect("the game" in rows, ("the game's row doesn't say so", rows))
+    expect("Linux kernel" in rows and "with its drivers" in rows, ("the kernel's own work isn't named", rows))
     expect("firefox" in rows, ("another program is missing", rows))
     expect("wineserver" not in rows, ("the game's own programs aren't counted with it", rows))
     a.root.geometry("%dx%d" % (a.px(1060), a.px(700)))

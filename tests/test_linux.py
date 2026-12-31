@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from app import desktop, games, ghelper, linux, probe, sampler, steam, sticks, vendors
+from app import desktop, games, ghelper, linux, probe, rules, sampler, steam, sticks, vendors
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SECRET = "PF0SECRET"
@@ -133,7 +133,7 @@ class Readings(unittest.TestCase):
         with on_linux():
             p = linux.processes(700)
         self.assertEqual((p[700].name, p[700].cpu100ns, p[700].private), ("odd (na) me", 1000 * linux.TICK, 30000 * linux.PAGE))
-        self.assertEqual((p[2].name, p[1].name, p[1].threads), ("System", "systemd", None))           # one of the kernel's own threads
+        self.assertEqual((p[2].name, p[1].name, p[1].threads), ("Linux kernel", "systemd", None))           # one of the kernel's own threads
         self.assertEqual(p[700].threads, {700: 600 * linux.TICK, 701: 400 * linux.TICK})
         self.assertEqual(p[0].cpu100ns, 8100 * linux.TICK)          # what ran nothing, for PCs with more than 64 threads
 
@@ -427,6 +427,42 @@ class Steam(unittest.TestCase):
         self.assertEqual((g["name"], g["pid"], g["cpu"], g["thread"]), ("ELDEN RING", 9100, 3.0, .95))          # with its part of Wine
         self.assertAlmostEqual(g["ram"] / 1e6, 6000 + 4.1 + sum(mb for *_, mb in PROTON), delta=1)            # 4.1: the reaper
         self.assertEqual([a["name"] for a in said[-1]["apps"]], ["browser"])
+
+
+class Advice(unittest.TestCase):
+    """What the advice needs to know of this PC (tests/test_rules_linux.py has the advice itself)."""
+
+    def test_the_key_for_the_power_mode(self):
+        dmi = "/sys/class/dmi/id/"
+        for vendor, version, key in (("LENOVO", "Legion 5 15XXX10", "Fn+Q"), ("LENOVO", "LOQ 15IRX9", "Fn+Q"), ("LENOVO", "ThinkPad X1 Carbon", ""), ("ASUSTeK", "Legion of Sun", ""), (None, None, "")):
+            with on_linux({dmi + "sys_vendor": vendor, dmi + "product_version": version, dmi + "product_family": version}):
+                self.assertEqual(linux.settings()["mode_key"], key, version)
+
+    def test_the_desktop(self):
+        for said in ("KDE", "ubuntu:GNOME", None):
+            with on_linux(), mock.patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": said or ""}):
+                self.assertEqual(linux.settings()["desktop"], said or "")
+
+    def test_nvidias_service(self):
+        with on_linux():
+            self.assertIs(linux.settings()["dynamic_boost"], False)
+        with on_linux({"/proc/900/stat": stat(900, "nvidia-powerd", 5)}):
+            self.assertIs(linux.settings()["dynamic_boost"], True)
+            made = linux.files.files
+            made["/sys/module/nvidia"] = ""
+            self.assertEqual(linux.details()["NVIDIA's Dynamic Boost service"], "running")
+            del made["/proc/900/stat"]
+            self.assertEqual(linux.details()["NVIDIA's Dynamic Boost service"], "not running")
+            del made["/sys/module/nvidia"], made["/sys/module/nvidia/version"]
+            self.assertNotIn("NVIDIA's Dynamic Boost service", linux.details())
+
+    def test_it_reaches_the_rules(self):
+        """From this PC's files to the sentence."""
+        with on_linux({"/sys/firmware/acpi/platform_profile": "low-power"}), mock.patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "KDE"}):
+            facts = sampler.Sampler().facts()
+        says = rules.explain("power_mode", [], facts)
+        self.assertEqual(says["detail"], "The laptop is set to save power (power mode: Low power).")
+        self.assertIn("choose Performance under the battery icon in the system tray, or press Fn+Q until it's on. To use it only while a game runs", says["advice"])
 
 
 class Sleep(unittest.TestCase):
