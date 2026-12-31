@@ -158,6 +158,16 @@ class AmdVtableMock(unittest.TestCase):
         g = vendors.AmdGpu(loader=lambda: FakeLib())
         self.assertEqual((g.ok, g.has, g.broken), (True, set(vendors._ADLX_METRICS), False))
         g.close()
+        for order in ([], [igpu, dgpu]):                # no card at all, or one that can't be asked: all is given back, and before the end
+            objs[:] = order
+            if order:
+                dgpu._table[5] = None
+            events.clear()
+            g = vendors.AmdGpu(loader=lambda: FakeLib())
+            self.addCleanup(setattr, vendors.AmdGpu, "broken", False)
+            self.assertFalse(g.ok)
+            self.assertEqual((events.count(("release", "list")), events.count(("terminate", True)), events[-1]), (1, 1, ("terminate", True)))
+            self.assertEqual(events.count(("release", "igpu")), len(order) // 2)
         perf._table[18] = perf._table[21]
         sys_obj._table[9] = None                         # nothing to read with at all: not tried again
         self.addCleanup(setattr, vendors.AmdGpu, "broken", False)

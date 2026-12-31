@@ -14,13 +14,13 @@ Headroom does not:
 - Install a driver, a scheduled task, or anything that starts with Windows.
 - Change settings in Windows, the graphics driver, your power plan, or G-Helper.
 - Use the network. Reports and comparisons are single files that load nothing from the internet.
-- Collect anything about you. The hardware report is only made when you open the **Hardware** page or run `--probe`, and it leaves out usernames, file paths, serial numbers, programs, and games. The laptop's model and the names of its power sensors are included exactly as the manufacturer wrote them. The window shows you all of it, and it only leaves your PC if you choose to post it yourself.
+- Collect anything about you. The hardware report is only made when you open the **Hardware** page or run `--probe`, and it leaves out usernames, file paths, serial numbers, programs, and games. The laptop's model and the names of its power sensors are included exactly as the manufacturer wrote them. The window shows you all of it, and it only leaves your PC if you choose to post it yourself. The reports of your games are different: they name other programs that were running at the time, as well as your G-Helper modes, since either of those can be what slowed the game down. They stay on your PC too, but look through one before you share it, and keep the raw data next to it (`.jsonl.gz` and `.json`) to yourself, as it lists more programs than the report does.
 
 ## Libraries and functions
 
 This section is fairly long, as it's meant to be a complete list. The tables are sorted by file, so any of the names in them can be searched for in the code.
 
-Apart from Python itself, every library is loaded from Windows' own `System32` folder. This means that if a file with the same name is placed next to Headroom (whether by accident or on purpose), it will be ignored.
+Apart from Python itself, every library is loaded from Windows' own `System32` folder. This means that if a file with the same name is placed next to Headroom (whether by accident or on purpose), it will be ignored. The same goes for the scripts of the window itself (Tcl and Tk), which are only loaded from Headroom's own folder.
 
 ### `app/winapi.py`
 
@@ -34,7 +34,7 @@ Apart from Python itself, every library is loaded from Windows' own `System32` f
 | `kernel32.dll` | `CreateFileW` (read-only `0x80000000`, share mode `7`), `ReadFile`, `CloseHandle` | Read G-Helper's `config.json` without blocking G-Helper from saving over it. |
 | `kernel32.dll` | `LocalFree` | Free the buffer returned by `PowerGetActiveScheme`. |
 | `kernel32.dll` | `GetCurrentProcess`, `SetPriorityClass` | Set Headroom's own priority to below normal (`0x4000`). |
-| `user32.dll` | `GetForegroundWindow`, `GetWindowThreadProcessId`, `MonitorFromWindow`, `GetMonitorInfoW`, `GetWindowRect` | Find the active window/PID and whether it fills its monitor. |
+| `user32.dll` | `GetForegroundWindow`, `GetWindowThreadProcessId`, `MonitorFromWindow`, `GetMonitorInfoW`, `GetWindowRect`, `EnumWindows`, `IsWindowVisible`, `IsHungAppWindow` | Find the active window/PID and whether it fills its monitor, and notice when a game has closed its window. |
 | `user32.dll` | `EnumDisplaySettingsW`, `EnumDisplayDevicesW` | Go through the displays to find the main one, and read its name, graphics chip, resolution, current Hz, and max Hz. |
 | `gdi32.dll` | `D3DKMTOpenAdapterFromGdiDisplayName`, `D3DKMTCloseAdapter`, `D3DKMTQueryStatistics` (type `7`) | Estimate frames reaching the active display via Windows' undocumented `VidPnSource` counter, and see which graphics chip that display is wired to. |
 | `pdh.dll` | `PdhOpenQueryW`, `PdhAddEnglishCounterW`, `PdhCollectQueryData`, `PdhGetFormattedCounterArrayW`, `PdhCloseQuery` | Performance counters (GPU engines/memory, Energy Meter, ACPI thermal zones, CPU frequency/flags/DPC, disk stats, memory pages/sec). |
@@ -72,7 +72,7 @@ Windows can only hand over this list as a whole, and it can also contain serial 
 |---|---|---|
 | `user32.dll` | `SetProcessDpiAwarenessContext`, `GetDpiForWindow`, `GetSystemMetrics` | Per-monitor DPI scaling and keeping restored window bounds on screen. |
 | `shell32.dll` | `SetCurrentProcessExplicitAppUserModelID` | Set the taskbar AppUserModelID (`Headroom`). |
-| `dwmapi.dll` | `DwmSetWindowAttribute` (attributes `20`, `35`, `36`) | Match the window title bar to the light/dark theme. |
+| `dwmapi.dll` | `DwmSetWindowAttribute` (attributes `19`, `20`, `35`, `36`) | Match the window title bar to the light/dark theme. |
 
 ### `headroom.pyw`
 

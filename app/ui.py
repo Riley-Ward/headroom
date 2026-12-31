@@ -33,14 +33,14 @@ class Config:
             with open(path, encoding="utf-8") as f:
                 found = json.load(f)
             self.d = found if isinstance(found, dict) else {}
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             pass
         for k in ("never", "always"):
             names = self.d.get(k)
             self.d[k] = [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
         if self.d.get("theme") not in ("light", "dark"):
             self.d["theme"] = "windows"
-        if "geo" in self.d and (not isinstance(self.d["geo"], str) or not re.match(r"^\d+x\d+[+-]-?\d+[+-]-?\d+$", self.d["geo"])):
+        if "geo" in self.d and (not isinstance(self.d["geo"], str) or not re.fullmatch(r"\d+x\d+[+-]-?\d+[+-]-?\d+", self.d["geo"])):
             self.d.pop("geo", None)
         if "max" in self.d and not isinstance(self.d["max"], bool):
             self.d.pop("max", None)
@@ -193,13 +193,36 @@ class Bar(tk.Canvas):
         self.view.yview_moveto(e.y / max(1, self.winfo_height()) - self.grab)
 
 
+class Root(tk.Tk):
+    """The window itself. Left alone, Tcl and tkinter also run scripts that they find in a `lib` folder next to the
+    program's own, in the folders that TCLLIBPATH and TCL8_6_TM_PATH name, and as `.Tk.py` in the home folder."""
+
+    def __init__(self):
+        super().__init__(useTk=False)                   # Tcl alone, which has run nothing but its own start by now
+        ask = lambda what: self.tk.splitlist(self.tk.eval(what))
+        plain = lambda p: os.path.normcase(os.path.abspath(p)).rstrip("\\") + "\\"
+        own = plain(os.path.dirname(self.tk.eval("info library")))
+        self.tk.call("set", "auto_path", tuple(p for p in ask("set auto_path") if plain(p).startswith(own)))
+        for p in ask("::tcl::tm::path list"):
+            if not plain(p).startswith(own):
+                self.tk.call("::tcl::tm::path", "remove", p)
+        self.loadtk()
+
+    def readprofile(self, base, cls):
+        pass
+
+
 class App:
     def __init__(self, folder, start=True):
         self.folder = folder
         self.records = os.path.join(folder, "sessions")
         self.config = Config(os.path.join(folder, "config.json"))
         try:
-            C.windll.user32.SetProcessDpiAwarenessContext(C.c_void_p(-4))
+            if not C.windll.user32.SetProcessDpiAwarenessContext(C.c_void_p(-4)):
+                C.windll.user32.SetProcessDpiAwarenessContext(C.c_void_p(-3))       # the oldest versions of Windows 10 know only this one
+        except (AttributeError, OSError):
+            pass
+        try:
             C.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Headroom")
         except (AttributeError, OSError):
             pass
@@ -216,7 +239,7 @@ class App:
         self.shared = None                              # the hardware report on the page: only this is ever copied
         self.comparisons = os.path.join(folder, "comparisons")
         self.rows, self.colors, self.focused, self.waiting, self.fonts, self.drawn = [], {}, None, False, {}, (None, None)
-        self.root = r = tk.Tk()
+        self.root = r = Root()
         r.withdraw()
         r.report_callback_exception = self._fault
         self.scale = r.winfo_fpixels("1i") / 96
@@ -328,7 +351,9 @@ class App:
         ref = lambda c: int(c[5:7] + c[3:5] + c[1:3], 16)
         try:
             w = C.c_void_p(int(self.root.wm_frame(), 16))
-            for what, value in ((20, int(dark)), (35, ref(colors["ground"])), (36, ref(colors["ink"]))):
+            if dwmapi.DwmSetWindowAttribute(w, 20, C.byref(C.c_int(int(dark))), 4):
+                dwmapi.DwmSetWindowAttribute(w, 19, C.byref(C.c_int(int(dark))), 4)       # its number before version 2004 of Windows 10
+            for what, value in ((35, ref(colors["ground"])), (36, ref(colors["ink"]))):
                 dwmapi.DwmSetWindowAttribute(w, what, C.byref(C.c_int(value)), 4)
         except (OSError, ValueError):
             pass
@@ -633,7 +658,7 @@ class App:
                 g += " · up to %.0f W" % facts["gpu_max_w"]
             rows.append(("Graphics", g))
         if facts.get("cpu_name"):
-            chip = re.sub(r"\(R\)|\(TM\)|^Intel|^AMD| CPU.*", "", facts["cpu_name"]).strip()
+            chip = rules.chip(facts)
             cores = (sample or {}).get("cores") or facts.get("cores")
             rows.append(("Processor", "%s (%d threads)" % (chip, cores) if cores else chip))
         hz = facts.get("refresh")
@@ -885,7 +910,7 @@ class App:
         """The line under the verdict: the frame rate, and for how long this has been what limits it."""
         ss, code = v["recent"], v["code"]
         last_g = (v.get("sample") or {}).get("game") or {}
-        fps = rules.med([s for s in ss[-rules.WINDOW:] if s["game"]["fg"]], "fps", None, True)
+        fps = rules.med([s for s in rules.latest(ss) if s["game"]["fg"]], "fps", None, True)
         same = next((i for i, s in enumerate(reversed(ss)) if s.get("code") != code), len(ss))
         if fps:
             fps_txt = "%.0f fps" % fps
@@ -907,18 +932,18 @@ class App:
         if code == "starting":
             left_s = max(1, round(rules.SETTLE - v.get("played", 0)))
             title, sub = "Waiting for the game to load", "Judging starts in %d s · live bars show current readings right away." % left_s
-            pair_rows, parts, also = [], rules.room(v["recent"][-rules.WINDOW:]), v["also"]
+            pair_rows, parts, also = [], rules.room(rules.latest(v["recent"])), v["also"]
         elif code == "away" and la:
             title = "Paused while in background"
             sub = "Before you switched away: %s · switch back to your game to keep measuring." % rules.SAY.get(la["code"], (la["main"]["title"],))[0]
             pair_rows = [("Why", la["main"]["detail"]), ("What to do", la["main"]["advice"])]
-            parts, also = rules.room(la["recent"][-rules.WINDOW:]), la["also"]
+            parts, also = rules.room(la["recent"]), la["also"]
         elif code in ("away", "reading"):
             title, sub = ("The game is not in front", "Switch back to your game to keep measuring.") if code == "away" else (
                 "Reading", "This needs a few seconds with the game in front.")
-            pair_rows, parts, also = [], rules.room(v["recent"][-rules.WINDOW:]), v["also"]
+            pair_rows, parts, also = [], rules.room(rules.latest(v["recent"])), v["also"]
         else:
-            parts, also = rules.room(v["recent"][-rules.WINDOW:]), v["also"]
+            parts, also = rules.room(rules.latest(v["recent"])), v["also"]
             boost = rules.lever(main, also)
             also = [a for a in also if a is not boost]          # it stands at the top already
             other = "" if not boost else boost["advice"] if "boost" in main["detail"] else "%s. %s" % (boost["title"], boost["advice"])
@@ -1016,7 +1041,7 @@ class App:
         fs, sm, xs, num_fs = m["body"], m["sm"], m["xs"], m["num"]
         px, end = self.px, ss[-1]["t"]
         edge = self.edge if x0 is None else x0
-        lately = ss[-rules.WINDOW:]                     # the same seconds as in "In use now", so that both say the same
+        lately = rules.latest(ss)                       # the same seconds as in "In use now", so that both say the same
         get = lambda s, key, own: ((s["game"] or {}).get(key) if (s["game"] or {}).get("fg") else None) if own else s.get(key)
         _, _, unit, top, lines, limit = METRICS[self.metric]
         named = w >= 600                                # without the words, the key below names the colours

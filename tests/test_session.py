@@ -1,7 +1,7 @@
 import json, os, random, shutil, tempfile, unittest
 from unittest import mock
 from tests.fake import FACTS, app, run, sample
-from app import session
+from app import ghelper, session, ui
 
 
 def read(path):
@@ -128,6 +128,13 @@ class Records(unittest.TestCase):
         self.assertEqual(s["dips"], [])
         self.assertGreater(s["fps_low"], 130)
 
+    def test_a_cap_that_the_rate_jumps_over_is_named_while_playing(self):
+        rate, t = (120.0, 126.0, 121.0, 120.0, 129.0, 120.5), session.Tracker()
+        for s in run(70, gpu=28, g=lambda i: {"thread": 0.79, "fps": rate[i % 6]}):
+            v = t.add(s, FACTS)
+        self.assertEqual((v["code"], v["conf"]), ("cap", "medium"))
+        self.assertIn("120 fps cap", v["main"]["detail"])
+
     def test_menus_do_not_hide_the_real_drops(self):
         # as seen in Overwatch: menus and loading screens at 60 fps with little load, between stretches at about 250
         play = lambda n, at: run(n, at, gpu=57, g=lambda i: {"fps": 250 + random.uniform(-20, 20), "thread": 0.97})
@@ -247,6 +254,28 @@ class Records(unittest.TestCase):
         for i, text in enumerate(("{}", "[]", "null", '{"game": "Old"}', "{")):
             put("2026-02-0%d_000000_X.json" % (i + 1), text)
         self.assertEqual(session.sessions(self.dir), [])
+
+    def test_half_a_character_in_a_name_loses_no_report(self):
+        """Windows allows it in names of files, and a text file doesn't."""
+        ss = run(120, g=lambda i: {"name": "Half\ud83d", "exe": "half\ud83d.exe"})
+        self.feed(ss)
+        self.assertTrue(self.t.close())
+        self.assertEqual([os.path.getsize(os.path.join(self.dir, n)) > 0 for n in os.listdir(self.dir)], [True] * 3)
+        self.assertEqual(len(session.sessions(self.dir)), 1)
+
+    def test_endless_brackets_stop_nothing(self):
+        """Python gives up on them with an error of its own kind."""
+        deep = "[" * 100000 + "]" * 100000
+        for name in ("2026-01-01_000000_X.jsonl", "2026-01-02_000000_X.json", "config.json"):
+            with open(os.path.join(self.dir, name), "w", encoding="utf-8") as f:
+                f.write(deep)
+        session.recover(self.dir)
+        self.assertEqual(session.sessions(self.dir), [])
+        self.assertEqual(ui.Config(os.path.join(self.dir, "config.json")).d["theme"], "windows")
+        g = ghelper.GHelper()
+        g.path = os.path.join(self.dir, "config.json")
+        g._load()
+        self.assertEqual(g.d, {})
 
     def test_without_a_folder_nothing_is_recorded(self):
         t, here = session.Tracker(), sorted(os.listdir("."))

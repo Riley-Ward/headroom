@@ -1,7 +1,7 @@
 """The sampler with made-up sensors: what it counts, and what it does when something goes away."""
 import os, sys, threading, unittest
 from unittest import mock
-from app import games, sampler, vendors, winapi
+from app import games, sampler, session, vendors, winapi
 
 LUID = (0, 0x1234)
 
@@ -13,6 +13,7 @@ def engine(pid, kind, luid=LUID, n=0):
 class Off:
     """winapi.Nvidia without a card."""
     ok = False
+    broken = False
 
     def read(self):
         return {}
@@ -60,6 +61,17 @@ class Sampler(unittest.TestCase):
         ]}
         self.assertAlmostEqual(sampler.Sampler._cpu(d)["cpu_w"], 43.0, delta=0.1)
         self.assertIsNone(sampler.Sampler._cpu({"energy": [("RAPL_Package0_PP0", 15000.0)]})["cpu_w"])
+
+    def test_the_power_meters_of_amd_laptops(self):
+        """Names as on real ones: a Zephyrus G14 has the first four."""
+        watts = lambda *meters: sampler.Sampler._cpu({"energy": [(n, 1000.0 * w) for n, w in meters]})["cpu_w"]
+        g14 = [("VDDCR_VDD Power", 5), ("VDDCR_SOC Power", 3), ("Current Socket Power", 24), ("Apu Power", 23)]
+        self.assertEqual(watts(*g14), 24)               # the parts, and the same thing under a second name, don't count twice
+        self.assertEqual(watts(*g14, ("rapl_package0_pkg", 25)), 25)
+        self.assertEqual(watts(*g14, ("RAPL_Package0_PKG", 0)), 24)             # a meter that is there, but doesn't work
+        self.assertEqual(watts(("Apu Power", 40), ("CPU Power", 15)), 40)
+        self.assertEqual(watts(("CPU Power", 15)), 15)
+        self.assertIsNone(watts(("VDDCR_SOC Power", 3)))
 
     def test_pdh_fallback_for_non_nvidia_gpu(self):
         self.addCleanup(setattr, vendors, "AmdGpu", vendors.AmdGpu)
@@ -146,6 +158,34 @@ class Sampler(unittest.TestCase):
         self.assertEqual([self.second_later(s)["game"]["fps"] is None for _ in range(2)], [True, False])
         self.assertFalse(self.play(True, 21)[2]["game"]["fg"])
 
+    def test_a_game_ends_with_its_window_and_not_with_its_program(self):
+        """Overwatch kept a core busy for 17 seconds after its window had closed."""
+        s, shown, x = self.play(True)
+        t, now = session.Tracker(), {"front": 11, "open": True, "gpu": 60.0}
+        self.patch(foreground=lambda: (1, now["front"]), has_window=lambda pids, main: now["open"] and (pids, main) == ({11, 12}, 1))
+        s.pdh.read = lambda: {"gpu_engine": [(engine(12, "3D"), now["gpu"])], "gpu_mem": [(engine(12, "x"), 2e9)]}
+
+        def modes(seconds, **new):
+            now.update(new)
+            out = []
+            for _ in range(seconds):
+                t.add(self.second_later(s), s.facts())
+                out.append(t.game["pid"] if t.game else None)
+            return out
+        self.assertEqual(modes(5), [12] * 5)
+        self.assertEqual(modes(30, front=21, gpu=0), [12] * 30)                 # minimized: its window is still there
+        self.assertEqual(modes(10, open=False, gpu=30), [12] * 10)              # it draws, so it isn't closing
+        self.assertEqual(modes(1, gpu=0) + modes(5, open=True), [12] * 6)       # a new window took the place of the old one
+        self.assertEqual(modes(2, open=False) + modes(3, open=True, front=11), [12] * 5)
+        self.assertEqual(modes(17, open=False, front=21), [12] * 3 + [None] * 14)
+        self.assertEqual(modes(2, open=True, front=11, gpu=60), [12] * 2)       # the user has thought better of it
+
+    def test_a_game_never_seen_in_front_is_not_over(self):
+        """The window of some games from Microsoft's store belongs to another program."""
+        s, _, x = self.play(True, 21)
+        self.patch(has_window=lambda *a: False)
+        self.assertTrue(all(self.second_later(s)["game"] for _ in range(5)))
+
     def test_a_touch_of_the_card_does_not_hide_load_elsewhere(self):
         s, _, _ = self.play(True)
         asked = []
@@ -216,6 +256,24 @@ class Sampler(unittest.TestCase):
         self.assertEqual(seen, [])
         self.second_later(s)
         self.assertEqual(seen, ["S"])
+
+    def test_the_count_of_another_chip_is_no_frame_rate(self):
+        s, _, _ = self.play(True)
+        other = (0, 5)
+        chip, count = [LUID], {LUID: 100, other: 900}
+        s.frames.count, s.frames.card = lambda device: count[chip[0]], lambda device: chip[0]
+        fps = lambda: self.second_later(s)["game"]["fps"]
+        fps()
+        self.assertEqual(fps(), 0)                      # a frozen picture on the same chip
+        s.frames.forget = lambda device=None: chip.__setitem__(0, other)        # the lookup finds that the screen now hangs on the other chip
+        self.assertIsNone(fps())
+        count[other] += 120
+        self.assertAlmostEqual(fps(), 120, delta=1)     # only that one second is lost
+        chip[0] = LUID                                  # back again, found by the lookup of every 30 seconds
+        count[LUID] = count[other] + 850
+        self.assertIsNone(fps())
+        count[LUID] += 120
+        self.assertAlmostEqual(fps(), 120, delta=1)
 
     def test_a_screen_that_moved_is_looked_up_again(self):
         f, opened = winapi.FrameCounter(), []
@@ -473,6 +531,252 @@ class Sampler(unittest.TestCase):
         loop.stop.set()
         loop.join(4)
         self.assertEqual(seen, ["broken"])
+
+
+class AmdLaptops(unittest.TestCase):
+    """End-to-end checks for the three AMD laptop layouts, with specs from Notebookcheck reviews."""
+
+    IGPU = (0, 0x101)
+    DGPU = (0, 0x202)
+
+    def _run(self, model, cards, cpu_name, cores, ram_gb, refresh, nv_cls, alt_cfg, pdh_fn, wired,
+             fps=90, cpu_base=4000.0, core_mhz=4750.0, cpu_limit=100.0, cpu_flags=0, boost=2, energy=()):
+        import json, tempfile
+        from app import probe, report, session
+
+        class Alt:
+            ok = False
+            broken = False
+            source = "adlx"
+
+            def __init__(self, *a, **kw):
+                if alt_cfg:
+                    self.ok = True
+                    vars(self).update(alt_cfg)
+
+            def read(self):
+                return dict(alt_cfg.get("reading", {})) if alt_cfg else {}
+
+            def close(self):
+                pass
+
+        class Frames:
+            def forget(self, device=None):
+                pass
+
+            def card(self, device):
+                return wired
+
+            def count(self, device):
+                self.n = getattr(self, "n", 0) + int(fps)
+                return self.n
+
+        class FakePdh:
+            def __init__(self):
+                self.c = {"gpu_engine": 1, "gpu_mem": 1, "gpu_shared": 1, "zone_temp": 1,
+                          "core_mhz": 1, "core_base": 1, "cpu_perf": 1, "cpu_limit": 1, "cpu_flags": 1}
+                if energy:
+                    self.c["energy"] = 1
+
+            def read(self):
+                base = pdh_fn()
+                base.setdefault("energy", energy)
+                base.setdefault("zone_temp", [("THRM", 2731.5 + 820)])
+                base.setdefault("zone_reason", [("THRM", 0)])
+                base.setdefault("zone_passive", [("THRM", 100)])
+                base.setdefault("core_mhz", [("0,%d" % i, core_mhz if i == 0 else core_mhz - 400) for i in range(cores)])
+                base.setdefault("core_base", [("0,%d" % i, cpu_base) for i in range(cores)])
+                base.setdefault("cpu_perf", [("0,%d" % i, 100.0 * core_mhz / cpu_base) for i in range(cores)]
+                                + [("_Total", 100.0 * (core_mhz - 300) / cpu_base)])
+                base.setdefault("cpu_limit", [("_Total", cpu_limit)])
+                base.setdefault("cpu_flags", [("_Total", cpu_flags)])
+                base.setdefault("dpc", [("_Total", 0.4)])
+                base.setdefault("disk_idle", [("0 C:", 98.0)])
+                base.setdefault("disk_lat", [("0 C:", 0.001)])
+                base.setdefault("disk_bytes", [("_Total", 1e6)])
+                base.setdefault("pages_in", [("", 5)])
+                return base
+
+            def close(self):
+                pass
+
+        tick = [0]
+
+        def procs(threads_of=None):
+            tick[0] += 1
+            t = tick[0]
+            return {
+                0: winapi.Proc(0, "Idle", t * int((cores - 4.0) * 1e7), 0, 0, 0, None),
+                1234: winapi.Proc(1234, "witcher3.exe", t * int(4.0 * 1e7), 100, int(7e9), t * int(1e6),
+                                  {1: t * int(0.85 * 1e7), 2: t * int(0.5 * 1e7)}),
+            }
+
+        with mock.patch.object(winapi, "Nvidia", nv_cls), \
+             mock.patch.object(winapi, "adapters", lambda: list(cards)), \
+             mock.patch.object(winapi, "Counters", FakePdh), \
+             mock.patch.object(winapi, "FrameCounter", Frames), \
+             mock.patch.object(winapi, "processes", procs), \
+             mock.patch.object(winapi, "process_path", lambda pid: r"C:\Games\SteamLibrary\steamapps\common\The Witcher 3\bin\x64\witcher3.exe"), \
+             mock.patch.object(winapi, "foreground", lambda: (1, 1234)), \
+             mock.patch.object(winapi, "window_monitor", lambda h: (r"\\.\DISPLAY1", True)), \
+             mock.patch.object(winapi, "cpu_times", lambda: (tick[0] * int((cores - 4.0) * 1e7), tick[0] * int(cores * 1e7))), \
+             mock.patch.object(winapi, "memory", lambda: {"ram_total": ram_gb * 2 ** 30, "ram_free": int(ram_gb * 0.5 * 2 ** 30), "commit": 55.0}), \
+             mock.patch.object(winapi, "power", lambda: {"ac": True, "batt": 95, "saver": False, "batt_w": 0.0}), \
+             mock.patch.object(winapi, "cpu_boost", lambda ac=True: boost), \
+             mock.patch.object(winapi, "model", lambda: model), \
+             mock.patch.object(winapi, "settings", lambda: {"display": r"\\.\DISPLAY1", "display_card": "", "refresh": refresh,
+                                                            "power_mode": "Balanced", "memory_integrity": True,
+                                                            "background_recording": False, "cpu_name": cpu_name, "cores": cores}), \
+             mock.patch.object(vendors, "AmdGpu", Alt), \
+             mock.patch.object(vendors, "IntelGpu", Alt):
+            s = sampler.Sampler()
+            self.addCleanup(s.close)
+            s.ghelper.state = lambda *a: None
+            with tempfile.TemporaryDirectory() as tmp:
+                tr = session.Tracker(tmp)
+                try:
+                    t0 = 1000.0
+                    with mock.patch("app.sampler.time.monotonic", return_value=t0):
+                        s.read()
+                    last = None
+                    for i in range(1, 75):
+                        with mock.patch("app.sampler.time.monotonic", return_value=t0 + i):
+                            x = s.read()
+                        if x:
+                            last = x
+                            tr.add(x, s.facts())
+                    facts = s.facts()
+                    view = tr.view
+                    hw = probe.report(facts, last, s)
+                    hw_text = probe.text(probe.lines(hw))
+                finally:
+                    path = tr.close()
+                with open(path[:-5] + ".json", encoding="utf-8") as f:
+                    summary = json.load(f)
+                with open(path, encoding="utf-8") as f:
+                    page = f.read()
+                return s, facts, last, view, hw, hw_text, summary, page
+
+    def test_amd_gpu_classification_and_matching(self):
+        for name, want in (
+            ("AMD Radeon(TM) 780M Graphics", True),
+            ("AMD Radeon(TM) 780M", True),
+            ("AMD Radeon 890M", True),
+            ("AMD Radeon(TM) 8060S Graphics", True),
+            ("AMD Radeon(TM) 8050S", True),
+            ("AMD Radeon(TM) 680M", True),
+            ("AMD Radeon(TM) 610M Graphics", True),
+            ("AMD Radeon(TM) Graphics", True),
+            ("AMD Radeon(TM) RX Vega 8 Graphics", True),
+            ("AMD Radeon RX 7700S", False),
+            ("AMD Radeon™ RX 7700S", False),
+            ("AMD Radeon(TM) RX 6600M Graphics", False),
+            ("AMD Radeon(TM) RX 5600M Graphics", False),
+            ("AMD Radeon(TM) RX 5500M Graphics", False),
+            ("AMD Radeon PRO W7500 Graphics", False),
+            ("AMD Radeon Pro WX 3200 Graphics", False),
+            ("AMD Radeon(TM) RX Vega M GH Graphics", False),
+        ):
+            self.assertEqual(sampler._built_in({"name": name, "vendor": 0x1002, "vram": 4 * 2 ** 30}), want, name)
+        cards = [{"name": "AMD Radeon(TM) 780M", "vendor": 0x1002, "vram": 4 * 2 ** 30, "luid": self.IGPU, "soft": False},
+                 {"name": "AMD Radeon™ RX 7700S", "vendor": 0x1002, "vram": 8 * 2 ** 30, "luid": self.DGPU, "soft": False}]
+        from types import SimpleNamespace
+        alt = SimpleNamespace(source="adlx", luid=None, integrated=False, name="Radeon RX 7700S", vram_total=0)
+        self.assertEqual(sampler._listed(alt, cards)["luid"], self.DGPU)
+
+    def test_adlx_igpu_only_does_not_replace_listed_amd_dgpu(self):
+        cards = [{"name": "AMD Radeon(TM) 780M Graphics", "vendor": 0x1002, "vram": 4 * 2 ** 30, "luid": self.IGPU, "soft": False},
+                 {"name": "AMD Radeon RX 7700S", "vendor": 0x1002, "vram": 8 * 2 ** 30, "luid": self.DGPU, "soft": False}]
+        alt_cfg = {"name": "AMD Radeon 780M Graphics", "integrated": True, "luid": None, "vram_total": 4 * 2 ** 30,
+                   "has": frozenset({4, 5, 7, 9}), "reading": {"gpu": 12.0, "gpu_w": 8.0, "gpu_c": 52, "gpu_mhz": 800}}
+        s, facts, *_ = self._run(
+            "Framework Laptop 16", cards, "AMD Ryzen 9 7940HS w/ Radeon 780M Graphics", 16, 32, (2560, 1600, 165, 165),
+            Off, alt_cfg, lambda: {"gpu_engine": [(engine(1234, "3D", self.DGPU), 97.0)], "gpu_mem": [(engine(1234, "x", self.DGPU), int(6e9))], "gpu_shared": []},
+            self.IGPU)
+        self.assertEqual((s.nv_luid, facts["gpu_source"], facts["gpu_name"], s._sure()), (self.DGPU, "pdh", "AMD Radeon RX 7700S", False))
+
+    def test_zephyrus_g14_8945hs_rtx_4070(self):
+        # Notebookcheck: ASUS ROG Zephyrus G14 GA403UI (Ryzen 9 8945HS, RTX 4070 Laptop GPU 90 W, 2880x1800 120 Hz, 32 GB)
+        class Nv4070:
+            ok = True
+            broken = False
+            name = "RTX 4070 Laptop GPU"
+            driver = "566.36"
+            max_w = 90.0
+            base_w = 70.0
+            max_mhz = 1605
+
+            def read(self):
+                return {"gpu": 97.0, "gpu_w": 88.5, "gpu_lim": 90.0, "gpu_c": 76, "gpu_target": 87, "gpu_mhz": 1950,
+                        "reasons": winapi.R_POWER, "vram": int(6.2 * 2 ** 30), "vram_total": 8 * 2 ** 30, "held": {}}
+
+            def close(self):
+                pass
+
+        cards = [{"name": "AMD Radeon(TM) 780M Graphics", "vendor": 0x1002, "vram": 512 * 2 ** 20, "luid": self.IGPU, "soft": False},
+                 {"name": "NVIDIA GeForce RTX 4070 Laptop GPU", "vendor": 0x10DE, "vram": 8 * 2 ** 30, "luid": self.DGPU, "soft": False}]
+        pdh = lambda: {"gpu_engine": [(engine(1234, "3D", self.DGPU), 97.0), (engine(1234, "3D", self.IGPU), 10.0)],
+                       "gpu_mem": [(engine(1234, "x", self.DGPU), int(6.2 * 2 ** 30))], "gpu_shared": []}
+        s, facts, last, view, hw, hw_text, summary, page = self._run(
+            "ASUSTeK ROG Zephyrus G14 GA403UI", cards, "AMD Ryzen 9 8945HS w/ Radeon 780M Graphics", 16, 32,
+            (2880, 1800, 120, 120), Nv4070, None, pdh, self.IGPU, fps=85,
+            energy=[("RAPL_Package0_PKG", 35000.0), ("RAPL_Package0_PP0", 22000.0)])
+        self.assertEqual((view["code"], last["cpu_w"], s._sure()), ("gpu_power", 35.0, True))
+        self.assertEqual(last["game"]["via"], "AMD Radeon(TM) 780M Graphics")
+        self.assertIn("detour", [a["code"] for a in view["also"]])
+        self.assertIn("Screen driven by: AMD Radeon(TM) 780M Graphics", hw_text)
+        self.assertNotIn("Slowdown timers", hw_text)
+        self.assertEqual(hw["sensors"]["nvml_held_keys"], [])
+        self.assertIn("AMD Ryzen 9 8945HS w/ Radeon 780M Graphics", hw_text)
+        self.assertIn("RTX 4070 Laptop GPU", page)
+
+    def test_framework_16_7940hs_rx_7700s(self):
+        # Notebookcheck: Framework Laptop 16 (Ryzen 9 7940HS, RX 7700S 100 W, 2560x1600 165 Hz, 32 GB)
+        cards = [{"name": "AMD Radeon(TM) 780M Graphics", "vendor": 0x1002, "vram": 512 * 2 ** 20, "luid": self.IGPU, "soft": False},
+                 {"name": "AMD Radeon RX 7700S", "vendor": 0x1002, "vram": 8 * 2 ** 30, "luid": self.DGPU, "soft": False}]
+        alt_cfg = {"name": "AMD Radeon RX 7700S", "integrated": False, "luid": None, "vram_total": 8 * 2 ** 30,
+                   "has": frozenset(vendors._ADLX_METRICS),
+                   "reading": {"gpu": 98.0, "gpu_w": 98.0, "gpu_lim": None, "gpu_c": 79, "gpu_target": None,
+                               "gpu_mhz": 2200, "reasons": 0, "vram": int(6.5 * 2 ** 30), "vram_total": 8 * 2 ** 30, "held": {}}}
+        pdh = lambda: {"gpu_engine": [(engine(1234, "3D", self.DGPU), 98.0), (engine(1234, "3D", self.IGPU), 12.0)],
+                       "gpu_mem": [(engine(1234, "x", self.DGPU), int(6.5 * 2 ** 30))], "gpu_shared": []}
+        s, facts, last, view, hw, hw_text, summary, page = self._run(
+            "Framework Laptop 16", cards, "AMD Ryzen 9 7940HS w/ Radeon 780M Graphics", 16, 32,
+            (2560, 1600, 165, 165), Off, alt_cfg, pdh, self.IGPU, fps=99)
+        self.assertEqual((view["code"], facts["gpu_source"], s._sure()), ("gpu_full", "adlx", True))
+        self.assertIn("AMD's driver doesn't say", view["main"]["detail"])
+        self.assertNotIn("nothing is holding it back", view["main"]["detail"])
+        self.assertIn("detour", [a["code"] for a in view["also"]])
+        self.assertIn("GPU load: ADLX (AMD)", hw_text)
+        self.assertNotIn("Slowdown timers", hw_text)
+        # Game mistakenly running on Radeon 780M must trigger wrong_gpu.
+        pdh_wrong = lambda: {"gpu_engine": [(engine(1234, "3D", self.DGPU), 2.0), (engine(1234, "3D", self.IGPU), 92.0)],
+                             "gpu_mem": [(engine(1234, "x", self.IGPU), int(400 * 2 ** 20))], "gpu_shared": []}
+        self.assertEqual(self._run(
+            "Framework Laptop 16", cards, "AMD Ryzen 9 7940HS w/ Radeon 780M Graphics", 16, 32,
+            (2560, 1600, 165, 165), Off, alt_cfg, pdh_wrong, self.IGPU, fps=35)[3]["code"], "wrong_gpu")
+
+    def test_framework_13_7840u_radeon_780m_only(self):
+        # Notebookcheck: Framework Laptop 13 (Ryzen 7 7840U, Radeon 780M, 2256x1504 60 Hz, 16 GB, 4 GB UMA reserve)
+        cards = [{"name": "AMD Radeon(TM) 780M Graphics", "vendor": 0x1002, "vram": 4 * 2 ** 30, "luid": self.IGPU, "soft": False}]
+        alt_cfg = {"name": "AMD Radeon 780M Graphics", "integrated": True, "luid": None, "vram_total": 4 * 2 ** 30,
+                   "has": frozenset({4, 5, 7, 8, 9, 12}),
+                   "reading": {"gpu": 97.0, "gpu_w": 20.0, "gpu_lim": None, "gpu_c": 76, "gpu_target": None,
+                               "gpu_mhz": 2600, "reasons": 0, "vram": int(3.2 * 2 ** 30), "vram_total": 4 * 2 ** 30, "held": {}}}
+        pdh = lambda: {"gpu_engine": [(engine(1234, "3D", self.IGPU), 97.0)],
+                       "gpu_mem": [(engine(1234, "x", self.IGPU), int(3.2 * 2 ** 30))],
+                       "gpu_shared": [(engine(1234, "x", self.IGPU), int(4.5 * 2 ** 30))]}
+        s, facts, last, view, hw, hw_text, summary, page = self._run(
+            "Framework Laptop 13", cards, "AMD Ryzen 7 7840U w/ Radeon 780M Graphics", 16, 16,
+            (2256, 1504, 60, 60), Off, alt_cfg, pdh, self.IGPU, fps=42, cpu_base=3300.0, core_mhz=3900.0)
+        self.assertTrue(s._chip())
+        self.assertIsNone(last["vram"])
+        self.assertIsNone(last["vram_total"])
+        self.assertEqual(s._memory_by_pid(pdh())[1234], int(3.2 * 2 ** 30) + int(4.5 * 2 ** 30))
+        self.assertEqual((view["code"], facts["gpu_source"]), ("gpu_full", "adlx"))
+        self.assertNotIn("detour", [a["code"] for a in view["also"]])
+        self.assertNotIn("Slowdown timers", hw_text)
+        self.assertIn("GPU clock & VRAM: Partial", hw_text)
 
 
 if __name__ == "__main__":

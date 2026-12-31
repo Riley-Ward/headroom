@@ -8,6 +8,7 @@ import ctypes as C
 import ctypes.wintypes as W
 import os
 import struct
+import sys
 import uuid
 import winreg
 
@@ -399,6 +400,25 @@ def foreground():
     return h, pid.value
 
 
+_EachWindow = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+user32.EnumWindows.argtypes = [_EachWindow, W.LPARAM]
+user32.IsWindowVisible.argtypes = user32.IsHungAppWindow.argtypes = [W.HWND]
+
+
+def has_window(pids, main=None):
+    """Does one of these programs have a window open? A minimized one counts, and so does `main`, the one that was in
+    front, while it doesn't respond: Windows puts a picture in its place. If Windows doesn't say, the answer is yes."""
+    found = []
+
+    def look(hwnd, _):
+        pid = W.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, C.byref(pid))
+        if pid.value in pids and user32.IsWindowVisible(hwnd):
+            found.append(hwnd)
+        return not found                                # the first one is enough
+    return not user32.EnumWindows(_EachWindow(look), 0) or bool(found) or bool(main and user32.IsHungAppWindow(main))
+
+
 class FrameCounter:
     """Frames handed to a display, counted by Windows' graphics kernel.
 
@@ -411,15 +431,16 @@ class FrameCounter:
         self.where = {}
 
     def _source(self, device):
-        if device not in self.where:
+        s = self.where.get(device, "new")               # one step, because the window asks as well while the readings run
+        if s == "new":
             g = _FromGdi()
             g.name = device
             ok = gdi32.D3DKMTOpenAdapterFromGdiDisplayName(C.byref(g)) == 0
             if ok:
                 h = C.c_uint(g.h)
                 gdi32.D3DKMTCloseAdapter(C.byref(h))
-            self.where[device] = (g.luid.lo, g.luid.hi, g.src) if ok else None
-        return self.where[device]
+            s = self.where[device] = (g.luid.lo, g.luid.hi, g.src) if ok else None
+        return s
 
     def forget(self, device=None):
         """Look the screens up again, or only this one."""
@@ -604,6 +625,7 @@ def settings():
     return {
         "display": dev, "display_card": card, "refresh": refresh(dev),
         "power_mode": power_mode(),
+        "windows": 11 if sys.getwindowsversion().build >= 22000 else 10,        # the paths in Windows Settings differ
         "memory_integrity": reg(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\DeviceGuard"
                                 r"\Scenarios\HypervisorEnforcedCodeIntegrity", "Enabled", 0) == 1,
         "background_recording": reg(winreg.HKEY_CURRENT_USER,

@@ -9,9 +9,10 @@ from . import games, ghelper, sticks, vendors, winapi
 GAP = 6.0                       # a longer pause (sleep, freeze) makes the differences meaningless
 STUCK = 30                      # seconds, both calm and busy, after which a sensor that never moved is no sensor
 DRAWS = ("3D", "Graphics", "Compute", "Cuda")           # engines a game needs; video has parts of its own
-# Intel exposes RAPL_Package0_PKG; AMD Windows Energy Meter providers typically use Package_0 / Package0.
-# Reject sub-domains (_PP0, _PP1, _DRAM, _CORE, _GFX) so power isn't double-counted.
+# Windows' power meters for the whole processor: RAPL_Package0_PKG, one for each package. Their parts (_PP0, _DRAM, _CORE) would count twice.
 PKG_ENERGY = re.compile(r"_PKG$|(?:^|_)PACKAGE(?:_?\d+)?$", re.I)
+# Many AMD laptops have these instead. They measure the same thing, so only the first one counts; the last leaves out the built-in graphics.
+AMD_ENERGY = ("current socket power", "socket power", "apu power", "cpu power")
 
 
 def _first(rows, default=None):
@@ -29,14 +30,17 @@ def _whose(name):
 
 def _plain(name):
     """A card's name without the marks that Windows writes and the driver's library may not."""
-    return " ".join(re.sub(r"\((tm|r)\)", " ", name.lower()).split())
+    return " ".join(re.sub(r"\((tm|r)\)|[™®]", " ", name.lower()).split())
 
 
 def _built_in(card):
-    """AMD's names for graphics inside a processor end in "Graphics" (Radeon 780M Graphics). Its cards' names don't,
-    but for the old Vega M. How much memory they have says little: a laptop can set 4 GB or more aside for them."""
+    """AMD's names for graphics inside a processor end in "Graphics" (Radeon 780M Graphics) or have a number of their own (610M to 890M,
+    8040S to 8060S). RX and Pro cards and the old Vega M are none, whatever the end of the name says.
+    How much memory they have says little: a laptop can set 4 GB or more aside for them."""
     name = _plain(card["name"])
-    return card["vendor"] == 0x1002 and name.endswith("graphics") and "vega m " not in name
+    if card["vendor"] != 0x1002 or "vega m " in name or re.search(r"\b(rx \d|pro (?:w|wx|v)\s?\d)", name):
+        return False
+    return name.endswith("graphics") or bool(re.search(r"\bradeon (?:[678]\d0m|80\d0s)\b", name))
 
 
 def _in_processor(card):
@@ -53,7 +57,7 @@ def _listed(alt, cards):
     mine = [a for a in cards if a["vendor"] == (0x1002 if alt.source == "adlx" else 0x8086)]
     kind, size = getattr(alt, "integrated", None), getattr(alt, "vram_total", None) or 0
     fits = [a for a in mine if kind is None or _built_in(a) == kind]            # a card is never the processor's graphics
-    short = lambda name: _plain(name).removesuffix(" graphics")
+    short = lambda name: _plain(name).removeprefix("amd ").removesuffix(" graphics")
     named = ([a for a in fits + mine if _plain(a["name"]) == _plain(alt.name)]
              or [a for a in fits if short(a["name"]) == short(alt.name)])
     sized = [a for a in fits if size and abs(a["vram"] - size) <= 0.1 * size]
@@ -73,6 +77,7 @@ class Sampler:
         self.prev = None
         self.game_pid = None
         self.game_display = None
+        self.windowed, self.unseen = (None, None), 0    # the last game seen in front, as (pid, created), and its window; readings without one
         self.zones = {}                                 # thermal zone: [first reading, calm seconds, busy seconds, has moved]
         self.raw = {}                                   # Windows' counters as last read, for the hardware report
 
@@ -95,9 +100,10 @@ class Sampler:
                    else vendors.IntelGpu(target_luid=picked["luid"]) if picked["vendor"] == 0x8086 else None)
             if alt and alt.ok:
                 # AMD's library picks by itself: Windows' counters must be about the same card, and a card
-                # that Windows no longer lists has been switched off
+                # that Windows no longer lists has been switched off. A card that Windows lists, but the library
+                # doesn't, is still the main one: the library must not talk of the processor's graphics instead
                 mine = _listed(alt, cards)
-                if mine:
+                if mine and (mine is picked or _built_in(picked) or not getattr(alt, "integrated", None)):
                     self.nv, picked, self.nv_luid = alt, mine, mine["luid"]
                 else:
                     alt.close()
@@ -231,15 +237,18 @@ class Sampler:
         device, covers = winapi.window_monitor(hwnd) if hwnd else ("", False)
         flips, flips_at = self.frames.count(device), time.monotonic()
         cur = {"t": t, "procs": procs, "idle": idle, "total": total, "held": nv.get("held", {}),
-               "device": device, "flips": flips, "flips_at": flips_at, "shown": None}
+               "device": device, "flips": flips, "flips_at": flips_at, "card": self.frames.card(device), "shown": None}
         prev, self.prev = self.prev, cur
         gpu3d, gpu_other, vram, shared = self._gpu_by_pid(d)
         load = {pid: max(gpu3d.get(pid, 0), gpu_other.get(pid, 0)) for pid in set(gpu3d) | set(gpu_other)}
         game = self.finder.find(procs, load, vram, fg_pid, covers, t, self._memory_by_pid(d))
+        front = bool(game and fg_pid in procs and self.finder.same(game, procs[fg_pid]))
+        if game and self._closing(game, hwnd if front else None, procs, load):
+            self.finder.end(game)
+            game = None
         self.game_pid = game.pid if game else None
         if not game:
             self.game_display = None
-        front = bool(game and fg_pid in procs and self.finder.same(game, procs[fg_pid]))
         if front and covers:                            # only then the display's frames are the game's
             cur["shown"] = (game.pid, device)
         if front and device:
@@ -248,6 +257,8 @@ class Sampler:
                 self.settings.update(display=device, refresh=winapi.refresh(device), display_card=winapi.display(device)[1])     # the game's own screen counts
             if prev is not None and flips is not None and flips == prev["flips"] and device == prev["device"]:
                 self.frames.forget(device)              # not one new frame: the laptop may have switched the screen to its other chip
+                if self.frames.card(device) != cur["card"]:
+                    cur.update(card=self.frames.card(device), flips=self.frames.count(device), flips_at=time.monotonic())
         if prev is None or not 0.2 < t - prev["t"] < GAP:
             return None
         dt = t - prev["t"]
@@ -368,7 +379,10 @@ class Sampler:
 
     @staticmethod
     def _cpu(d):
-        watts = [v / 1000 for n, v in d.get("energy", ()) if PKG_ENERGY.search(n)]
+        meters = {n.lower(): v for n, v in d.get("energy", ())}
+        watts = [v / 1000 for n, v in meters.items() if PKG_ENERGY.search(n)]
+        if not any(watts):
+            watts = [meters[n] / 1000 for n in AMD_ENERGY if meters.get(n)][:1]
         zones = [v / 10 - 273.15 for _, v in d.get("zone_temp", ()) if v > 2732]
         reasons = 0
         for _, v in d.get("zone_reason", ()):
@@ -406,6 +420,17 @@ class Sampler:
         at = self.frames.card(cur["device"])
         return "" if at is not None and at == self.nv_luid else self.inside.get(at)
 
+    def _closing(self, game, in_front, procs, load):
+        """Has the game closed its window? It can go on running for long after that: Overwatch did for 17 seconds."""
+        gone, (known, window) = False, self.windowed
+        if in_front:
+            self.windowed = (game.pid, game.created), in_front
+        elif known == (game.pid, game.created):         # else its window may belong to another program, as with some games from Microsoft's store
+            own = {pid for pid, p in procs.items() if self.finder.same(game, p)}
+            gone = max(load.get(pid, 0) for pid in own) < 3 and not winapi.has_window(own, window)
+        self.unseen = self.unseen + 1 if gone else 0
+        return self.unseen >= 2                         # some games close their window for a moment, to open another one
+
     def _game(self, g, kin, prev, cur, dt, cpu, gpu3d, gpu_other, vram, shared):
         every = lambda of: sum(of.get(pid, 0) for pid in kin)               # all processes of the game
         out = {"pid": g.pid, "exe": g.name, "name": self.finder.title(g),
@@ -417,7 +442,8 @@ class Sampler:
             grown = [v - q.threads.get(tid, v) for tid, v in g.threads.items()]
             out["thread"] = round(min(1.0, max(grown) / 1e7 / dt), 2)
         steady = cur["shown"] is not None and cur["shown"] == prev["shown"]
-        if steady and cur["flips"] is not None and prev["flips"] is not None:
+        # each graphics chip has its own count: across a change of chips, the difference says nothing
+        if steady and cur["card"] == prev["card"] and cur["flips"] is not None and prev["flips"] is not None:
             n = (cur["flips"] - prev["flips"]) & 0xFFFFFFFF
             fps = n / (cur["flips_at"] - prev["flips_at"])
             if 0 <= fps < 2000:

@@ -82,6 +82,18 @@ class Settings(unittest.TestCase):
     def test_not_running(self):
         self.assertIsNone(self.g.state({}, 80.0))
 
+    def test_the_real_one_among_similar_names(self):
+        procs = {5: Proc(5, "ghelper_notes.exe", 0, 1, 0, 0, None), 77: Proc(77, "GHelper.exe", 0, 1, 0, 0, None)}
+        g = ghelper.GHelper()
+        with mock.patch.object(winapi, "process_path", lambda pid: os.path.join(self.dir, "GHelper.exe")):
+            self.assertTrue(g._find(procs))
+            self.assertEqual((g.pid, g.path), (77, self.path))
+            os.remove(self.path)
+            os.mkdir(self.path)                         # a folder of that name holds no settings
+            g = ghelper.GHelper()
+            self.assertTrue(g._find({5: Proc(5, "GHelper (1).exe", 0, 1, 0, 0, None)}))
+            self.assertNotEqual(g.path, self.path)
+
     def test_empty_modes_returns_none(self):
         with mock.patch.object(ghelper, "profile", return_value=None):
             self.assertIsNone(self.g.state(RUNNING, 80.0))

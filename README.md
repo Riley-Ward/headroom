@@ -50,7 +50,7 @@ The **Now** page is the main hub of the application. Before a game it shows anyt
 
 The **Programs** page shows what everything else on your PC is using. If Headroom doesn't recognize your game (which is more likely with less common games), this is also where you can point at it and click **This is my game** to assign it.
 
-The **Reports** page keeps a report for every game that lasted more than a minute, each of which opens in your browser. The **Compare** option puts two of them side by side, which is useful for seeing whether changing a setting actually had any effect.
+The **Reports** page keeps a report for every game that lasted more than a minute, each of which opens in your browser. The **Compare** option puts two of them side by side, which is useful for seeing whether changing a setting actually had any effect. If you'd like to share a report, look through it first, since it also names other programs that were running while you played.
 
 If you've played the same game before, its report also tells you what was set differently since last time, as well as whether the frame rate changed by more than it already does within a single game. Both games need to have lasted for more than about five minutes in order for this function to work.
 

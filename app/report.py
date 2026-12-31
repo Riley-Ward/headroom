@@ -119,7 +119,7 @@ def session_details(s, facts, used):
         g = facts["gpu_name"] + (" · up to %.0f W" % facts["gpu_max_w"] if facts.get("gpu_max_w") else "")
         rows.append(("Graphics", g))
     if facts.get("cpu_name"):
-        chip = re.sub(r"\(R\)|\(TM\)|^Intel|^AMD| CPU.*", "", facts["cpu_name"]).strip()
+        chip = rules.chip(facts)
         rows.append(("Processor", "%s (%d threads)" % (chip, facts["cores"]) if facts.get("cores") else chip))
     hz = facts.get("refresh")
     if hz:
@@ -388,7 +388,7 @@ def html(s, ss, last=""):
         '<td class="num">%s' % ("–" if v is None else "%s%s" % (v, u)) for v, u in zip(p[1:9], (" fps", "%", " W", " W", " °C", " °C", " W", "%"))),
         esc(rules.NAME.get(p[9], p[9]) if p[9] else "–")) for p in points)
     tabs = [("overview", "Overview"), ("timeline", "Timeline")] + [("modes", "G-Helper modes")] * several + [("before", "Before the game")] * checked + [("data", "Data")]
-    chip = re.sub(r"\(R\)|\(TM\)|^Intel|^AMD| CPU.*", "", facts.get("cpu_name") or "").strip()
+    chip = rules.chip(facts)
     meta = [date(start), length(s["seconds"]), " and ".join(filter(None, (facts.get("gpu_name"), chip))), "G-Helper in " + used[0]["name"] if len(used) == 1 else ""]
     codes = {p[9] for p in points if p[9]} | {d["code"] for d in s["dips"]}
     fill = {

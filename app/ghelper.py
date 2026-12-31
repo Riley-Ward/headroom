@@ -61,12 +61,14 @@ class GHelper:
         p = procs.get(self.pid)
         if p and p.name.lower().startswith(("ghelper", "g-helper")):
             return True
-        self.pid = next((pid for pid, p in procs.items() if p.name.lower().startswith(("ghelper", "g-helper"))), None)
+        found = [(p.name.lower() not in ("ghelper.exe", "g-helper.exe"), pid) for pid, p in procs.items()
+                 if p.name.lower().startswith(("ghelper", "g-helper"))]                 # a second download is "GHelper (1).exe"
+        self.pid = min(found)[1] if found else None
         if self.pid is None:
             return False
         beside = os.path.join(os.path.dirname(winapi.process_path(self.pid)), "config.json")
         usual = os.path.join(os.environ.get("APPDATA", ""), "GHelper", "config.json")
-        path = beside if os.path.isabs(beside) and os.path.exists(beside) else usual
+        path = beside if os.path.isabs(beside) and os.path.isfile(beside) else usual
         if path != self.path:
             self.path, self.stamp, self.d = path, None, {}
         return True
@@ -79,7 +81,7 @@ class GHelper:
                 d = json.loads(winapi.read_shared(self.path).decode("utf-8-sig"))
                 if isinstance(d, dict):
                     self.d, self.stamp = d, stamp
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             pass                                        # being saved right now: keep the last good one, try again
 
     def state(self, procs, base_w=None, max_w=None):
