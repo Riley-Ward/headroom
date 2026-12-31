@@ -227,19 +227,24 @@ def nvidia(f, load=lambda: C.CDLL("libnvidia-ml.so.1")):
         used, room = n.nvmlDeviceGetUtilizationRates(h, util) == 0, n.nvmlDeviceGetMemoryInfo(h, mem) == 0
         ask = getattr(n, "nvmlDeviceGetCurrentClocksEventReasons", None) or getattr(n, "nvmlDeviceGetCurrentClocksThrottleReasons", None)
         reasons = "0x%x" % why.value if ask and ask(h, C.byref(why)) == 0 else "can't be read"
-        ids = (("power", 74), ("heat", 269), ("strong heat", 270), ("brake", 271))
-        arr = (_Field * len(ids))(*(_Field(id=i) for _, i in ids))
-        timed = n.nvmlDeviceGetFieldValues(h, len(ids), arr) == 0
+        def fields(*ids):
+            arr = (_Field * len(ids))(*(_Field(id=i) for i in ids))
+            good = n.nvmlDeviceGetFieldValues(h, len(ids), arr) == 0
+            return [x.val if good and x.ret == 0 else None for x in arr]
+        timers = zip(("power", "heat", "strong heat", "brake"), fields(74, 269, 270, 271))
+        # on some laptops, the average is said to be far too low
+        average, moment = (None if v is None else (v & 0xFFFFFFFF) / 1000 for v in fields(185, 186))
         return [("Card", "%s, driver %s" % (words("nvmlDeviceGetName", h), words("nvmlSystemGetDriverVersion"))),
                 ("Load", show(util[0] if used else None, "%")),
                 ("Power", "%s of %s (normal %s, highest %s)" % (show(one("nvmlDeviceGetPowerUsage", by=1000), " W", 1), show(one("nvmlDeviceGetEnforcedPowerLimit", by=1000), " W"),
                                                               show(one("nvmlDeviceGetPowerManagementDefaultLimit", by=1000), " W"), show(hi.value / 1000 if limits else None, " W"))),
+                ("Power, two ways", "average of a second %s, this moment %s" % (show(average, " W", 1), show(moment, " W", 1))),
                 ("Temperature", "%s, its own target %s, highest %s" % (show(one("nvmlDeviceGetTemperature", 0), " °C"), show(one("nvmlDeviceGetTemperatureThreshold", 7), " °C"),
                                                                        show(one("nvmlDeviceGetTemperatureThreshold", 3), " °C"))),
                 ("Clock", "%s of %s" % (show(one("nvmlDeviceGetClockInfo", 0), " MHz"), show(one("nvmlDeviceGetMaxClockInfo", 0), " MHz"))),
                 ("Video memory", "%s of %s" % (show(mem[2] / 2 ** 30, " GB", 1), show(mem[0] / 2 ** 30, " GB", 1)) if room else "can't be read"),
                 ("Slowed down by", reasons),
-                ("Slowdown timers", ", ".join("%s %s" % (k, "yes" if timed and arr[i].ret == 0 else "no") for i, (k, _) in enumerate(ids)))]
+                ("Slowdown timers", ", ".join("%s %s" % (k, "no" if v is None else "yes") for k, v in timers))]
     finally:
         n.nvmlShutdown()
 

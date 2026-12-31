@@ -159,12 +159,19 @@ class Parts(unittest.TestCase):
                         u[0] = 97
                         return 0
                     return util
+                if name == "nvmlDeviceGetFieldValues":
+                    def fields(h, many, arr):
+                        for x in arr:
+                            # a number of 32 bits leaves the rest as it was
+                            x.ret, x.val = (0, 0xABCD << 32 | {185: 1000, 186: 12490}[x.id]) if x.id in (185, 186) else (3, 0)
+                        return 0
+                    return fields
                 if name.startswith("nvmlDeviceGet"):
                     return lambda *a: 3
                 raise AttributeError(name)
         lib, awake = Lib(), Made({**LEGION, "/sys/bus/pci/devices/0000:01:00.0/power/runtime_status": "active"})
         said = text(look.nvidia(awake, lambda: lib))
-        for part in ("RTX 3070 Laptop GPU, driver 620.85.02", "Load: 97%", "98.5 W of 140 W (normal can't be read", "74 °C, its own target can't be read", "power no"):
+        for part in ("RTX 3070 Laptop GPU, driver 620.85.02", "Load: 97%", "98.5 W of 140 W (normal can't be read", "74 °C, its own target can't be read", "average of a second 1.0 W, this moment 12.5 W", "power no"):
             self.assertIn(part, said)
         self.assertTrue(lib.ended)
 
