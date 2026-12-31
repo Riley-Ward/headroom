@@ -880,13 +880,15 @@ class App:
         return getattr(self, "draw_" + self.page)(c, y + m["top"], w, h) + m["bottom"]
 
     def draw_live(self, c, y, w, h):
-        """The first page on Linux for as long as Headroom can't follow a game there: the readings, and no verdict."""
+        """The first page on Linux for as long as Headroom can't judge a game there: the readings, and no verdict."""
         m, edge, v, ss = self.ui, self.edge, self.tracker.view, list(self.past)
+        g = v["sample"]["game"] if v["mode"] == "game" else None
         side = w >= 780
         rail_w, gap = (m["rail"], m["gap"]) if side else (w, 0)
         main_w = w - rail_w - gap if side else w
-        end = c.text(edge, y - 6, "Live readings", m["h2"], bold=True, width=main_w) + 6
-        end = c.text(edge, end, "This is an early version for Linux. It shows what this PC is doing, but it can't read a game's frame rate or tell what limits it yet.",
+        end = c.text(edge, y - 6, g["name"] if g else "Live readings", m["h2"], bold=True, width=main_w) + 6
+        end = c.text(edge, end, "Headroom has found this game, but this early version for Linux can't read its frame rate or tell what limits it yet." if g else
+                     "This is an early version for Linux. It shows what this PC is doing, but it can't read a game's frame rate or tell what limits it yet.",
                      m["body"], "soft", width=min(760, main_w)) + 20
         if not ss:
             return c.text(edge, end, "Taking the first reading…", m["body"], "soft", width=main_w)
@@ -894,7 +896,12 @@ class App:
             self.metric = next((i for i, x in enumerate(METRICS) if any(s.get(k) is not None for s in ss for _, _, k, _ in x[4])), 0)
 
         def rail(x, y, width):
-            y = self.bars(c, x, y, width, "In use now", rules.room(ss[-rules.WINDOW:]))
+            now = v["recent"][-rules.WINDOW:] if g else ss[-rules.WINDOW:]
+            y = self.bars(c, x, y, width, "In use now", rules.room(now))
+            if g:                                       # with everything that it has started
+                y = self.specs(c, x, y + 8, width, "The game", [
+                    ("Followed for", report.clock(v["played"])), ("Processor", "%.0f%% of all cores" % (100 * (rules.med(now, "cpu", 0, True) or 0) / now[-1]["cores"])),
+                    ("Memory", rules.gb(rules.med(now, "ram", 0, True) or 0))]) + 6
             if ss[-1].get("asleep"):
                 y = c.text(x, y, "Nothing uses the graphics card, so Headroom leaves it alone and it can go to sleep.", m["sm"], "soft", width=width) + 14
             c.rule(x, x + width, y + 6)
@@ -1341,7 +1348,8 @@ class App:
         side_rail = w >= 1360
         rail_w, gap = (m["rail"], m["gap"]) if side_rail else (0, 0)
         tw = w - rail_w - gap if side_rail else w
-        intro = ("Click a heading to sort. What each program uses of the graphics card can't be read on Linux yet." if winapi.LINUX else
+        intro = (("Following %s and everything that it has started. " % self.fit(g["name"], 360, fs) if g else "") +
+                 "Click a heading to sort. What each program uses of the graphics card can't be read on Linux yet." if winapi.LINUX else
                  "Following %s. Click a heading to sort · everything else that runs is listed below it." % self.fit(g["name"], 360, fs) if g else
                  "Click a heading to sort · point at a program and choose “This is my game” if Headroom missed it.")
         ly = c.text(edge, y, intro, fs, "soft", width=tw) + (18 if fs >= 15 else 16)
@@ -1372,9 +1380,11 @@ class App:
         why_off = round((row_h - sm * 1.38) / 2)
         for name, values, game in rows + [(n, {k: use[k][n] for k in use}, False) for n in names]:
             act = None
-            if game:
+            if winapi.LINUX:                                    # nothing to correct there yet
+                pass
+            elif game:
                 act = "Click again: this deletes the %s recorded" % report.length(v["played"]) if self.sure else "This is not a game", self.deny
-            elif name.lower() not in rules.SYSTEM and not winapi.LINUX:
+            elif name.lower() not in rules.SYSTEM:
                 act = "This is my game", lambda n=name: self.choose(n)
             hot = c.hit(edge, ly, edge + tw, ly + row_h, "app " + name, None, act and act[1])
             hot = hot or c.hot == "pick " + name or self.focused == "app " + name

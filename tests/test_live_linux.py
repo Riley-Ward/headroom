@@ -151,6 +151,62 @@ class Live(unittest.TestCase):
         self.assertEqual(private, [])
 
 
+FIND = """
+import json, sys, time
+sys.path.insert(0, %r)
+from app import sampler
+s = sampler.Sampler()
+for _ in range(5):
+    x = s.read()
+    time.sleep(1)
+print(json.dumps(x))
+""" % HERE
+
+
+@unittest.skipUnless(LINUX, "only on Linux")
+class Steam(unittest.TestCase):
+    """A stand-in for Steam's `reaper` and for a game. The real ones start each other in the same way."""
+
+    def test_the_running_game(self):
+        with tempfile.TemporaryDirectory() as d:
+            library, scripts = d + "/.local/share/Steam/steamapps", {
+                "reaper": '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done; shift\n"$@" &\nwait\n',
+                "steam-launch-wrapper": '#!/bin/sh\nshift\n"$@"\nexit\n',
+                "ATestGameWithALongName.x86_64": "#!%s\nimport subprocess, sys, time\nm = b'x' * 200_000_000\nh = subprocess.Popen([sys.argv[1], '60'])\nt = time.time()\n"
+                                                 "try:\n    while time.time() - t < 60: pass\nfinally: h.kill()\n" % sys.executable}
+            os.makedirs(library)
+            with open(library + "/appmanifest_620.acf", "w") as f:
+                f.write('"AppState"\n{\n\t"appid"\t\t"620"\n\t"name"\t\t"The Test Game\u2122"\n}\n')
+            for name, text in scripts.items():
+                with open(d + "/" + name, "w") as f:
+                    f.write(text)
+                os.chmod(d + "/" + name, 0o700)
+            os.symlink(shutil.which("sleep"), d + "/UnityCrashHandler64")
+            log, env = d + "/log", dict(QUIET, HOME=d)
+            watch = ["strace", "-f", "-qq", "-s", "300", "-o", log, "-e", "trace=openat,open,openat2,ptrace,kill,process_vm_readv,execve"] if shutil.which("strace") else []
+            steam = subprocess.Popen([d + "/reaper", "SteamLaunch", "AppId=620", "--", d + "/steam-launch-wrapper", "--", d + "/ATestGameWithALongName.x86_64", d + "/UnityCrashHandler64"],
+                                     env=env, start_new_session=True)
+            try:
+                time.sleep(2)
+                s = json.loads(subprocess.run([*watch, sys.executable, "-c", FIND], env=env, capture_output=True, text=True, timeout=60).stdout)
+            finally:
+                os.killpg(steam.pid, 9)                 # the stand-ins only: they have a session of their own
+                steam.wait()
+            g = s["game"]
+            self.assertEqual((g["name"], g["exe"]), ("The Test Game", "ATestGameWithAL"))
+            self.assertAlmostEqual(g["cpu"], 1, delta=.15)
+            self.assertAlmostEqual(g["thread"], 1, delta=.15)
+            self.assertAlmostEqual(g["ram"] / 1e6, 205, delta=25)
+            self.assertNotIn("ATestGameWithAL", [a["name"] for a in s["apps"]])
+            if watch:
+                with open(log) as f:
+                    calls = [line.split(None, 1)[1] for line in f if " " in line]
+                private = {m[1] for m in (re.search(r'"(/proc/\d+/(?!stat"|statm"|task"|task/\d+/stat").*?)"', c) for c in calls if c.startswith("open")) if m}
+                self.assertEqual(private, {"/proc/%d/cmdline" % steam.pid})
+                self.assertEqual([c for c in calls if c.startswith(("ptrace", "kill", "process_vm"))], [])
+                self.assertEqual(len([c for c in calls if c.startswith("execve")]), 1)
+
+
 @unittest.skipUnless(LINUX and shutil.which("Xvfb"), "needs an X server without a screen")
 class Window(unittest.TestCase):
     def hidden(self, *cmd, seconds=100, **env):

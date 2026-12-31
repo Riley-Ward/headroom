@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from app import desktop, games, ghelper, linux, probe, sampler, sticks, vendors
+from app import desktop, games, ghelper, linux, probe, sampler, steam, sticks, vendors
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SECRET = "PF0SECRET"
@@ -20,10 +20,10 @@ RAPL, LIMIT = "/sys/class/powercap/intel-rapl:0", "/sys/class/firmware-attribute
 CARD, INSIDE = PCI + "0000:01:00.0", PCI + "0000:00:02.0"
 
 
-def stat(pid, name, ticks, flags=0x400000, started=5000, pages=1000):
-    """A program's `stat`: 52 fields, of which the 2nd is the name, the 9th the flags, the 14th and 15th the time, the 22nd the start, the 24th the memory."""
+def stat(pid, name, ticks, flags=0x400000, started=5000, pages=1000, parent=0):
+    """A program's `stat`: 52 fields, of which the 2nd is the name, the 4th the program that started it, the 9th the flags, the 14th and 15th the time, the 22nd the start, the 24th the memory."""
     f = ["0"] * 52
-    f[0], f[1], f[2], f[8], f[13], f[14], f[21], f[23] = str(pid), "(%s)" % name, "S", str(flags), str(ticks), "0", str(started), str(pages)
+    f[0], f[1], f[2], f[3], f[8], f[13], f[14], f[21], f[23] = str(pid), "(%s)" % name, "S", str(parent), str(flags), str(ticks), "0", str(started), str(pages)
     return " ".join(f)
 
 
@@ -293,6 +293,140 @@ class Driver(Library):
         if self.mine or self.others:
             self.since = self.made.clock[0]
         self.made.files[CARD + "/power/runtime_status"] = "suspended" if self.asleep() else "active"
+
+
+def steam_game(number, name, below, reaper=9000):
+    """The files of a running Steam game and of its place in the library. below: [(pid, name, parent, MB)]"""
+    out = {"/proc/%d/stat" % reaper: stat(reaper, "reaper", 0, parent=1),
+           "/proc/%d/cmdline" % reaper: "/home/u/.local/share/Steam/ubuntu12_32/reaper\0SteamLaunch\0AppId=%s\0--\0/home/u/x/steam-launch-wrapper\0--\0%s" % (number, SECRET),
+           "~/.local/share/Steam/steamapps/appmanifest_%s.acf" % number: '"AppState"\n{\n\t"appid"\t\t"%s"\n\t"name"\t\t"%s"\n\t"installdir"\t\t"X"\n}' % (number, name)}
+    for pid, program, parent, mb in below:
+        out["/proc/%d/stat" % pid] = stat(pid, program, 0, parent=parent, pages=mb * 10 ** 6 // linux.PAGE)
+        out["/proc/%d/statm" % pid] = "9 %d 0 1 0 1 0" % (mb * 10 ** 6 // linux.PAGE)
+    return {p.replace("~", os.path.expanduser("~")): v for p, v in out.items()}
+
+
+PROTON = [(9001, "steam-launch-wr", 9000, 1), (9002, "srt-bwrap", 9001, 2), (9003, "pv-adverb", 9002, 5), (9004, "python3", 9003, 30), (9005, "steam.exe", 9004, 12),
+          (9006, "wineserver", 9000, 40), (9007, "services.exe", 9000, 9), (9008, "explorer.exe", 9000, 20), (9009, "winedevice.exe", 9000, 8)]
+
+
+class Steam(unittest.TestCase):
+    """The running Steam game, by the processes below Steam's `reaper`. The shape is that of the real one with Wine."""
+
+    def finds(self, files, seconds=1, finder=None):
+        """The game's (pid, title) after some seconds with these files, and the finder."""
+        with on_linux(files) as made:
+            f = finder or steam.Finder()
+            for t in range(seconds):
+                p = f.find(linux.processes(), {}, {}, 0, False, 1000 + t)
+            self.asked = made.asked
+        return (p.pid, f.title(p)) if p else None, f
+
+    def test_a_windows_game(self):
+        found, f = self.finds(steam_game(1245620, "ELDEN RING\u2122", PROTON + [(9100, "GameThread", 9005, 6000), (9101, "UnityCrashHandl", 9100, 200)]))
+        self.assertEqual(found, (9100, "ELDEN RING"))
+        self.assertEqual(f.family, {9000, *range(9001, 9010), 9100, 9101})      # all that it has started counts as the game
+        self.assertNotIn(700, f.family)
+
+    def test_only_steams_own_command_line_is_read(self):
+        self.finds(steam_game(1245620, "X", PROTON + [(9100, "GameThread", 9005, 6000)]), 5)
+        self.assertEqual({p for p in self.asked if re.match(r"/proc/\d+/(?!stat$|statm$)", p)}, {"/proc/9000/cmdline"})
+
+    def test_a_game_for_linux(self):
+        self.assertEqual(self.finds(steam_game(620, "Portal 2", [(9001, "steam-launch-wr", 9000, 1), (9002, "portal2.sh", 9001, 2), (9003, "portal2_linux", 9002, 900)]))[0], (9003, "Portal 2"))
+
+    def test_what_is_still_starting_is_no_game(self):
+        self.assertIsNone(self.finds(steam_game(5, "X", PROTON), 100)[0])
+        starting = steam_game(5, "X", PROTON + [(9100, "Game.exe", 9005, 40)])
+        self.assertIsNone(self.finds(starting, 10)[0])
+        self.assertEqual(self.finds(starting, 31)[0], (9100, "X"))              # it's just small
+
+    def test_from_the_launcher_to_the_game(self):
+        launcher = (9100, "PlayLauncher.ex", 9005, 700)
+        self.assertIsNone(self.finds(steam_game(5, "X", PROTON + [launcher]), 40)[0])
+        first = (9100, "start_protected", 9005, 150)            # one that can't be told by its name
+        found, f = self.finds(steam_game(5, "X", PROTON + [first]))
+        self.assertEqual(found[0], 9100)
+        both = steam_game(5, "X", PROTON + [first, (9200, "Game.exe", 9100, 3000)])
+        self.assertEqual(self.finds(both, 1, f)[0][0], 9100)
+        self.assertEqual(self.finds(both, 20, f)[0][0], 9200)
+        self.assertEqual(self.finds(steam_game(5, "X", PROTON + [(9200, "Game.exe", 9000, 3000)]), 1, f)[0][0], 9200)
+        other = steam_game(5, "X", PROTON + [(9200, "Game.exe", 9000, 3000), (9300, "Movie.exe", 9200, 4000)])
+        self.assertEqual(self.finds(other, 60, f)[0][0], 9200)  # not much larger: it stays
+
+    def test_what_runs_beside_a_game(self):
+        """Also when the kernel has cut the name off after 15 letters."""
+        for name in ("UnityCrashHandler64.exe", "UnityCrashHandler32.exe", "CrashReportClient.exe", "crashpad_handler", "SocialClubHelper.exe", "RockstarErrorHandler.exe",
+                     "RockstarService.exe", "EpicGamesLauncher.exe", "EpicWebHelper.exe", "UbisoftGameLauncher.exe", "UplayWebCore.exe", "upc.exe", "EADesktop.exe",
+                     "EABackgroundService.exe", "QtWebEngineProcess.exe", "UnrealCEFSubProcess.exe", "CefSharp.BrowserSubprocess.exe", "EasyAntiCheat_EOS.exe", "BEService.exe",
+                     "vc_redist.x64.exe", "DXSETUP.exe", "dotNetFx40_Full_x86_x64.exe", "REDprelauncher.exe", "GameOverlayUI.exe", "Paradox Launcher.exe",
+                     "steam-launch-wrapper", "steam-runtime-launcher-interface-0", "pressure-vessel-adverb", "wine64-preloader", "iscriptevaluator.exe", "gamescope-wl"):
+            with self.subTest(name):
+                self.assertTrue(steam.beside(name[:15]))
+                self.assertIsNone(self.finds(steam_game(5, "X", PROTON + [(9100, name[:15], 9005, 300)]), 40)[0])
+        for name in ("GameThread", "Main Thread", "eldenring.exe", "witcher3.exe", "Cyberpunk2077.exe", "CrashBandicootNSaneTrilogy.exe", "SandFall-Win64-Shipping.exe", "hl2_linux",
+                     "Baldurs Gate 3", "bg3_dx11.exe", "Overcooked2.exe", "Overwatch.exe", "HandOfFate2.exe", "stardewvalley", "Hades2.exe", "GTA5_Enhanced.exe", "RDR2.exe",
+                     "OuterWilds.exe", "Bootleg Steamer.exe", "ReportOut", "java", "dota2", "cs2", "Rocket League"):
+            with self.subTest(name):
+                self.assertFalse(steam.beside(name[:15]))
+
+    def test_a_crash_handler_that_stays_behind(self):
+        both = PROTON + [(9100, "Game.exe", 9005, 3000), (9101, "UnityCrashHandl", 9100, 4)]
+        found, f = self.finds(steam_game(5, "X", both), 40)
+        self.assertEqual(found[0], 9100)
+        self.assertIsNone(self.finds(steam_game(5, "X", [x for x in both if x[0] != 9100]), 40, f)[0])
+
+    def test_the_game_closes(self):
+        found, f = self.finds(steam_game(5, "X", PROTON + [(9100, "Game.exe", 9005, 3000)]))
+        self.assertEqual((self.finds(steam_game(5, "X", PROTON), 1, f)[0], f.family), (None, set()))
+        self.assertIsNone(self.finds({}, 1, f)[0])
+        self.assertEqual(self.finds(steam_game(7, "Next", [(9500, "next", 9400, 3000)], reaper=9400), 1, f)[0], (9500, "Next"))
+
+    def test_what_is_no_steam_game(self):
+        game = [(9100, "Game.exe", 9000, 3000)]
+        for said in ("reaper\0--config\0x", "", None, "reaper\0AppId=5\0--\0x", "reaper\0SteamLaunch\0--\0x\0AppId=5", "reaper\0--\0SteamLaunch\0AppId=5",
+                     "reaper\0SteamLaunch\0AppId=../../5\0--\0x", "reaper\0SteamLaunch\0AppId=\0--\0x", "reaper\0SteamLaunch\0AppId=\u0665\0--\0x"):
+            with self.subTest(said):
+                self.assertIsNone(self.finds({**steam_game(5, "X", game), "/proc/9000/cmdline": said}, 40)[0])
+        self.assertIsNone(self.finds(steam_game(250820, "SteamVR", game), 40)[0])
+        self.assertIsNone(self.finds(steam_game(365670, "Blender", [(9100, "blender", 9000, 3000)]), 40)[0])
+        self.assertIsNone(self.finds({"/proc/800/stat": stat(800, "Game.exe", 0, pages=10 ** 6), "/proc/800/statm": "9 1000000 0"}, 40)[0])       # not from Steam
+
+    def test_where_the_name_comes_from(self):
+        home, game = os.path.expanduser("~"), [(9100, "A Long Game Nam", 9000, 3000)]
+        files = steam_game(5, "X", game)
+        at = home + "/.local/share/Steam/steamapps/"
+        del files[at + "appmanifest_5.acf"]
+        self.assertEqual(self.finds(files)[0][1], "A Long Game Nam")            # one from elsewhere that was added to Steam
+        files[at + "libraryfolders.vdf"] = '"libraryfolders"\n{\n"0"\n{\n"path"\t\t"%s/.local/share/Steam"\n}\n"1"\n{\n"path"\t\t"/mnt/My Games"\n"apps"\n{\n"5"\t"1"\n}\n}\n}' % home
+        files["/mnt/My Games/steamapps/appmanifest_5.acf"] = '"AppState"\n{\n"name"\t\t"The \\"Best\\" Game\u00ae: Part 2 \u2122"\n}'
+        self.assertEqual(self.finds(files)[0][1], 'The "Best" Game: Part 2')
+        for root in (".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"):
+            files = {**steam_game(5, "X", game), at + "appmanifest_5.acf": None, "%s/%s/steamapps/appmanifest_5.acf" % (home, root): '"name"\t"Here"'}
+            self.assertEqual(self.finds(files)[0][1], "Here")
+
+    def test_the_library_is_read_once(self):
+        f, files = steam.Finder(), steam_game(5, "X", [(9100, "Game.exe", 9000, 3000)])
+        with mock.patch.object(steam, "app_name", side_effect=steam.app_name) as name, mock.patch.object(steam, "app_id", side_effect=steam.app_id) as number:
+            self.finds(files, 50, f)
+        self.assertEqual((name.call_count, number.call_count), (1, 1))
+
+    def test_the_whole_reading(self):
+        below = PROTON + [(9100, "GameThread", 9005, 6000)]
+        with on_linux(steam_game(1245620, "ELDEN RING", below)) as made:
+            made.files["/proc/9100/task/9100/stat"] = made.files["/proc/9100/task/9150/stat"] = stat(9100, "GameThread", 0)
+            s, said = sampler.Sampler(), []
+            for n in range(4):
+                made.clock[0] += 1
+                made.files["/proc/stat"] = "cpu  %d 0 0 %d 0 0 0 0 0 0" % (1000 + n * 400, 8000 + n * 400)
+                for pid, name, parent, mb, ticks in [(9100, "GameThread", 9005, 6000, 250), (9006, "wineserver", 9000, 40, 50), (700, "browser", 1, 900, 100)]:
+                    made.files["/proc/%d/stat" % pid] = stat(pid, name, n * ticks, parent=parent, pages=mb * 10 ** 6 // linux.PAGE)
+                made.files["/proc/9100/task/9100/stat"], made.files["/proc/9100/task/9150/stat"] = stat(9100, "GameThread", n * 60), stat(9150, "Render", n * 95)
+                said.append(s.read())
+        g = said[-1]["game"]
+        self.assertEqual((g["name"], g["pid"], g["cpu"], g["thread"]), ("ELDEN RING", 9100, 3.0, .95))          # with its part of Wine
+        self.assertAlmostEqual(g["ram"] / 1e6, 6000 + 4.1 + sum(mb for *_, mb in PROTON), delta=1)            # 4.1: the reaper
+        self.assertEqual([a["name"] for a in said[-1]["apps"]], ["browser"])
 
 
 class Sleep(unittest.TestCase):

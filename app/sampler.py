@@ -69,7 +69,11 @@ class Sampler:
     def __init__(self, never=(), always=()):
         self.pdh, self.frames = winapi.Counters(), winapi.FrameCounter()
         self._find_card()
-        self.finder = games.Finder(winapi.process_path, never, always)
+        if winapi.LINUX:
+            from . import steam                         # nothing on Windows needs it
+            self.finder = steam.Finder()
+        else:
+            self.finder = games.Finder(winapi.process_path, never, always)
         self.cores = os.cpu_count() or 1
         self.settings, self.settings_at = winapi.settings(), time.monotonic()
         self.sticks = sticks.read_layout()              # nobody changes them while the PC runs

@@ -34,7 +34,7 @@ if SCALE != 1:
     tell_scale()
 
 from app import desktop, linux, sampler, ui             # noqa: E402
-from tests.test_linux import CARD, LEGION, Library, Made, stat          # noqa: E402
+from tests.test_linux import CARD, LEGION, Library, Made, stat, steam_game          # noqa: E402
 
 faults, opened, clock = [], [], [5000.0]
 progs = {}
@@ -42,6 +42,11 @@ NAMES = dict(enumerate(("firefox", "steam", "kwin_wayland", "a-very-long-program
 for pid, name in NAMES.items():
     progs["/proc/%d/stat" % pid], progs["/proc/%d/statm" % pid] = stat(pid, name, 0), "900000 %d 900 1 0 1 0" % (pid * 90)
 made = Made({**LEGION, **progs, CARD + "/power/control": "auto"})
+
+
+TITLE = "The Longest Name of Any Game That Was Ever Sold on Steam: Game of the Year Edition"
+GAME = steam_game(1245620, TITLE, [(9001, "steam-launch-wr", 9000, 1), (9002, "wineserver", 9000, 400), (9100, "GameThread", 9001, 9000)])
+GAME["/proc/9100/task/9100/stat"] = stat(9100, "GameThread", 0)
 
 
 class Lib(Library):
@@ -160,7 +165,10 @@ expect(lock.first(), "the first window isn't the first")
 copied = []
 with mock.patch.object(linux, "files", made), mock.patch.object(linux.C, "CDLL", mock.Mock(side_effect=lambda name: Lib())) as load:
     awake, first = readings(310)
-    asleep, second = readings(3, **{CARD + "/power/runtime_status": "suspended"})
+    playing, third = readings(70, **GAME)
+    for path in GAME:
+        del made.files[path]
+    asleep, second = readings(8, **{CARD + "/power/runtime_status": "suspended"})
 with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_path", opened.append):
     a = ui.App(folder, start=False, lock=lock)
     a.root.report_callback_exception = lambda *e: (faults.append(repr(e[1])), a._fault(*e))
@@ -198,7 +206,24 @@ with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_p
     settle()
     expect(down > 0 and a.body.canvasy(0) < down, ("the wheel", down, a.body.canvasy(0)))
 
+    a.show("programs")
+    feed(playing, third)                                # a game opens: its page comes to the front
+    expect(a.page == "now" and TITLE in say() and "found this game" in say() and "The game" in say(), ("the game isn't shown", a.page))
+    every_page("game", (560, 779, 780, 1060, 1600))
+    a.root.geometry("%dx%d" % (a.px(1060), a.px(700)))
+    settle()
+    click_everything("game")
+    a.root.geometry("%dx%d" % (a.px(1340), a.px(700)))              # the most room for names: from 1360 on, there is a column beside them
+    a.show("programs")
+    settle()
+    rows = [t for _, t in a.body.written]
+    expect(any(t.startswith(TITLE[:30]) for t in rows), ("the game has no row", rows))
+    expect("the game" in rows, ("the game's row doesn't say so", rows))
+    expect("firefox" in rows, ("another program is missing", rows))
+    expect("wineserver" not in rows, ("the game's own programs aren't counted with it", rows))
+    a.root.geometry("%dx%d" % (a.px(1060), a.px(700)))
     feed(asleep, second)
+    expect(a.page == "now" and "Live readings" in say() and TITLE not in say(), "the game is still there after it closed")
     every_page("asleep", (560, 1060))
     a.show("now")
     settle()

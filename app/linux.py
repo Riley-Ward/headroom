@@ -3,8 +3,9 @@
 Read-only and without root. Nearly everything comes from files that the kernel keeps open to every user. Of other programs,
 only `stat` and `statm` are read, which the kernel fills in by itself. What is behind its permission check for debuggers
 (`exe`, `io`, `fdinfo`) or comes out of a program's own memory (`cmdline`) is left alone, so a game with anti-cheat is never touched.
+The one exception is the command line of Steam's `reaper`, which starts the games: steam.py finds the running game with it.
 
-Not here yet: the window in front, the screen's refresh rate, the frame rate, and which program is the game.
+Not here yet: the window in front, the screen's refresh rate and the frame rate.
 Graphics cards from AMD and Intel are named, but not read. What is read of AMD's processors was never tried on one.
 """
 import ctypes as C
@@ -75,10 +76,10 @@ def system(name, kind="CDLL", **how):
 # ---------------------------------------------------------------- processes
 
 class Proc:
-    __slots__ = ("pid", "name", "cpu100ns", "created", "private", "io", "threads")
+    __slots__ = ("pid", "name", "cpu100ns", "created", "private", "io", "threads", "parent")
 
-    def __init__(self, pid, name, cpu, created, private, io, threads):
-        self.pid, self.name, self.cpu100ns = pid, name, cpu
+    def __init__(self, pid, name, cpu, created, private, io, threads, parent=0):
+        self.pid, self.name, self.cpu100ns, self.parent = pid, name, cpu, parent
         self.created, self.private, self.io, self.threads = created, private, io, threads
 
 
@@ -101,7 +102,7 @@ def processes(threads_of=None):
             continue                                    # no program, or it has just ended
         try:
             pid, (name, f) = int(n), _stat(said)
-            flags, cpu, created, private = int(f[6]), int(f[11]) + int(f[12]), int(f[19]), int(f[21]) * PAGE
+            parent, flags, cpu, created, private = int(f[1]), int(f[6]), int(f[11]) + int(f[12]), int(f[19]), int(f[21]) * PAGE
             if private >= _BIG:                         # without what it shares with others
                 m = (files.read("/proc/%s/statm" % n) or "").split()
                 private = (int(m[1]) - int(m[2])) * PAGE if len(m) > 2 else private
@@ -114,7 +115,7 @@ def processes(threads_of=None):
                 if len(f) > 12:
                     threads[int(t)] = (int(f[11]) + int(f[12])) * TICK
         # how much a program reads and writes isn't open to everyone, so it stays 0
-        out[pid] = Proc(pid, "System" if flags & _KERNEL else name, cpu * TICK, created, private, 0, threads if pid == threads_of else None)
+        out[pid] = Proc(pid, "System" if flags & _KERNEL else name, cpu * TICK, created, private, 0, threads if pid == threads_of else None, parent)
     return out
 
 

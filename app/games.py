@@ -162,8 +162,7 @@ class Finder:
     def __init__(self, path_of, never=(), always=()):
         self.path_of = path_of
         self._lock = threading.Lock()
-        # On Linux, games aren't recognized yet
-        self.known, (self.libs, self.names) = (set(), ([], {})) if winapi.LINUX else (_reg_games(), _libraries())
+        self.known, (self.libs, self.names) = _reg_games(), _libraries()
         self.never, self.always = {n.lower() for n in never}, {n.lower() for n in always}
         self.paths, self.since = {}, {}
         self.current = None                             # (pid, created)

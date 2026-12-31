@@ -87,6 +87,9 @@ jobs:
       - name: Try the hardware report
         run: python headroom.pyw --probe
 
+      - name: Find a game that a stand-in for Steam has started
+        run: python -m unittest -v tests.test_live_linux.Steam
+
       - name: Open the window on an X server without a screen
         run: |
           which Xvfb || { sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb; }
