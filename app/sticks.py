@@ -236,12 +236,12 @@ def parse(table):
 
 
 def read():
-    """parse() of this PC's own table; [] if Windows gives nothing."""
-    return parse(_raw())
+    """The memory in place in this PC, as parse() gives it; [] if the system tells nothing."""
+    return read_layout()[0]
 
 
 def read_layout():
-    """layout() of this PC's own table; ([], None) if Windows gives nothing."""
+    """layout() of this PC's own table; ([], None) if the system tells nothing."""
     return winapi.memory_sticks() if winapi.LINUX else layout(_raw())
 
 

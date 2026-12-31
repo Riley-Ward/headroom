@@ -240,12 +240,15 @@ class Readings(unittest.TestCase):
     def test_memory_sticks(self):
         with on_linux():
             found, slots = sticks.read_layout()
+            self.assertEqual(sticks.read(), found)
         self.assertEqual((found[0], len(found), slots), ({"gb": 16.0, "soldered": False, "type": "DDR5", "rated": 5600, "runs": 5600, "width": 64}, 2, 2))
         for said, want in (("NUM_DEVICES=2\nD0_SIZE=17179869184\nD0_TYPE=DDR5\nD0_FORM_FACTOR=SODIMM\nD1_PRESENT=0", ([False], 2)),
                            ("NUM_DEVICES=1\nD0_SIZE=17179869184\nD0_TYPE=LPDDR5\nD0_FORM_FACTOR=Row Of Chips", ([True], 1)),
                            ("NUM_DEVICES=1\nD0_SIZE=17179869184\nD0_TYPE=LPDDR5\nD0_FORM_FACTOR=<OUT OF SPEC>", ([None], 1)),       # LPCAMM2 can be taken out
                            ("NUM_DEVICES=2\nD0_SIZE=17179869184\nD0_TYPE=DDR5\nD0_FORM_FACTOR=SODIMM\nD1_FORM_FACTOR=SODIMM", ([False], None)),        # the size of one is unknown
-                           ("NUM_DEVICES=3\nD0_SIZE=17179869184\nD0_TYPE=DDR5\nD0_FORM_FACTOR=SODIMM", ([False], None)), ("", ([], None))):
+                           ("NUM_DEVICES=3\nD0_SIZE=17179869184\nD0_TYPE=DDR5\nD0_FORM_FACTOR=SODIMM", ([False], None)),
+                           ("NUM_DEVICES=2\nD0_SIZE=1073741824\nD0_TYPE=Unknown\nD1_SIZE=16106127360\nD1_TYPE=Unknown", ([None, None], 2)),     # GitHub's virtual machines
+                           ("", ([], None))):
             said = re.sub(r"^D(\d)", r"E:MEMORY_DEVICE_\1", said, flags=re.M).replace("NUM_DEVICES", "E:MEMORY_ARRAY_NUM_DEVICES")
             with on_linux({"/run/udev/data/+dmi:id": said}):
                 found, slots = sticks.read_layout()
