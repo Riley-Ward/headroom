@@ -247,7 +247,10 @@ class Sampler:
             if device != self.settings["display"]:
                 self.settings.update(display=device, refresh=winapi.refresh(device), display_card=winapi.display(device)[1])     # the game's own screen counts
             if prev is not None and flips is not None and flips == prev["flips"] and device == prev["device"]:
+                was = self.frames.card(device)
                 self.frames.forget(device)              # not one new frame: the laptop may have switched the screen to its other chip
+                if self.frames.card(device) != was:
+                    cur["flips"] = None                 # the other chip has its own count, which says nothing next to this one
         if prev is None or not 0.2 < t - prev["t"] < GAP:
             return None
         dt = t - prev["t"]

@@ -217,6 +217,19 @@ class Sampler(unittest.TestCase):
         self.second_later(s)
         self.assertEqual(seen, ["S"])
 
+    def test_the_count_of_another_chip_is_no_frame_rate(self):
+        s, _, _ = self.play(True)
+        chip, count = [LUID], [100]
+        s.frames.count, s.frames.card = lambda device: count[0], lambda device: chip[0]
+        self.second_later(s)
+        self.assertEqual(self.second_later(s)["game"]["fps"], 0)                # a frozen picture on the same chip
+        s.frames.forget = lambda device=None: chip.__setitem__(0, (0, 5))       # the lookup finds that the screen now hangs on the other chip
+        self.assertIsNone(self.second_later(s)["game"]["fps"])
+        count[0] = 900                                  # that chip's own count, 800 above the last one
+        self.assertIsNone(self.second_later(s)["game"]["fps"])
+        count[0] += 120
+        self.assertAlmostEqual(self.second_later(s)["game"]["fps"], 120, delta=1)
+
     def test_a_screen_that_moved_is_looked_up_again(self):
         f, opened = winapi.FrameCounter(), []
         self.patch(gdi32=mock.Mock(D3DKMTOpenAdapterFromGdiDisplayName=lambda p: opened.append(1) or 0, D3DKMTQueryStatistics=lambda b: 1))
