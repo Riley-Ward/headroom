@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LINUX = sys.platform.startswith("linux")
 if LINUX:
     from app import linux, probe, sampler
-QUIET = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+QUIET = {**{k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY")}, "PYTHONDONTWRITEBYTECODE": "1"}         # not on the user's own desktop
 SCALES = "1", "1.25", "1.5", "2"
 SPIN = "import threading, time\nt = time.time()\ndef go():\n    while time.time() - t < %s: pass\ngo()"
 
@@ -163,29 +163,32 @@ print(json.dumps(x))
 """ % HERE
 
 
+def steam_with(d, **scripts):
+    """Puts a stand-in for Steam's `reaper`, its library with one game, and these programs into a folder. Returns the start of the command that runs one of them."""
+    scripts = {"reaper": '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done; shift\n"$@" &\nwait\n', "steam-launch-wrapper": '#!/bin/sh\nshift\n"$@"\nexit\n', **scripts}
+    os.makedirs(d + "/.local/share/Steam/steamapps")
+    with open(d + "/.local/share/Steam/steamapps/appmanifest_620.acf", "w") as f:
+        f.write('"AppState"\n{\n\t"appid"\t\t"620"\n\t"name"\t\t"The Test Game\u2122"\n}\n')
+    for name, text in scripts.items():
+        with open(d + "/" + name, "w") as f:
+            f.write(text)
+        os.chmod(d + "/" + name, 0o700)
+    return [d + "/reaper", "SteamLaunch", "AppId=620", "--", d + "/steam-launch-wrapper", "--"]
+
+
 @unittest.skipUnless(LINUX, "only on Linux")
 class Steam(unittest.TestCase):
     """A stand-in for Steam's `reaper` and for a game. The real ones start each other in the same way."""
 
     def test_the_running_game(self):
         with tempfile.TemporaryDirectory() as d:
-            library, scripts = d + "/.local/share/Steam/steamapps", {
-                "reaper": '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done; shift\n"$@" &\nwait\n',
-                "steam-launch-wrapper": '#!/bin/sh\nshift\n"$@"\nexit\n',
-                "ATestGameWithALongName.x86_64": "#!%s\nimport subprocess, sys, time\nm = b'x' * 200_000_000\nh = subprocess.Popen([sys.argv[1], '60'])\nt = time.time()\n"
-                                                 "try:\n    while time.time() - t < 60: pass\nfinally: h.kill()\n" % sys.executable}
-            os.makedirs(library)
-            with open(library + "/appmanifest_620.acf", "w") as f:
-                f.write('"AppState"\n{\n\t"appid"\t\t"620"\n\t"name"\t\t"The Test Game\u2122"\n}\n')
-            for name, text in scripts.items():
-                with open(d + "/" + name, "w") as f:
-                    f.write(text)
-                os.chmod(d + "/" + name, 0o700)
+            start = steam_with(d, **{"ATestGameWithALongName.x86_64":
+                                     "#!%s\nimport subprocess, sys, time\nm = b'x' * 200_000_000\nh = subprocess.Popen([sys.argv[1], '60'])\nt = time.time()\n"
+                                     "try:\n    while time.time() - t < 60: pass\nfinally: h.kill()\n" % sys.executable})
             os.symlink(shutil.which("sleep"), d + "/UnityCrashHandler64")
             log, env = d + "/log", dict(QUIET, HOME=d)
             watch = ["strace", "-f", "-qq", "-s", "300", "-o", log, "-e", "trace=openat,open,openat2,ptrace,kill,process_vm_readv,execve"] if shutil.which("strace") else []
-            steam = subprocess.Popen([d + "/reaper", "SteamLaunch", "AppId=620", "--", d + "/steam-launch-wrapper", "--", d + "/ATestGameWithALongName.x86_64", d + "/UnityCrashHandler64"],
-                                     env=env, start_new_session=True)
+            steam = subprocess.Popen([*start, d + "/ATestGameWithALongName.x86_64", d + "/UnityCrashHandler64"], env=env, start_new_session=True)
             try:
                 time.sleep(2)
                 s = json.loads(subprocess.run([*watch, sys.executable, "-c", FIND], env=env, capture_output=True, text=True, timeout=60).stdout)
@@ -217,7 +220,7 @@ class Window(unittest.TestCase):
         try:
             with os.fdopen(r) as f:
                 number = f.readline().strip()
-            env = {**{k: v for k, v in QUIET.items() if k not in ("WAYLAND_DISPLAY", "XAUTHORITY")}, "DISPLAY": ":" + number, "HEADROOM_HIDDEN": "1", **env}
+            env = {**QUIET, "DISPLAY": ":" + number, "HEADROOM_HIDDEN": "1", **env}
             p = subprocess.run(cmd, cwd=HERE, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=seconds)
             return p.returncode, p.stdout
         finally:
@@ -261,7 +264,8 @@ GAME = r'''
 import struct, sys, time
 sys.path.insert(0, %r)
 from tools.headroom_look import x_server
-fps, seconds, late = float(sys.argv[1]), float(sys.argv[2]), sys.argv[3:] == ["now"]
+fps, seconds, late, alone = float(sys.argv[1]), float(sys.argv[2]), "now" in sys.argv[3:], "alone" in sys.argv[3:]
+memory = b"x" * (200_000_000 if "large" in sys.argv[3:] else 0)
 x = x_server()
 present = x.extension(b"Present")
 x.ask(present, 0, struct.pack("<II", 1, 2))
@@ -272,6 +276,10 @@ x.tell(1, depth, struct.pack("<IIhhHHHHII", w, x.root, 0, 0, 800, 600, 0, 1, 0, 
 x.tell(8, 0, struct.pack("<I", w))
 for p in pictures:
     x.tell(53, depth, struct.pack("<IIHH", p, w, 800, 600))
+if alone:                                               # without a desktop, nobody else says which window is in front
+    for name in (b"_NET_ACTIVE_WINDOW", b"_NET_CLIENT_LIST"):
+        atom = struct.unpack_from("<I", x.ask(16, 0, struct.pack("<HH", len(name), 0) + name + b"\0" * (-len(name) %% 4)), 8)[0]
+        x.tell(18, 0, struct.pack("<IIIBxxxII", x.root, atom, 33, 32, 1, w))
 x.ask(43, 0)
 print("ready", flush=True)
 start, n = time.monotonic(), 0
@@ -297,24 +305,173 @@ print("the game said:", game.communicate(timeout=20)[0], "and ended with", game.
 ''' % HERE
 
 
-@unittest.skipUnless(LINUX and shutil.which("kwin_wayland") and shutil.which("Xwayland"), "needs KDE's desktop and Xwayland")
+# Headroom itself beside a running game: the readings, and what it makes of them. There's no graphics card here that it could read, so that one's load is made up.
+WATCH = r'''
+import json, subprocess, sys, time
+sys.path.insert(0, %r)
+from app import rules, sampler, session
+seconds, away = int(sys.argv[1]), sys.argv[2:]
+rules.SETTLE = 5
+s, t, tracker, out, other = sampler.Sampler(), time.monotonic(), session.Tracker(), [], None
+for n in range(seconds):
+    x = s.read()
+    if x:
+        x["gpu"], x["ac"] = 40, True
+        v = tracker.add(x, s.facts())
+        g = x["game"] or {}
+        out.append({"code": v.get("code"), "says": (v.get("main") or {}).get("detail"), "refresh": v["facts"].get("refresh"), "about": s.frames.about(), **{k: g.get(k) for k in ("name", "fg", "fps")}})
+    if away and n == seconds - 8:
+        other = subprocess.Popen(away, stdout=subprocess.DEVNULL)
+    time.sleep(max(0, t + n + 1 - time.monotonic()))
+s.close()
+if other:
+    assert other.poll() is None, "the other program has ended"
+    other.kill()
+    other.wait()
+print(json.dumps(out), flush=True)
+''' % HERE
+
+
+# Another program: a window that is drawn on Wayland directly, so the X server doesn't know it
+OTHER = r'''
+import mmap, os, socket, struct
+s = socket.socket(socket.AF_UNIX)
+s.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], os.environ["WAYLAND_DISPLAY"]))
+text = lambda t: struct.pack("<I", len(t) + 1) + t + b"\0" * (4 - len(t) % 4)
+def send(to, op, *words, fds=()):
+    body = b"".join(w if isinstance(w, bytes) else struct.pack("<I", w) for w in words)
+    socket.send_fds(s, [struct.pack("<IHH", to, op, 8 + len(body)) + body], fds)
+REGISTRY, SYNC, SURFACE, XDG, TOP, POOL, PICTURE = 2, 3, 7, 8, 9, 10, 11
+mine, W, H, buf = {b"wl_compositor": 4, b"wl_shm": 5, b"xdg_wm_base": 6}, 400, 300, b""
+send(1, 1, REGISTRY)
+send(1, 0, SYNC)
+while True:
+    while len(buf) < 8 or len(buf) < struct.unpack_from("<H", buf, 6)[0]:
+        buf += s.recv(65536) or exit("the desktop closed the connection")
+    who, op, size = struct.unpack_from("<IHH", buf)
+    body, buf = buf[8:size], buf[size:]
+    if who == REGISTRY and op == 0:
+        number, long = struct.unpack_from("<II", body)
+        name = body[8:8 + long - 1]
+        if name in mine:
+            send(REGISTRY, 0, number, text(name), 1, mine[name])
+    elif who == SYNC:
+        send(mine[b"wl_compositor"], 0, SURFACE)
+        send(mine[b"xdg_wm_base"], 2, XDG, SURFACE)
+        send(XDG, 1, TOP)
+        send(TOP, 2, text(b"Another program"))
+        send(SURFACE, 6)
+    elif who == XDG:                                    # the desktop says how large it may be: now it gets its picture
+        send(XDG, 4, body)
+        if W:
+            fd = os.memfd_create("picture")
+            os.ftruncate(fd, 4 * W * H)
+            send(mine[b"wl_shm"], 0, POOL, 4 * W * H, fds=[fd])
+            send(POOL, 0, PICTURE, 0, W, H, 4 * W, 1)
+            send(SURFACE, 1, PICTURE, 0, 0)
+            send(SURFACE, 2, 0, 0, W, H)
+            W = 0
+        send(SURFACE, 6)
+    elif who == mine[b"xdg_wm_base"]:
+        send(who, 3, body)
+    elif who == 1 and op == 0:
+        exit(repr(body))
+'''
+
+
+def on_kde(d, *command, **env):
+    """Runs a program on a KDE desktop without a screen, drawn by the processor. Returns what the program says."""
+    with open(d + "/go.sh", "w") as f:
+        f.write("#!/bin/sh\nexec %s > %s 2>&1\n" % (" ".join(map(shlex.quote, command)), d + "/log"))
+    os.chmod(d + "/go.sh", 0o700)
+    env = dict(QUIET, XDG_RUNTIME_DIR=d, QT_QPA_PLATFORM="offscreen", XDG_CONFIG_HOME=d, XDG_CACHE_HOME=d, LIBGL_ALWAYS_SOFTWARE="1", KWIN_COMPOSE="Q", **env)
+    said = subprocess.run(["dbus-run-session", "kwin_wayland", "--virtual", "--width", "1920", "--height", "1080", "--xwayland", "--no-lockscreen",
+                           "--socket", "headroom-test", "--exit-with-session", d + "/go.sh"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90).stdout
+    if "Rendering a layer failed" in said:
+        raise AssertionError(said)
+    with open(d + "/log") as f:
+        return f.read()
+
+
+KDE = LINUX and shutil.which("kwin_wayland") and shutil.which("Xwayland")
+
+
+@unittest.skipUnless(LINUX, "only on Linux")
+class Playing(unittest.TestCase):
+    """Headroom beside a game that a stand-in for Steam has started, and that shows its frames through the X server."""
+
+    def watch(self, run, fps, *how, seconds=32, away=False, trace=False):
+        """What Headroom made of every second of that game."""
+        with tempfile.TemporaryDirectory() as d:
+            start = steam_with(d, **{"TestGame.x86_64": "#!%s\n%s" % (sys.executable, GAME), "watch.py": WATCH, "other.py": OTHER})
+            watch = ["strace", "-f", "-qq", "-s", "300", "-o", d + "/trace", "-e", "trace=socket,connect,bind,listen,ptrace,kill,process_vm_readv,execve"] if trace else []
+            play = "%s & game=$!; trap 'kill -9 -- -$game' EXIT; sleep 2; %s" % (
+                " ".join(["setsid", *start, d + "/TestGame.x86_64", str(fps), "90", "large", *how, ">", d + "/game.log", "2>&1"]),
+                " ".join(map(shlex.quote, (*watch, sys.executable, "-W", "error", d + "/watch.py", str(seconds), *([sys.executable, d + "/other.py"] if away else ())))))
+            said = run(d, "bash", "-c", play, HOME=d)
+            if trace:
+                with open(d + "/trace") as f:
+                    self.calls = [line.split(None, 1)[1].replace(d, "~") for line in f if " " in line]
+        try:
+            out = json.loads(said.strip().split("\n")[-1])
+        except ValueError:
+            self.fail(said)
+        self.assertEqual({x["name"] for x in out[-15:]}, {"The Test Game"}, out[-15:])
+        return out
+
+    def rate(self, ss, fps, off):
+        got = [x["fps"] for x in ss]
+        self.assertNotIn(None, got, ss)
+        self.assertAlmostEqual(sum(got) / len(got), fps, delta=off, msg=got)
+
+    @unittest.skipUnless(KDE, "needs KDE's desktop and Xwayland")
+    def test_at_the_screens_rate(self):
+        ss = self.watch(on_kde, 60)
+        self.rate(ss[-15:], 60, 2)
+        self.assertEqual(ss[-1]["about"], "Xwayland, tells of frames")
+        self.assertEqual(ss[-1]["refresh"], [1920, 1080, 60, 60])
+        self.assertEqual((ss[-1]["fg"], ss[-1]["code"]), (True, "cap"), ss[-1])
+        self.assertGreaterEqual(sum(abs(x["fps"] - 60) < .75 for x in ss[-15:]), 12, [x["fps"] for x in ss])        # as flat as a cap has to be to count as one for sure
+        self.assertIn("sits at 60 fps (your screen's 60 Hz)", ss[-1]["says"])
+
+    @unittest.skipUnless(KDE, "needs KDE's desktop and Xwayland")
+    def test_faster_than_the_screen(self):
+        trace = bool(shutil.which("strace"))
+        ss = self.watch(on_kde, 200, "now", trace=trace)
+        self.rate(ss[-15:], 200, 12)
+        if trace:                                       # the X server for the window in front and its frames, and the desktop for the screens' rates: nothing else
+            to = {re.sub(r"X\d+$", "X", c.split('"')[1]) for c in self.calls if c.startswith("connect") and "/nscd/socket" not in c}
+            self.assertEqual(to, {"/tmp/.X11-unix/X", "~/headroom-test"})
+            self.assertEqual({c for c in self.calls if re.match(r"(socket\((?!AF_UNIX)|bind|listen|ptrace|kill|process_vm)", c)}, set())
+            self.assertEqual(len([c for c in self.calls if c.startswith("execve")]), 1)
+
+    @unittest.skipUnless(KDE, "needs KDE's desktop and Xwayland")
+    def test_another_program_comes_to_the_front(self):
+        ss = self.watch(on_kde, 60, seconds=22, away=True)
+        self.rate(ss[6:12], 60, 3)
+        self.assertEqual((ss[10]["fg"], ss[-1]["fg"], ss[-1]["fps"], ss[-1]["code"]), (True, False, None, "away"), ss[-1])
+
+    @unittest.skipUnless(LINUX and shutil.which("Xvfb"), "needs an X server without a screen")
+    def test_on_an_x_server_alone(self):
+        def run(d, *command, **env):
+            return Window().hidden(*command, **env)[1]
+        ss = self.watch(run, 40, "alone", seconds=24)
+        self.rate(ss[-15:], 40, 2)
+        self.assertEqual(ss[-1]["about"], "X.Org, tells of frames")
+        self.assertEqual((ss[-1]["fg"], ss[-1]["code"], ss[-1]["refresh"]), (True, "cap", None), ss[-1])
+
+
+@unittest.skipUnless(KDE, "needs KDE's desktop and Xwayland")
 class Frames(unittest.TestCase):
+    """The same with tools/headroom_look.py."""
+
     def on_a_desktop(self, *game):
-        """Runs the counter and a game on a KDE desktop without a screen, drawn by the processor. Returns what the counter says."""
         with tempfile.TemporaryDirectory() as d:
             at = lambda name: os.path.join(d, name)
-            for name, text in (("game.py", GAME), ("counter.py", COUNTER), ("go.sh", "#!/bin/sh\nexec %s > %s 2>&1\n" % (
-                    " ".join(map(shlex.quote, (sys.executable, at("counter.py"), *(at(g) if g == "game.py" else g for g in game)))), at("log")))):
+            for name, text in (("game.py", GAME), ("counter.py", COUNTER)):
                 with open(at(name), "w") as f:
                     f.write(text)
-            os.chmod(at("go.sh"), 0o700)
-            env = {k: v for k, v in QUIET.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY")}
-            env.update(XDG_RUNTIME_DIR=d, QT_QPA_PLATFORM="offscreen", XDG_CONFIG_HOME=d, XDG_CACHE_HOME=d, LIBGL_ALWAYS_SOFTWARE="1", KWIN_COMPOSE="Q")
-            said = subprocess.run(["dbus-run-session", "kwin_wayland", "--virtual", "--width", "1920", "--height", "1080", "--xwayland", "--no-lockscreen",
-                                   "--socket", "headroom-test", "--exit-with-session", at("go.sh")], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60).stdout
-            self.assertNotIn("Rendering a layer failed", said)
-            with open(at("log")) as f:
-                return f.read()
+            return on_kde(d, sys.executable, at("counter.py"), *(at(g) if g == "game.py" else g for g in game))
 
     def counted(self, said):
         m = re.search(r"Window of (\d+) x (\d+)(, in front)?: ([\d.]+) frames per second", said)

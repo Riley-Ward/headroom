@@ -13,7 +13,7 @@ READINGS = ("ac", "gpu", "gpu_w", "gpu_lim", "gpu_c", "gpu_target", "gpu_mhz", "
             "cpu", "cpu_w", "cpu_c", "cpu_top", "cpu_base", "cpu_limit", "batt_w")
 # what `capabilities` says on Linux instead
 ON_LINUX = {"Unavailable (no Energy Meter)": "Unavailable (no power meter that is open to users)", "Motherboard zone only": "The processor's own sensor",
-            "Display counter (full screen only)": "Not on Linux yet", "None (Windows power mode)": "None (the laptop's power mode)",
+            "Display counter (full screen only)": "The X server (the window in front)", "None (Windows power mode)": "None (the laptop's power mode)",
             "PDH (load & VRAM only)": "Not on Linux yet", "Resting on battery; read once a program uses the card": "Asleep; read once a program uses the card"}
 
 
@@ -146,7 +146,7 @@ def details(s):
     cards = winapi.adapters()
     asked = nv and nv.ok and not s._off()
     return {
-        **({"linux": winapi.details()} if winapi.LINUX else {}),
+        **({"linux": {**winapi.details(), "X server": s.frames.about()}} if winapi.LINUX else {}),
         "model": winapi.model(),
         "memory_sticks": _sticks(*s.sticks),
         "gpu_library": {

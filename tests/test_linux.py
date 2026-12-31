@@ -39,10 +39,13 @@ LEGION = {
     CPU + "cpufreq/policy0/scaling_driver": "intel_pstate", CPU + "cpufreq/policy0/scaling_governor": "powersave",
     CPU + "intel_pstate/no_turbo": "0", CPU + "intel_pstate/max_perf_pct": "100",
     CPU + "cpu0/thermal_throttle/package_throttle_count": "12", CPU + "cpu1/thermal_throttle/package_throttle_count": "13",
+    CPU + "cpu0/thermal_throttle/package_throttle_total_time_ms": "0", CPU + "cpu1/thermal_throttle/package_throttle_total_time_ms": "0",
     RAPL + "/name": "package-0", RAPL + "/energy_uj": None, RAPL + "/constraint_0_name": "long_term", RAPL + "/constraint_0_power_limit_uw": "80000000",
     "/sys/class/powercap/intel-rapl:0:0/name": "core", "/sys/class/powercap/intel-rapl-mmio:0/name": "package-0",
     "/sys/firmware/acpi/platform_profile": "performance", "/sys/firmware/acpi/platform_profile_choices": "low-power balanced performance",
     LIMIT + "current_value": "80", LIMIT + "min_value": "55", LIMIT + "max_value": "115",
+    LIMIT.replace("ppt_pl1_spl", "gpu_nv_ctgp") + "current_value": "65", LIMIT.replace("ppt_pl1_spl", "gpu_nv_ctgp") + "min_value": "0",
+    LIMIT.replace("ppt_pl1_spl", "gpu_nv_ctgp") + "max_value": "0",             # as a real one says it: there's nothing to choose
     "/sys/class/firmware-attributes/thinklmi/attributes/SecureBoot/current_value": "Enable",
     "/sys/class/power_supply/ACAD/type": "Mains", "/sys/class/power_supply/ACAD/online": "1",
     "/sys/class/power_supply/BAT0/type": "Battery", "/sys/class/power_supply/BAT0/status": "Charging", "/sys/class/power_supply/BAT0/capacity": "77",
@@ -80,6 +83,9 @@ class Made(linux.Files):
         self.asked.add(path)
         return self.files.get(path)
 
+    def raw(self, path, most=0):
+        return self.read(path) or b""
+
     def find(self, pattern):
         """As a shell does it: a star stays within its part of the path, and folders count too."""
         parts = pattern.split("/")
@@ -103,6 +109,7 @@ def on_linux(changes=()):
             all_of.enter_context(mock.patch.object(m, "winapi", linux))
         all_of.enter_context(mock.patch.object(linux, "files", made))
         all_of.enter_context(mock.patch("time.monotonic", lambda: clock[0]))
+        all_of.enter_context(mock.patch.dict(os.environ, DISPLAY="", WAYLAND_DISPLAY=""))      # not this PC's own desktop
         yield made
 
 
@@ -563,9 +570,9 @@ class Report(unittest.TestCase):
                      "Card in use: RTX 5070 Laptop GPU, driver 620.85.02",
                      "Screen driven by: Raptor Lake-S UHD Graphics", "Power mode: Performance", "Power: plugged in", "Card load: 97%", "Card power: 98.5 W of 115 W",
                      "Card temp: 74 °C", "Video memory: 6.0 GB of 8.0 GB", "Processor load: 50%", "Processor temp: 81 °C", "Fastest core: 4600 MHz, rated 2100 MHz", "Battery: 30.0 W",
-                     "GPU load: NVML (620.85.02)", "CPU temp: The processor's own sensor", "Frame rate: Not on Linux yet", "CPU power: Unavailable (no power meter that is open to users)",
-                     "Desktop: KDE, wayland", "Clock driver: intel_pstate, powersave", "Processor's power limits: long_term 80 W", "Laptop's own limits: ppt_pl1_spl 80 (55 to 115)",
-                     "Slowed by heat since the start: package 13 times", "Cards: Intel: awake, NVIDIA: awake"):
+                     "GPU load: NVML (620.85.02)", "CPU temp: The processor's own sensor", "Frame rate: The X server (the window in front)", "X server: doesn't answer", "CPU power: Unavailable (no power meter that is open to users)",
+                     "Desktop: KDE, wayland", "Clock driver: intel_pstate, powersave", "Processor's power limits: long_term 80 W", "Laptop's own limits: gpu_nv_ctgp 65, ppt_pl1_spl 80 (55 to 115)",
+                     "Slowed by heat since the start: package 13 times, 0.0 s in all", "Cards: Intel: awake, NVIDIA: awake"):
             self.assertIn(part, said)
         for part in ("Windows", "G-Helper", "None,", "0.0 GB", "SecureBoot"):
             self.assertNotIn(part, said)

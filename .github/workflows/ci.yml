@@ -70,7 +70,7 @@ jobs:
           if ($null -eq $read -or $read -lt $used - 15) { throw "Headroom reads too little: $read% instead of at least $used%" }
 
   linux:
-    # Only the hardware report and a window with live readings work on Linux so far. These machines are virtual: they have no graphics card, battery, or heat sensors.
+    # An early version: it judges a game, but keeps no reports yet. These machines are virtual: they have no graphics card, battery, or heat sensors.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,7 +82,7 @@ jobs:
           python-version: "3.13"
 
       - name: Run unit tests
-        run: python -m unittest tests.test_linux tests.test_headroom_look tests.test_rules tests.test_rules_linux tests.test_since tests.test_compare tests.test_sticks
+        run: python -m unittest tests.test_linux tests.test_headroom_look tests.test_rules tests.test_rules_linux tests.test_screens tests.test_since tests.test_compare tests.test_sticks
 
       - name: Try the hardware report
         run: python headroom.pyw --probe
@@ -94,6 +94,9 @@ jobs:
         run: |
           which Xvfb || { sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb; }
           python -m unittest -v tests.test_live_linux.Window
+
+      - name: Count the frames of a stand-in for a game, and judge it
+        run: python -m unittest -v tests.test_live_linux.Playing
 
       - name: Check the processor load and memory with half of the cores busy
         run: |

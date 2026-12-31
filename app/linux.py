@@ -5,7 +5,7 @@ only `stat` and `statm` are read, which the kernel fills in by itself. What is b
 (`exe`, `io`, `fdinfo`) or comes out of a program's own memory (`cmdline`) is left alone, so a game with anti-cheat is never touched.
 The one exception is the command line of Steam's `reaper`, which starts the games: steam.py finds the running game with it.
 
-Not here yet: the window in front, the screen's refresh rate and the frame rate.
+The window in front, the frame rate and the screens' rates come from the desktop: see screens.py.
 Graphics cards from AMD and Intel are named, but not read. What is read of AMD's processors was never tried on one.
 """
 import ctypes as C
@@ -15,7 +15,7 @@ import platform
 import re
 import time
 
-from . import nvml
+from . import nvml, screens
 from .nvml import R_BRAKE, R_HWTHERM, R_IDLE, R_POWER, R_SWTHERM      # noqa: F401 - the rest takes them from here
 
 LINUX = True
@@ -34,6 +34,14 @@ class Files:
                 return f.read(most).decode("utf-8", "replace").strip("\0\n ")
         except OSError:
             return None
+
+    def raw(self, path, most=1 << 16):
+        """The bytes of a file, or b""."""
+        try:
+            with open(path, "rb") as f:
+                return f.read(most)
+        except OSError:
+            return b""
 
     def find(self, pattern):
         """The files that fit, with 10 after 9."""
@@ -140,6 +148,7 @@ def cpu_times():
 
 class Counters:
     """What Windows' performance counters give, under the same names and in the same units. What this PC lacks is absent."""
+    HOT = 0.2                                           # of the time slowed down by heat; laptops touch their limit for a moment all the time
 
     def __init__(self):
         self.c = {}
@@ -150,6 +159,8 @@ class Counters:
         self.heat = self._sensor()
         self.meters = [z for z in files.find("/sys/class/powercap/intel-rapl:*") if z.count(":") == 1       # AMD's processors have it by this name too
                        and (files.read(z + "/name") or "").startswith("package") and files.read(z + "/energy_uj") is not None]
+        # The time, and not how often: the kernel counts every short peak as well, even one that cost nothing
+        self.slowed = files.find(CPU + "cpu*/thermal_throttle/*_throttle_total_time_ms")
         self.disks = {}
         self.prev = self._grown()
 
@@ -188,6 +199,7 @@ class Counters:
                 disks[f[2]] = n[0] + n[4], n[2] + n[6], n[3] + n[7], n[9]
         vm = dict(line.split(None, 1) for line in (files.read("/proc/vmstat") or "").split("\n") if " " in line)
         return {"t": time.monotonic(), "cpu": _cpu_line(), "disks": disks, "energy": _nums(z + "/energy_uj" for z in self.meters),
+                "slowed": {p: v for p in self.slowed for v in _nums([p])},
                 # memory that was pushed out and is needed again: programs' own, and files'
                 "pages": sum(int(vm.get(k, 0)) for k in ("pswpin", "workingset_refault_file"))}
 
@@ -214,6 +226,8 @@ class Counters:
                 out["disk_lat"] = [(n, v[2] / 1000 / v[0] if v[0] > 0 else 0.0) for n, v in both.items()]
                 out["disk_bytes"] = [("_Total", max(0, sum(v[1] for v in both.values())) * 512 / dt)]
             out["pages_in"] = [("_Total", max(0, b["pages"] - a["pages"]) / dt)]
+            if max((v - a["slowed"].get(p, v) for p, v in b["slowed"].items()), default=0) >= self.HOT * 1000 * dt:
+                out["zone_reason"] = [("Processor", 1)]                             # Windows' number for heat
             watts = [(y - x) / 1000 / dt for x, y in zip(a["energy"], b["energy"])]
             if watts and min(watts) >= 0:               # below 0: a meter has started again from the beginning
                 out["energy"] = [("RAPL_Package%d_PKG" % i, w) for i, w in enumerate(watts)]
@@ -334,40 +348,45 @@ def display(name=None):
     on = [p.rsplit("/", 1)[1] for p in on]
     if name is None and len(on) == 1 or name in on:
         name = name or on[0]
-        at = FrameCounter().card(name)
-        return name, next((a["name"] for a in adapters() if a["luid"] == at), "")
+        return name, next((a["name"] for a in adapters() if a["luid"] == _wired_to(name)), "")
     return None, ""
 
 
+def _wired_to(device):
+    """The graphics chip that has this screen, as `adapters` numbers them."""
+    said = files.read("/sys/class/drm/%s/device/uevent" % device.split("-")[0]) if device else None
+    place = re.search(r"^PCI_SLOT_NAME=(\w+:\w+:\w+\.\w+)$", said or "", re.M)
+    return _luid(place[1]) if place else None
+
+
 def refresh(device=None):
-    return None                                         # the desktop knows it, and isn't asked yet
-
-
-def foreground():
-    return None, 0
-
-
-def window_monitor(hwnd):
-    return "", False
+    """(width, height, Hz now, the most Hz that the screen can do at that size), or None if the desktop doesn't say."""
+    now = screens.modes()
+    here = now.get(device.split("-", 1)[1]) if device else None
+    if not here and len(now) == 1:
+        here, = now.values()
+    if not here:
+        return None
+    w, h, hz = here
+    at = "/sys/class/drm/%s/" % device
+    known = screens.rates(files.raw(at + "edid"), w, h) if device else []
+    # the kernel lists each size once for every rate that the cable and the chip can carry, too: what is missing are the highest
+    known = known[:(files.read(at + "modes") or "").split("\n").count("%dx%d" % (w, h))]
+    return w, h, round(hz), max([round(hz)] + known)
 
 
 def has_window(pids, main=None):
-    return True
+    return True                                         # a game is over when it ends
 
 
-class FrameCounter:
-    """The frames can't be counted yet. What is known is which chip a screen is wired to."""
+class FrameCounter(screens.Frames):
+    """The window in front and its frames, and which chip a screen is wired to."""
+    card = staticmethod(_wired_to)
 
-    def card(self, device):
-        said = files.read("/sys/class/drm/%s/device/uevent" % device.split("-")[0]) if device else None
-        place = re.search(r"^PCI_SLOT_NAME=(\w+:\w+:\w+\.\w+)$", said or "", re.M)
-        return _luid(place[1]) if place else None
-
-    def count(self, device):
-        return None
-
-    def forget(self, device=None):
-        pass
+    def window_monitor(self, window):
+        """(screen, True): the frames belong to the window here, so they are the game's even if it doesn't fill the screen."""
+        on = [p for p in files.find("/sys/class/drm/card*-%s/status" % glob.escape(self.screen(window) or "?")) if files.read(p) == "connected"]
+        return on[0].split("/")[-2] if len(on) == 1 else "", True
 
 
 # ---------------------------------------------------------------- power, memory, settings
@@ -511,9 +530,10 @@ def details():
         maker, name = a.split("/")[-3], a.split("/")[-1]
         if maker.startswith(("lenovo-wmi", "asus-armoury")) and re.match(r"ppt_|nv_|gpu_(nv_|temp|mode|mux)|cpu_temp", name):
             now, low, high = (_num(a + "/" + k) for k in ("current_value", "min_value", "max_value"))
-            others.append("%s %s%s" % (name, now, " (%s to %s)" % (low, high) if None not in (low, high) else ""))
-    held = ["%s %d times" % (what, max(v)) for what, v in (
-        (k, _nums(files.find(CPU + "cpu*/thermal_throttle/%s_throttle_count" % k))) for k in ("core", "package")) if v]
+            others.append("%s %s%s" % (name, now, " (%s to %s)" % (low, high) if None not in (low, high) and low < high else ""))
+    most = lambda what: max(_nums(files.find(CPU + "cpu*/thermal_throttle/" + what)), default=None)
+    held = ["%s %d times%s" % (k, n, ", %.1f s in all" % (ms / 1000) if ms is not None else "") for k, n, ms in (
+        (k, most(k + "_throttle_count"), most(k + "_throttle_total_time_ms")) for k in ("core", "package")) if n is not None]
     meter = files.read(zone + "/name") is not None and ("open" if files.read(zone + "/energy_uj") is not None else "closed to users")
     cards = ["%s: %s" % ({0x10DE: "NVIDIA", 0x1002: "AMD", 0x8086: "Intel"}.get(maker, "another maker"), "asleep" if _sleeps(place) else "awake")
              for place, (maker, _) in _cards().items()]
@@ -527,7 +547,7 @@ def details():
         ("Processor's power meter", meter),
         ("Processor's power limits", ", ".join(limits)),
         ("Laptop's own limits", ", ".join(others)),
-        ("Slowed by heat since the start", ", ".join(held))) if v}
+        ("Slowed by heat since the start", "; ".join(held))) if v}
 
 
 def lower_own_priority():

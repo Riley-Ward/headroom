@@ -3,6 +3,7 @@
 As in `rules`, these are pure functions over samples and facts, so all of it is tested on any system.
 """
 FAST = "Performance", "Maximum power"                   # the laptop's power modes with nothing to gain above them
+DISPLAYS = "System Settings > Display & Monitor", "Settings > Displays", "your desktop's display settings"           # in KDE, GNOME, and others
 KNOWN = {                                               # names have 15 letters at most
     "linux kernel": "with its drivers", "kwin_wayland": "KDE drawing the desktop", "kwin_x11": "KDE drawing the desktop",
     "plasmashell": "KDE's desktop", "gnome-shell": "GNOME's desktop", "xwayland": "windows of older programs", "xorg": "draws the desktop",
@@ -89,6 +90,10 @@ def words(code, detail, advice, ss, facts):
         advice = advice.replace("in the game's settings, or in the NVIDIA app or Control Panel", "in the game's settings", 1).replace(
             "in the game's settings, or in AMD Software", "in the game's settings", 1).replace(
             "; for a better picture", ", and look for a limit in MangoHud, Gamescope or the launch options in Steam, if you use them; for a better picture", 1)
+        _, _, now, most = facts.get("refresh") or (0, 0, 0, 0)
+        if most > now and "your screen's" in detail:    # the screen itself is the cap, and it can do more
+            advice = advice.replace("Nothing is wrong. For more frames, raise", "Your screen can do %d Hz at this resolution, so choose that first (%s). If the frame rate doesn't "
+                                    "follow, raise" % (most, _where(facts, *DISPLAYS)), 1)
     elif code == "gpu_power" and not n("gpu_lim"):
         how = faster(facts)
         advice = (how[0].upper() + how[1:] + ", with the original charger. " if how else "") + "Lower graphics settings%s help." % (" also" if how else "")
@@ -97,7 +102,7 @@ def words(code, detail, advice, ss, facts):
     elif code == "bg_gpu":
         advice = advice.replace("This is Windows drawing the desktop along with the game.", "This is the desktop, which is drawn along with the game.", 1)
     elif code == "refresh":
-        advice = _where(facts, "System Settings > Display & Monitor", "Settings > Displays", "Your desktop's display settings") + ": choose the higher refresh rate."
+        advice = _where(facts, *DISPLAYS)[0].upper() + _where(facts, *DISPLAYS)[1:] + ": choose the higher refresh rate."
     elif code == "detour" and vals(ss, "batt"):
         advice = ("See if the laptop's BIOS can connect the screen straight to the graphics card (often called discrete graphics or a MUX switch). "
                   "This uses more battery, so switch back afterwards. An external screen may only need another port.")

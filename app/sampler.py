@@ -238,9 +238,10 @@ class Sampler:
             self.misses = self.misses + 1 if nv.get("gpu") is None and nv.get("gpu_c") is None else 0
             # a card that is just waking up can miss a second; one that G-Helper switches off is gone at once
             self.lost = self.lost or self.misses >= (1 if self.gh and self.gh["eco"] else 3)
-        hwnd, fg_pid = winapi.foreground()
-        device, covers = winapi.window_monitor(hwnd) if hwnd else ("", False)
-        flips, flips_at = self.frames.count(device), time.monotonic()
+        desk = self.frames if winapi.LINUX else winapi  # on Linux, one connection to the X server tells all of this
+        hwnd, fg_pid = desk.foreground()
+        device, covers = desk.window_monitor(hwnd) if hwnd else ("", False)
+        flips, flips_at = self.frames.count(device), self.frames.at if winapi.LINUX else time.monotonic()
         cur = {"t": t, "procs": procs, "idle": idle, "total": total, "held": nv.get("held", {}),
                "device": device, "flips": flips, "flips_at": flips_at, "card": self.frames.card(device), "shown": None}
         prev, self.prev = self.prev, cur
@@ -248,6 +249,9 @@ class Sampler:
         load = {pid: max(gpu3d.get(pid, 0), gpu_other.get(pid, 0)) for pid in set(gpu3d) | set(gpu_other)}
         game = self.finder.find(procs, load, vram, fg_pid, covers, t, self._memory_by_pid(d))
         front = bool(game and fg_pid in procs and self.finder.same(game, procs[fg_pid]))
+        if winapi.LINUX:
+            self.frames.follow(hwnd if front else None)
+            front = front or bool(game) and not self.frames.knows(self.finder.family)      # a game without a window there may well be in front
         if game and self._closing(game, hwnd if front else None, procs, load):
             self.finder.end(game)
             game = None
@@ -331,6 +335,8 @@ class Sampler:
         if game:
             s["game"] = self._game(game, kin, prev, cur, dt, game_cpu, gpu3d, gpu_other if self._sure() else {}, vram, shared)
             s["game"].update(fg=front, covers=front and covers)
+            if winapi.LINUX:                            # nobody tells how much of the card's load is the game's, only whether the card has any
+                s["game"]["on_card"] = (0 if asleep else s["gpu"]) if len(self.cards) > 1 else None
         return s
 
     def _asleep(self, d, power):
@@ -460,6 +466,8 @@ class Sampler:
     def close(self):
         self.nv.close()
         self.pdh.close()
+        if winapi.LINUX:
+            self.frames.close()
 
 
 class Loop(threading.Thread):

@@ -139,7 +139,7 @@ def stopped(data):
 
 
 def on_linux():
-    """The window on Linux: so far, it shows the live readings only."""
+    """The window on Linux. It doesn't keep reports yet."""
     from app import desktop
     lock = desktop.OnlyOne()
     if not lock.first():

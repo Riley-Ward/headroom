@@ -1,0 +1,645 @@
+"""The window in front, its frames, and the screens' rates, tried with stand-ins for the X server and the Wayland desktop.
+Then the whole way from such a desktop to the verdict. The stand-ins follow the published protocols; they don't prove that a real desktop answers the same way.
+Runs on every system."""
+import contextlib
+import os
+import socket
+import struct
+import threading
+import unittest
+from unittest import mock
+
+from app import linux, rules, sampler, screens, session
+from tests.test_linux import CARD, DRM, INSIDE, LEGION, Library, on_linux, stat, steam_game
+
+ROOT, GAME, INNER, OTHER, DESK, TINY = 1, 0x400001, 0x400002, 0x800001, 0xA00001, 0xC00001
+BASE, MASK = 0x600000, 0x1FFFFF
+ATOMS = {b"_NET_ACTIVE_WINDOW": 300, b"_NET_CLIENT_LIST": 301, b"eDP-1": 401, b"HDMI-A-1": 402}
+MAJOR = {b"Present": 150, b"X-Resource": 151, b"RANDR": 140, b"XWAYLAND": 152}
+
+
+def take(s, n):
+    out = b""
+    while len(out) < n:
+        more = s.recv(n - len(out))
+        if not more:
+            raise EOFError
+        out += more
+    return out
+
+
+class Desk:
+    """An X server with a game, the window that it draws in, another program and the desktop itself. `show` finishes frames."""
+
+    def __init__(self):
+        self.windows = {ROOT: (0, (0, 0, 4480, 1600), 0), GAME: (ROOT, (0, 0, 2560, 1600), 9100), INNER: (GAME, (0, 0, 2560, 1600), 9100),
+                        OTHER: (ROOT, (2700, 100, 800, 600), 700), DESK: (ROOT, (0, 0, 2560, 1600), 1), TINY: (ROOT, (0, 0, 10, 10), 700)}
+        self.front, self.managed, self.missing = GAME, [GAME, OTHER], ()
+        self.monitors = [(b"eDP-1", 0, 0, 2560, 1600), (b"HDMI-A-1", 2560, 0, 1920, 1080)]
+        self.refuse, self.silent, self.connections, self.asked, self.wrong, self.ids = False, False, 0, set(), [], set()
+        self.lock, self.s, self.watched, self.seq = threading.Lock(), None, {}, 0
+
+    def connect(self, path):
+        if self.silent:
+            raise ConnectionRefusedError(path)
+        ours, theirs = socket.socketpair()
+        ours.settimeout(5)
+        self.connections += 1
+        self.s, self.watched, self.seq, self.ids = theirs, {}, 0, set()
+        threading.Thread(target=self.run, args=(theirs,), daemon=True).start()
+        return ours
+
+    def hang_up(self):
+        self.s.shutdown(socket.SHUT_RDWR)
+        self.s.close()
+
+    def show(self, window, n, kind=0, mode=1, last=0.0, apart=0.0, event=1):
+        """That many finished frames, told to whoever watches this window, as xserver's present_event.c does it."""
+        with self.lock:
+            if window in self.watched:                  # all at once: Linux takes only a few hundred small messages that nobody has read yet
+                self.s.sendall(b"".join(struct.pack("<BBHIHBBIIIQQ", 35, MAJOR[b"Present"], self.seq, 2, event, kind, mode, self.watched[window], window, 0,
+                                                    round(1e6 * max(0, last - (n - 1 - i) * apart)), 0) for i in range(n)))
+
+    def run(self, s):
+        try:
+            self.serve(s)
+        except (EOFError, OSError):
+            pass
+        finally:
+            s.close()
+
+    def reply(self, extra=0, body=b"", more=b""):
+        more += b"\0" * (-len(more) % 4)
+        with self.lock:
+            self.s.sendall(struct.pack("<BBHI", 1, extra, self.seq, len(more) // 4) + body.ljust(24, b"\0") + more)
+
+    def error(self, code, about):
+        with self.lock:
+            self.s.sendall(struct.pack("<BBHI", 0, code, self.seq, about) + b"\0" * 24)
+
+    def serve(self, s):
+        _, _, _, name, secret = struct.unpack("<BxHHHHxx", take(s, 12))
+        self.secret = take(s, name + -name % 4 + secret + -secret % 4)[-16:]
+        if self.refuse:
+            s.sendall(struct.pack("<BBHHH", 0, 3, 11, 0, 1) + b"no!\0")
+            return
+        maker = b"The X.Org Foundation"
+        body = struct.pack("<IIIIHHBB", 12401015, BASE, MASK, 0, len(maker), 65535, 1, 2) + b"\0" * 10 + maker + b"\0" * 16 + struct.pack("<I", ROOT) + b"\0" * 36
+        s.sendall(struct.pack("<BBHHH", 1, 0, 11, 0, len(body) // 4) + body)
+        names = {v: k for k, v in ATOMS.items()}
+        while True:
+            op, extra, long = struct.unpack("<BBH", take(s, 4))
+            body = take(s, 4 * long - 4)
+            first = struct.unpack_from("<I", body)[0] if len(body) >= 4 else 0
+            with self.lock:
+                self.seq = self.seq + 1 & 0xFFFF
+            self.asked.add((op, extra) if op > 127 else op)
+            at = self.windows.get(first)
+            if op == 98:                                # QueryExtension
+                name = body[4:4 + (first & 0xFFFF)]
+                major = 0 if name in self.missing else MAJOR.get(name, 0)
+                self.reply(body=struct.pack("<BBBB", bool(major), major, 0, 0))
+            elif op == 16:                              # InternAtom
+                self.reply(body=struct.pack("<I", ATOMS.get(body[4:4 + (first & 0xFFFF)], 0)))
+            elif op == 17 and first in names:           # GetAtomName
+                self.reply(body=struct.pack("<H", len(names[first])), more=names[first])
+            elif op == 20:                              # GetProperty
+                what, most = struct.unpack_from("<I", body, 4)[0], struct.unpack_from("<I", body, 16)[0]
+                self.wrong += [] if first == ROOT and what in (300, 301) else [("property", first, what)]
+                said = [self.front] * bool(self.front) if what == 300 else self.managed
+                said = said[:most]
+                self.reply(32 if said else 0, struct.pack("<III", 33 if said else 0, 0, len(said)), struct.pack("<%dI" % len(said), *said))
+            elif not at and op in (14, 15, 40):
+                self.error(3, first)
+            elif op == 15:                              # QueryTree
+                kids = [w for w, (parent, _, _) in self.windows.items() if parent == first]
+                self.reply(body=struct.pack("<IIH", ROOT, 0, len(kids)), more=struct.pack("<%dI" % len(kids), *kids))
+            elif op == 14:                              # GetGeometry
+                self.reply(24, struct.pack("<IhhHHH", ROOT, *at[1], 0))
+            elif op == 40:                              # TranslateCoordinates
+                dx, dy = struct.unpack_from("<hh", body, 8)
+                self.reply(1, struct.pack("<Ihh", 0, at[1][0] + dx, at[1][1] + dy))
+            elif op in (150, 140) and extra == 0:       # which version
+                self.reply(body=struct.pack("<II", 1, 5))
+            elif op == 140 and extra == 42:             # GetMonitors
+                self.reply(body=struct.pack("<III", 0, len(self.monitors), len(self.monitors)), more=b"".join(
+                    struct.pack("<IBBHhhHHIII", ATOMS[n], 0, 1, 1, x, y, w, h, 340, 190, 77) for n, x, y, w, h in self.monitors))
+            elif op == 150 and extra == 3:              # SelectInput
+                event, window, mask = struct.unpack("<III", body)
+                if mask:
+                    self.wrong += [] if mask == 2 and event & ~MASK == BASE and event not in self.ids else [("select", event, window, mask)]
+                    self.ids.add(event)
+                if window not in self.windows:
+                    self.error(3, window)
+                    continue
+                with self.lock:
+                    if mask:
+                        self.watched[window] = event
+                    elif self.watched.get(window) == event:
+                        del self.watched[window]
+            elif op == 151 and extra == 0:
+                self.reply(body=struct.pack("<HH", 1, 2))
+            elif op == 151 and extra == 4:              # QueryClientIds
+                window = struct.unpack_from("<I", body, 4)[0]
+                pid = self.windows.get(window, (0, 0, 0))[2]
+                self.reply(body=struct.pack("<I", bool(pid)), more=struct.pack("<IIII", window & ~MASK, 2, 4, pid) if pid else b"")
+            else:
+                self.wrong.append(("request", op, extra))
+                self.error(1, 0)
+
+
+@contextlib.contextmanager
+def at(desk, display=":0", **env):
+    with mock.patch.object(screens, "_connect", desk.connect), mock.patch.dict(os.environ, {"DISPLAY": display, "XAUTHORITY": os.devnull, **env}):
+        yield desk
+
+
+class Counting(unittest.TestCase):
+    def setUp(self):
+        self.desk = Desk()
+        cm = at(self.desk)
+        cm.__enter__()
+        self.addCleanup(cm.__exit__, None, None, None)
+        self.clock = 1000.0
+        p = mock.patch("time.monotonic", lambda: self.clock)
+        p.start()
+        self.addCleanup(p.stop)
+        self.f = screens.Frames()
+        self.addCleanup(self.f.close)
+        self.addCleanup(lambda: self.assertEqual(self.desk.wrong, []))          # nothing but what it may ask, whatever a test does
+
+    def second(self, *shown, window=GAME):
+        """One second as the sampler sees it: these frames, then the count, then what is followed next."""
+        self.f.foreground()                             # has an answer, so all that was asked before is done
+        for w, n in shown:
+            self.desk.show(w, n)
+        self.clock += 1
+        out = self.f.count()
+        self.f.follow(window)
+        return out
+
+    def test_the_window_in_front(self):
+        self.assertEqual(self.f.foreground(), (GAME, 9100))
+        self.assertEqual(self.f.screen(GAME), "eDP-1")
+        self.assertEqual(self.f.screen(OTHER), "HDMI-A-1")
+        self.desk.front = OTHER
+        self.assertEqual(self.f.foreground(), (OTHER, 700))
+        self.desk.front = 0                             # as when a program is in front that draws on Wayland directly
+        self.assertEqual(self.f.foreground(), (None, 0))
+        self.desk.front = 0x999                         # it has just closed
+        self.assertEqual(self.f.foreground(), (0x999, 0))
+        self.assertEqual(self.f.screen(0x999), "")
+        self.assertEqual(self.desk.connections, 1)
+
+    def test_frames(self):
+        got = [self.second((INNER, 60), (GAME, 2), (OTHER, 500)) for _ in range(5)]
+        self.assertEqual(got[:2], [None, None])         # it only just began to look
+        self.assertEqual([b - a for a, b in zip(got[2:], got[3:])], [60, 60])
+
+    def test_only_frames(self):
+        """Answers to programs that wait for the screen come the same way, and other programs' frames don't come at all."""
+        self.second()
+        self.second((INNER, 60))
+        before = self.second((INNER, 60))
+        self.desk.show(INNER, 100, kind=1)
+        self.desk.show(INNER, 100, event=2)             # "this picture is free again"
+        self.desk.watched[OTHER] = 1                    # one more that was on its way when Headroom stopped following that window
+        self.desk.show(OTHER, 500)
+        del self.desk.watched[OTHER]
+        self.desk.show(INNER, 30, mode=2)               # skipped by the screen, but drawn by the game
+        self.assertEqual(self.second((INNER, 30)) - before, 60)
+        self.assertEqual(set(self.desk.watched), {GAME, INNER})
+        self.second(window=None)
+        self.f.foreground()
+        self.assertEqual(self.desk.watched, {})         # nothing of a game that isn't in front
+
+    def test_a_window_without_frames(self):
+        self.assertEqual([self.second() for _ in range(4)], [None] * 4)                   # not "0 fps"
+        self.assertEqual([self.second((GAME, 2)) for _ in range(4)], [None] * 4)          # a few frames that some helper draws aren't the game's
+        self.second((INNER, 50))
+        a = self.second((INNER, 50))
+        self.assertEqual(self.second() - a, 0)          # now it's known that they come this way, so none is none
+
+    def test_the_time_between_frames(self):
+        """The readings and the frames don't keep step: with 60 fps, some seconds hold 59 or 61. From frame to frame, it's 60 all the same."""
+        shown, before, got, plain = 1000.004, None, [], []
+        for t in range(12):
+            n = int((self.clock + 1 + (0, -0.02, -0.005)[t % 3] - shown) * 60)
+            shown += n / 60
+            self.f.foreground()
+            self.desk.show(INNER, n, last=shown, apart=1 / 60)
+            self.clock += 1
+            total = self.f.count()
+            self.f.follow(GAME)
+            if total and before:
+                got.append((total - before[0]) / (self.f.at - before[1]))
+                plain.append(total - before[0])
+            before = total and (total, self.f.at)
+        self.assertGreater(max(plain) - min(plain), 0)
+        self.assertLess(max(abs(x - 60) for x in got[1:]), 0.05, got)
+
+    def test_the_time_after_a_hitch(self):
+        for t in range(4):
+            self.second((INNER, 60))
+        self.f.foreground()
+        self.desk.show(INNER, 5, last=self.clock + 0.1, apart=1 / 60)           # five frames, then nothing for most of a second
+        self.clock += 1
+        self.f.count()
+        self.assertEqual(self.f.at, self.clock)
+        for last in (0, self.clock + 5, self.clock - 100):                      # a server that keeps another time
+            self.desk.show(INNER, 60, last=last)
+            self.f.foreground()
+            self.clock += 1
+            self.f.count()
+            self.assertEqual(self.f.at, self.clock)
+
+    def test_a_new_window_inside(self):
+        """Games make a new one when the resolution changes. Its first second isn't whole."""
+        for _ in range(4):
+            a = self.second((INNER, 60))
+        del self.desk.windows[INNER]
+        self.desk.windows[0x400009] = (GAME, (0, 0, 2560, 1600), 9100)
+        self.assertEqual(self.second((INNER, 25)), a + 25)
+        self.f.foreground()
+        self.assertIsNone(self.second((0x400009, 40)))
+        b = self.second((0x400009, 60))
+        self.assertEqual(self.second((0x400009, 60)) - b, 60)
+
+    def test_another_window(self):
+        for _ in range(4):
+            self.second((INNER, 60))
+        self.second((INNER, 60), window=OTHER)
+        self.assertIsNone(self.second((OTHER, 30), window=OTHER))
+        a = self.second((OTHER, 30), window=OTHER)
+        self.assertEqual(self.second((OTHER, 30), (INNER, 60), window=OTHER) - a, 30)
+        self.assertEqual([self.second(window=DESK) for _ in range(4)][1:], [None] * 3)          # what was learned about one window says nothing about the next
+
+    def test_whose_windows(self):
+        self.assertTrue(self.f.knows({5, 9100}))
+        self.assertFalse(self.f.knows({5, 6}))
+        self.desk.managed.append(TINY)
+        self.desk.windows[TINY] = (ROOT, (0, 0, 10, 10), 5)
+        self.assertFalse(self.f.knows({5}))             # it doesn't ask every second
+        self.clock += 5
+        self.assertTrue(self.f.knows({5}))
+
+    def test_a_server_that_goes_and_comes_back(self):
+        for _ in range(3):
+            self.second((INNER, 60))
+        self.desk.hang_up()
+        self.assertEqual((self.f.foreground(), self.f.count(), self.f.screen(GAME), self.f.knows({9100})), ((None, 0), None, "", False))
+        self.assertEqual(self.desk.connections, 1)      # it isn't asked over and over
+        self.clock += 31
+        got = [self.second((INNER, 60)) for _ in range(5)]
+        self.assertEqual((self.desk.connections, got[-1] - got[-2]), (2, 60))
+
+    def test_no_server(self):
+        self.desk.silent = True
+        self.assertEqual((self.f.foreground(), self.f.count(), self.f.about()), ((None, 0), None, "doesn't answer"))
+        for display in ("", "elsewhere:0", "localhost:10.0", "tcp/host:1"):
+            self.clock += 31
+            self.desk.silent = False
+            with mock.patch.dict(os.environ, DISPLAY=display):          # one on another computer is never asked
+                self.assertEqual(self.f.foreground(), (None, 0))
+        self.assertEqual(self.desk.connections, 0)
+
+    def test_a_server_that_refuses_or_knows_less(self):
+        self.desk.refuse = True
+        self.assertEqual(self.f.foreground(), (None, 0))
+        self.desk.refuse, self.clock = False, self.clock + 31
+        self.desk.missing = b"Present", b"X-Resource", b"RANDR"
+        self.assertEqual((self.f.foreground(), self.f.screen(GAME), self.f.knows({9100})), ((GAME, 0), "", False))
+        self.assertEqual([self.second((INNER, 60)) for _ in range(4)], [None] * 4)
+        self.assertEqual(self.f.about(), "Xwayland, doesn't tell of frames")
+
+    def test_an_answer_that_makes_no_sense(self):
+        self.f.foreground()
+        with self.desk.lock:
+            self.desk.s.sendall(b"\x01" + b"\xff" * 31 + b"\0" * 10)            # it promises far more than it sends
+        self.f.x.s.settimeout(0.2)
+        self.assertEqual(self.f.foreground(), (None, 0))
+        self.assertIsNone(self.f.x)
+
+    def test_the_report_asks_nothing(self):
+        """The window's own thread makes the report, while the sampler's uses the connection."""
+        self.assertEqual((self.f.about(), self.desk.connections), ("doesn't answer", 0))
+        self.f.foreground()
+        with mock.patch.object(self.f, "_with", side_effect=AssertionError), mock.patch.object(self.f.x, "s", None):
+            self.assertEqual(self.f.about(), "Xwayland, tells of frames")
+        self.desk.hang_up()
+        self.f.foreground()
+        self.assertEqual(self.f.about(), "doesn't answer")
+
+    def test_the_proof(self):
+        entry = lambda number, secret: b"".join([struct.pack(">H", 256)] + [struct.pack(">H", len(p)) + p for p in (b"pc", number, b"MIT-MAGIC-COOKIE-1", secret)])
+        self.assertEqual(screens.cookies(entry(b"0", b"a" * 16) + entry(b"1", b"b" * 16), b"1"), [(b"MIT-MAGIC-COOKIE-1", b"b" * 16)])
+        self.assertEqual(screens.cookies(entry(b"1", b"b" * 16)[:-3], b"7"), [])
+        with mock.patch("builtins.open", mock.mock_open(read_data=entry(b"0", b"s" * 16))):
+            self.f.foreground()
+        self.assertEqual(self.desk.secret, b"s" * 16)
+
+
+def short(clock, w, more_w, h, more_h, flags=0x18):
+    """A mode as in a screen's description: 18 bytes, the clock in 10 kHz."""
+    return struct.pack("<H", clock) + bytes((w & 255, more_w & 255, w >> 8 << 4 | more_w >> 8, h & 255, more_h & 255, h >> 8 << 4 | more_h >> 8)) + b"\0" * 9 + bytes((flags,))
+
+
+def long(clock, w, more_w, h, more_h, flags=0):
+    return (clock - 1).to_bytes(3, "little") + bytes((flags,)) + struct.pack("<8H", w - 1, more_w - 1, 7, 31, h - 1, more_h - 1, 2, 5)
+
+
+def edid(*modes, more=()):
+    """A screen's description with these modes, and with more blocks of 128 bytes."""
+    text = b"\0\0\0\xfc\0Panel".ljust(18, b" ")         # what isn't a mode has no clock
+    first = b"\0\xff\xff\xff\xff\xff\xff\0" + b"\x30\xae" + b"\x11" * 44 + (b"".join(modes) + text * 4)[:72]
+    return first.ljust(126, b"\0") + bytes((len(more), 0)) + b"".join(m.ljust(128, b"\0") for m in more)
+
+
+def shown_as(kind, *modes):
+    """The newer description: a block with modes, after one of another kind."""
+    other, body = b"\x21\0\x04abcd", b"".join(modes)
+    data = other + bytes((kind, 0, len(body))) + body
+    return bytes((0x70, 0x20, len(data), 0, 0)) + data
+
+
+AT60, AT165 = short(28500, 2560, 160, 1600, 146), short(65535, 2560, 80, 1600, 46)         # 60.0 Hz and 150.8 Hz: more doesn't fit into 16 bits
+LAPTOP = edid(AT60, more=[shown_as(0x22, long(746_962, 2560, 160, 1600, 66))])               # 165 Hz
+
+
+class Rates(unittest.TestCase):
+    def test_every_place_where_a_rate_can_stand(self):
+        self.assertEqual(screens.rates(edid(AT60, AT165), 2560, 1600), [60, 151])
+        self.assertEqual(screens.rates(LAPTOP, 2560, 1600), [60, 165])
+        self.assertEqual(screens.rates(edid(AT60, more=[shown_as(0x03, long(74_696, 2560, 160, 1600, 66))]), 2560, 1600), [60, 165])
+        cta = b"\x02\x03\x08\0" + b"data" + AT165 + short(14850, 1920, 280, 1080, 45)
+        self.assertEqual(screens.rates(edid(AT60, more=[cta]), 2560, 1600), [60, 151])
+        self.assertEqual(screens.rates(edid(AT60, more=[cta]), 1920, 1080), [60])
+
+    def test_what_is_no_rate_at_this_size(self):
+        self.assertEqual(screens.rates(LAPTOP, 1920, 1200), [])
+        self.assertEqual(screens.rates(edid(short(7425, 1920, 280, 540, 22, 0x98)), 1920, 540), [])                # interlaced
+        for broken in (b"", None, b"\0" * 128, LAPTOP[:100], LAPTOP[:140], LAPTOP[:128] + b"\x70\x20\xff" + b"\x22\0\xff" * 41 + b"\0\0", LAPTOP[:128] + b"\x02\x03\x7f" + b"\xff" * 125,
+                       LAPTOP[:128] + b"\x02\x03\x04" + b"\xff" * 125):
+            self.assertIsInstance(screens.rates(broken, 2560, 1600), list)
+
+    def asked(self, *outputs, version=4):
+        """What `modes` makes of a Wayland desktop with these screens: (name, flags, w, h, mHz)."""
+        ours, theirs = socket.socketpair()
+        ours.settimeout(5)
+        self.addCleanup(theirs.close)
+        word = lambda t: struct.pack("<I", len(t) + 1) + t + b"\0" * (4 - len(t) % 4)
+        send = lambda who, op, body: theirs.sendall(struct.pack("<IHH", who, op, 8 + len(body)) + body)
+        bound, self.bound = [], []
+
+        def desktop():
+            try:
+                while True:
+                    who, op, size = struct.unpack("<IHH", take(theirs, 8))
+                    body = take(theirs, size - 8)
+                    if (who, op) == (1, 1):
+                        send(2, 0, struct.pack("<I", 4) + word(b"wl_compositor") + struct.pack("<I", 6))
+                        for i in range(len(outputs)):
+                            send(2, 0, struct.pack("<I", 5 + i) + word(b"wl_output") + struct.pack("<I", version))
+                    elif (who, op) == (1, 0):
+                        for new, (name, *ways) in bound:
+                            send(new, 0, struct.pack("<iiiii", 0, 0, 340, 190, 0) + word(b"BOE") + word(b"panel") + struct.pack("<i", 0))
+                            for way in ways:
+                                send(new, 1, struct.pack("<Iiii", *way))
+                            if version >= 4:
+                                send(new, 4, word(name))
+                            send(new, 2, b"")
+                        bound.clear()
+                        send(struct.unpack("<I", body)[0], 0, struct.pack("<I", 1))
+                    else:
+                        number, new = struct.unpack("<I", body[:4])[0], struct.unpack("<I", body[-4:])[0]
+                        self.bound.append((number, struct.unpack("<I", body[-8:-4])[0]))
+                        bound.append((new, outputs[number - 5]))
+            except (OSError, EOFError):
+                pass
+        threading.Thread(target=desktop, daemon=True).start()
+        with mock.patch.object(screens, "_connect", return_value=ours) as connect, mock.patch.dict(os.environ, WAYLAND_DISPLAY="wayland-0", XDG_RUNTIME_DIR="/run/user/1"):
+            found = screens.modes()
+            self.assertEqual(connect.call_args[0][0].replace("\\", "/"), "/run/user/1/wayland-0")
+        return found
+
+    def test_the_mode_in_use(self):
+        self.assertEqual(self.asked((b"eDP-1", (2, 2560, 1600, 165000), (1, 2560, 1600, 60002)), (b"HDMI-A-1", (3, 1920, 1080, 143981), (0, 1920, 1080, 60000))),
+                         {"eDP-1": (2560, 1600, 60.002), "HDMI-A-1": (1920, 1080, 143.981)})
+        self.assertEqual(self.bound, [(5, 4), (6, 4)])
+        self.assertEqual(list(self.asked((b"eDP-1", (3, 2560, 1600, 60002)), version=2).values()), [(2560, 1600, 60.002)])       # an older one doesn't say the name
+        self.assertEqual(self.asked(), {})
+
+    def test_no_desktop_or_one_that_hangs_up(self):
+        with mock.patch.dict(os.environ, WAYLAND_DISPLAY=""):
+            self.assertEqual(screens.modes(), {})
+        ours, theirs = socket.socketpair()
+        theirs.close()
+        with mock.patch.object(screens, "_connect", return_value=ours), mock.patch.dict(os.environ, WAYLAND_DISPLAY="wayland-0"):
+            self.assertEqual(screens.modes(), {})
+
+    def refresh(self, now, device="card1-eDP-1", **files):
+        with on_linux({DRM + "card1-eDP-1/edid": LAPTOP, DRM + "card1-eDP-1/modes": "2560x1600\n2560x1600\n1920x1200", **{DRM + "card1-eDP-1/" + k: v for k, v in files.items()}}), \
+                mock.patch.object(screens, "modes", return_value=now):
+            return linux.refresh(device)
+
+    def test_now_and_the_most(self):
+        self.assertEqual(self.refresh({"eDP-1": (2560, 1600, 60.002), "DP-1": (1, 1, 1)}), (2560, 1600, 60, 165))
+        self.assertEqual(self.refresh({"eDP-1": (2560, 1600, 165.002)}), (2560, 1600, 165, 165))
+        self.assertEqual(self.refresh({"screen 4": (2560, 1600, 60.002)}), (2560, 1600, 60, 165))                # the only one there is
+        self.assertEqual(self.refresh({"eDP-1": (2560, 1600, 60.0)}, modes="2560x1600\n1920x1200"), (2560, 1600, 60, 60))        # the cable can't carry more
+        self.assertEqual(self.refresh({"eDP-1": (2560, 1600, 60.0)}, edid=None), (2560, 1600, 60, 60))
+        self.assertEqual(self.refresh({"eDP-1": (2560, 1600, 144.0)}, edid=edid(AT60)), (2560, 1600, 144, 144))
+        self.assertIsNone(self.refresh({}))
+        self.assertIsNone(self.refresh({"DP-1": (1, 1, 1), "DP-2": (1, 1, 1)}))
+        self.assertIsNone(self.refresh({"DP-1": (1, 1, 1), "DP-2": (1, 1, 1)}, None))
+
+
+FAMILY = [(9001, "steam-launch-wr", 9000, 1), (9002, "wineserver", 9000, 40), (9100, "GameThread", 9001, 9000)]
+TICKS = 10 ** 7 // linux.TICK                           # in a second
+
+
+class Card(Library):
+    """A card that is far from full: 55% busy, 57.5 of 105 W, 60 °C."""
+    load, watts, limit, heat = 55, 57500, 105000, 60
+
+    def __getattr__(self, name):
+        self.NUMBERS = {"nvmlDeviceGetPowerUsage": self.watts, "nvmlDeviceGetEnforcedPowerLimit": self.limit, "nvmlDeviceGetTemperature": self.heat, "nvmlDeviceGetClockInfo": 1867}
+        if name == "nvmlDeviceGetUtilizationRates":
+            return lambda h, to: to.__setitem__(0, self.load) or 0
+        if name == "nvmlDeviceGetPowerManagementLimitConstraints":
+            def most(h, low, high):
+                high._obj.value = 115000
+                return 0
+            return most
+        return super().__getattr__(name)
+
+
+class Verdict(unittest.TestCase):
+    """A laptop with a Steam game in front, read once a second: from the kernel's files, the driver and the desktop to the words in the window."""
+
+    def play(self, seconds=60, fps=60, thread=.88, rest=0, desk=None, files=(), card=Card, hz=60.002, each=None):
+        """The tracker's view after that many seconds. `fps` can be a function of the second, and can give the times of the last frame and between two as well.
+        `each` can change things in every second: (second, files, desk)."""
+        desk = desk or Desk()
+        self.views, tracker = [], session.Tracker()
+        # steady, but not to the frame, as when 60 of them don't fit exactly between two readings
+        rate = fps if callable(fps) else lambda t: fps + (0, 0, -1, 0, 1, 0, 0, -2, 1, 1)[t % 10] * bool(fps)
+        game = steam_game(1245620, "A Game", FAMILY)
+        with on_linux({**game, "/proc/9100/task/9100/stat": stat(9100, "x", 0), DRM + "card1-eDP-1/edid": LAPTOP, DRM + "card1-eDP-1/modes": "2560x1600\n2560x1600", **dict(files)}) as made, \
+                at(desk, XDG_CURRENT_DESKTOP="KDE"), mock.patch.object(linux.C, "CDLL", mock.Mock(side_effect=lambda name: card())), \
+                mock.patch.object(screens, "modes", side_effect=lambda: {"eDP-1": (2560, 1600, hz)}), mock.patch("time.time", lambda: 1.7e9 + made.clock[0]), \
+                mock.patch.object(sampler.os, "cpu_count", return_value=20):
+            s = sampler.Sampler()
+            for t in range(seconds):
+                made.clock[0] += 1
+                busy = t * TICKS
+                made.files["/proc/stat"] = "cpu  %d 0 0 %d 0 0 0 0 0 0" % (busy * (4 + rest), busy * (16 - rest))
+                made.files["/proc/9100/stat"] = stat(9100, "GameThread", int(busy * 3.6), parent=9001, pages=9 * 10 ** 9 // linux.PAGE)
+                made.files["/proc/9100/task/9100/stat"] = stat(9100, "x", int(busy * thread))
+                if each:
+                    each(t, made.files, desk)
+                s.frames.foreground()                   # has an answer, so all that was asked before is done
+                shows = rate(t)
+                n, last, apart = shows if isinstance(shows, tuple) else (shows, 0, 0)
+                desk.show(INNER, n, last=last, apart=apart)
+                desk.show(DESK, 2)
+                x = s.read()
+                if x:
+                    self.views.append(tracker.add(x, s.facts()))
+            self.asked = made.asked
+            s.close()
+            self.assertIsNone(s.frames.x)               # it leaves no connection behind
+        self.assertEqual(desk.wrong, [])
+        return tracker.view
+
+    def test_a_frame_cap_at_the_screens_rate(self):
+        """As a real laptop reported it: 60 fps on a screen that runs at 60 Hz, with a card and a processor that have time to spare."""
+        v = self.play()
+        self.assertEqual((v["mode"], v["code"], v["conf"]), ("game", "cap", "high"))
+        g = v["sample"]["game"]
+        self.assertAlmostEqual(g["fps"], 60, delta=2)
+        self.assertEqual((g["name"], g["fg"], g["covers"], g["thread"], g["via"]), ("A Game", True, True, .88, "Raptor Lake-S UHD Graphics"))
+        self.assertEqual(v["facts"]["refresh"], (2560, 1600, 60, 165))
+        self.assertIn("sits at 60 fps (your screen's 60 Hz)", v["main"]["detail"])
+        self.assertIn("only 55% busy", v["main"]["detail"])
+        also = {x["code"]: x for x in v["also"]}
+        self.assertEqual(also["refresh"]["detail"], "The screen runs at 60 Hz; at this resolution it can do 165 Hz.")
+        self.assertTrue(v["main"]["advice"].startswith("Your screen can do 165 Hz at this resolution, so choose that first (System Settings > Display & Monitor). If the frame rate "
+                                                       "doesn't follow, raise the cap or turn off V-Sync (in the game's settings), and look for a limit in MangoHud"), v["main"]["advice"])
+        self.assertTrue(self.play(hz=60, files={DRM + "card1-eDP-1/edid": edid(AT60)})["main"]["advice"].startswith("Nothing is wrong. For more frames, raise the cap"))
+        self.assertEqual(also["refresh"]["advice"], "System Settings > Display & Monitor: choose the higher refresh rate.")
+
+    def test_a_steady_rate_stays_steady(self):
+        """The readings don't keep step with the frames, so the seconds hold 59, 60 or 61 of them."""
+        shown, plain = [None], []
+
+        def frames(t):
+            now = sampler.time.monotonic()
+            shown[0] = shown[0] or now - 1
+            n = int((now - (0, .02, .005, .012)[t % 4] - shown[0]) * 60)
+            shown[0] += n / 60
+            plain.append(n)
+            return n, shown[0], 1 / 60
+        v = self.play(fps=frames, thread=.95)
+        self.assertEqual({59, 60, 61} - set(plain), set())
+        got = [x["sample"]["game"]["fps"] for x in self.views[-25:]]
+        self.assertLess(max(abs(x - 60) for x in got), 0.1, got)
+        self.assertEqual(v["code"], "cap")
+
+    def test_a_cap_below_the_screens_rate(self):
+        v = self.play(fps=40)
+        self.assertEqual(v["code"], "cap")
+        self.assertTrue(v["main"]["advice"].startswith("Nothing is wrong. For more frames, raise the cap"), v["main"]["advice"])           # a faster screen wouldn't change it
+
+    def test_a_cap_and_a_full_core(self):
+        """At the screen's rate for sure, with a hitch now and then: a core that is nearly full doesn't change the verdict."""
+        v = self.play(fps=lambda t: 57 if t % 10 == 7 else 60, thread=.95)
+        self.assertEqual({x["code"] for x in self.views[-25:]}, {"cap"})
+        self.assertEqual(v["conf"], "medium")
+
+    def test_a_card_at_its_limit(self):
+        class Full(Card):
+            load, watts, limit = 98, 79000, 80000
+        v = self.play(fps=lambda t: 97 + t * 7 % 23, card=Full, hz=165, files={"/sys/firmware/acpi/platform_profile": "balanced"})
+        self.assertEqual(v["code"], "gpu_power")
+        self.assertIn("The card can get up to 115 W. Choose Performance under the battery icon in the system tray, or press Fn+Q", v["main"]["advice"])
+        also = {x["code"]: x for x in v["also"]}
+        self.assertIn("(Raptor Lake-S UHD Graphics) put each frame on the screen", also["detour"]["detail"])
+        self.assertNotIn("refresh", also)
+
+    def test_one_full_core(self):
+        v = self.play(fps=lambda t: 97 + t * 7 % 23, thread=.97, hz=165)
+        self.assertEqual((v["code"], v["conf"]), ("cpu_thread", "high"))
+        v = self.play(fps=0, thread=.97, hz=165)        # without the frame rate, it could be a cap as well, and it says so
+        self.assertEqual((v["code"], v["conf"], v["sample"]["game"]["fps"]), ("cpu_thread", "medium", None))
+        self.assertIn("a frame cap can look the same", v["main"]["detail"])
+
+    def test_the_wrong_chip(self):
+        def none():
+            raise OSError
+        class Idle(Card):
+            load = 0
+        v = self.play(seconds=80, card=Idle, hz=165)
+        self.assertEqual((v["code"], v["conf"]), ("wrong_gpu", "high"))
+        self.assertIn("prime-run %command%", v["main"]["advice"])
+        self.assertTrue(all(x["code"] == "wrong_gpu" for x in self.views[-20:]))                # also while Headroom has let go of the card
+        v = self.play(files={CARD + "/power/runtime_status": "suspended"}, card=none, hz=165)
+        self.assertEqual(v["code"], "wrong_gpu")
+        self.assertNotEqual(self.play(card=Idle, fps=0)["code"], "wrong_gpu")                   # loading: no frames, no load
+        only = {p: None for p in LEGION if p.startswith(INSIDE)}
+        self.assertNotEqual(self.play(card=Idle, files=only)["code"], "wrong_gpu")              # there's no other one
+
+    def test_another_window_in_front(self):
+        def switch(t, files, desk):
+            desk.front = OTHER if t >= 50 else GAME
+            if t == 58:
+                self.assertEqual(desk.watched, {})      # another program's frames are none of Headroom's business
+        v = self.play(each=switch)
+        self.assertEqual(v["code"], "away")
+        self.assertEqual(v["last_active"]["code"], "cap")
+        self.assertIsNone(v["sample"]["game"]["fps"])
+
+        def wayland(t, files, desk):                    # one that the X server doesn't know
+            desk.front = 0 if t >= 50 else GAME
+        self.assertEqual(self.play(each=wayland)["code"], "away")
+
+    def test_a_game_that_the_x_server_does_not_know(self):
+        """It draws on Wayland directly: nobody says whether it's in front, so it's judged, but without a frame rate."""
+        desk = Desk()
+        desk.front, desk.managed = 0, [OTHER]
+        v = self.play(desk=desk)
+        self.assertEqual((v["sample"]["game"]["fg"], v["sample"]["game"]["fps"], v["code"]), (True, None, "cpu_thread"))
+        desk = Desk()
+        desk.silent = True
+        self.assertEqual(self.play(desk=desk)["code"], "cpu_thread")
+
+    def test_heat_by_the_time_it_cost(self):
+        spent = linux.CPU + "cpu3/thermal_throttle/package_throttle_total_time_ms"
+        often = linux.CPU + "cpu3/thermal_throttle/package_throttle_count"
+
+        def hot(ms):
+            def each(t, files, desk):
+                files[spent], files[often] = str(t * ms), str(t * 50)
+            return each
+        free = lambda t: 97 + t * 7 % 23
+        self.assertEqual(self.play(fps=free, thread=.97, hz=165, files={spent: "0"}, each=hot(400))["code"], "cpu_heat")
+        self.assertIn("Linux reports that the processor is slowed because of heat (sensor at 81 °C", self.views[-1]["main"]["detail"])
+        self.assertEqual(self.play(fps=free, thread=.97, hz=165, files={spent: "0"}, each=hot(20))["code"], "cpu_thread")          # fifty times a second, but hardly any time
+
+    def test_the_screen_of_the_game(self):
+        """The game moves to the other screen, which is wired to the card."""
+        def move(t, files, desk):
+            if t >= 40:
+                desk.windows[GAME] = ROOT, (2600, 0, 1800, 1000), 9100
+        v = self.play(each=move, files={DRM + "card2-HDMI-A-1/status": "connected", DRM + "card2-HDMI-A-1/enabled": "enabled"})
+        self.assertEqual((v["facts"]["display"], v["sample"]["game"]["via"]), ("card2-HDMI-A-1", ""))
+        self.assertEqual(self.views[20]["facts"]["display"], "card1-eDP-1")
+
+    def test_nothing_private(self):
+        self.play()
+        self.assertEqual({p for p in self.asked if "/proc/" in p and "cmdline" in p}, {"/proc/9000/cmdline"})
+        self.assertFalse([p for p in self.asked if p.endswith(("/exe", "/io", "/environ", "/maps", "/mem", "/comm")) or "fdinfo" in p])
+
+
+if __name__ == "__main__":
+    unittest.main()

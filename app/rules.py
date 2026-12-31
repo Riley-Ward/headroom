@@ -345,6 +345,9 @@ def limiter(ss, facts, base=None):
     # A laptop's own chip also passes the picture on to the screen, which can outweigh the card in a menu, but not tenfold
     if gpu is not None and sum(1 for s in w if s["game"]["igpu"] > max(30, 10 * s["game"]["gpu"])) >= 0.8 * len(w):
         return "wrong_gpu", "high"
+    # On Linux, nobody tells which chip a program uses. But a card that sleeps or has nothing to do doesn't draw the frames that come
+    if sum(1 for s in w if s["game"].get("on_card") is not None and s["game"]["on_card"] <= 1 and (s["game"]["fps"] or 0) >= 20) >= 0.8 * len(w):
+        return "wrong_gpu", "high"
     if not w[-1]["ac"]:
         return "battery", "high"
     if steady(s["held"].get("brake", 0) for s in w) >= 0.05:
@@ -424,7 +427,8 @@ def limiter(ss, facts, base=None):
 
 def detour(ss):
     """Whether the card draws the game, but the processor's graphics put it on the screen. On battery that's how it should be."""
-    return all(s["game"].get("via") and s["ac"] and s["game"]["gpu"] > max(10, s["game"]["igpu"]) for s in ss)
+    load = lambda g: g["gpu"] if g.get("on_card") is None else g["on_card"]      # on Linux, only the whole card's is known
+    return all(s["game"].get("via") and s["ac"] and load(s["game"]) > max(10, s["game"]["igpu"]) for s in ss)
 
 
 def contributors(ss, facts, base=None, code=None):
@@ -906,9 +910,11 @@ def precheck(ss, facts):
         g, draws = mean(gpu), med(w, "gpu_w")
         apps = listing(top_apps(w, "gpu", 1), lambda v: "%.0f%%" % v)
         if g >= 10:
+            linux = facts.get("linux")                  # nobody tells there which program it is
             add("bad" if g >= 30 else "warn", "Graphics card already %.0f%% busy" % g,
-                ("Used by: %s." % apps if apps else "No single app stands out.") + (" It draws %.0f W." % draws if draws is not None else ""),
-                "Close these, or pause video and animated wallpapers.")
+                ("Used by: %s." % apps if apps else "Which program it is can't be read on Linux yet." if linux else "No single app stands out.") +
+                (" It draws %.0f W." % draws if draws is not None else ""),
+                "Close %s, or pause video and animated wallpapers." % ("programs that draw a lot" if linux else "these"))
         else:
             add("ok", "Graphics card is free", "%.0f%% busy%s." % (g, ", %.0f W" % draws if draws is not None else ""))
         used, total = med(w, "vram", 0), med(w, "vram_total", 0)

@@ -73,6 +73,13 @@ class Wording(unittest.TestCase):
                 for item in x["items"]:
                     self.sound(item, mode, extra)
 
+    def test_a_busy_card_before_a_game(self):
+        """Nobody tells which program it is, so nothing may sound as if Headroom had looked."""
+        for facts, detail, advice in ((on(), "Which program it is can't be read on Linux yet. It draws 40 W.", "Close programs that draw a lot, or pause video and animated wallpapers."),
+                                      ({}, "No single app stands out. It draws 40 W.", "Close these, or pause video and animated wallpapers.")):
+            x = next(i for i in rules.precheck(played(n=30, game=False, gpu=40, gpu_w=40.0, apps=[]), facts)["items"] if i["title"].startswith("Graphics card already"))
+            self.assertEqual((x["detail"], x["advice"]), (detail, advice))
+
     def test_a_power_mode_that_saves(self):
         for mode in ("Low power", "Quiet"):
             self.assertIn("power_mode", rules.contributors(played(), on(power_mode=mode)))

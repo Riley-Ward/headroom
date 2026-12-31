@@ -5,6 +5,7 @@
 import ctypes as C
 import math
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -33,8 +34,9 @@ def tell_scale():
 if SCALE != 1:
     tell_scale()
 
-from app import desktop, linux, sampler, ui             # noqa: E402
+from app import desktop, linux, rules, sampler, screens, ui         # noqa: E402
 from tests.test_linux import CARD, LEGION, Library, Made, stat, steam_game          # noqa: E402
+from tests.test_screens import GAME as WINDOW, Desk, at             # noqa: E402
 
 faults, opened, clock = [], [], [5000.0]
 progs = {}
@@ -57,11 +59,13 @@ class Lib(Library):
         return super().__getattr__(name)
 
 
-def readings(n, **changes):
-    """That many seconds of the made-up laptop, through the real sampler."""
-    out = []
+def readings(n, fps=0, **changes):
+    """That many seconds of the made-up laptop, through the real sampler and a made-up desktop."""
+    out, desk = [], Desk()
+    desk.front = WINDOW if fps else 0
     made.files.update(changes)
-    with mock.patch("time.monotonic", lambda: clock[0]), mock.patch("time.time", lambda: 1.7e9 + clock[0]):
+    with mock.patch("time.monotonic", lambda: clock[0]), mock.patch("time.time", lambda: 1.7e9 + clock[0]), at(desk), \
+            mock.patch.object(screens, "modes", return_value={"eDP-1": (2560, 1600, 165.0)}):
         s = sampler.Sampler()
         for _ in range(n + 1):
             clock[0] += 1
@@ -70,9 +74,12 @@ def readings(n, **changes):
                 made.files["/proc/stat"] = "cpu  %d 0 0 %d 0 0 0 0 0 0" % (t * 700, t * 900)
                 made.files.update({"/proc/%d/stat" % pid: stat(pid, name, (t - 4000) * (pid - 795) * 5) for pid, name in NAMES.items()})
                 made.files["/proc/2/stat"] = stat(2, "kworker/0:1", (t - 4000) * 30, flags=0x208040)
+            s.frames.foreground()                       # has an answer, so all that was asked before is done
+            desk.show(WINDOW, int(fps + t * 7 % 23) if fps else 0)
             x = s.read()
             if x:
                 out.append((x, s.facts()))
+        s.frames.close()
     return s, out
 
 
@@ -167,7 +174,7 @@ expect(lock.first(), "the first window isn't the first")
 copied = []
 with mock.patch.object(linux, "files", made), mock.patch.object(linux.C, "CDLL", mock.Mock(side_effect=lambda name: Lib())) as load:
     awake, first = readings(310)
-    playing, third = readings(70, **GAME)
+    playing, third = readings(70, fps=90, **GAME)
     for path in GAME:
         del made.files[path]
     asleep, second = readings(8, **{CARD + "/power/runtime_status": "suspended"})
@@ -187,10 +194,12 @@ with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_p
     click_everything("awake")
     a.show("now")
     settle()
-    expect("early version for Linux" in say() and "frame rate" in say(), "it doesn't say what is missing")
+    expect("Early version for Linux" in say() and "start your game from Steam" in say(), "it doesn't say how it goes on")
+    a.show("settings")
+    settle()
+    expect("knows only games that are started from Steam, and it keeps no reports yet" in say(), "it doesn't say what is missing")
     expect(copied and "CachyOS" in copied[0], "the report wasn't copied")
     expect(opened and all(x.startswith(ui.HOME) for x in opened), ("opened", opened))
-    expect(a.body.find_withtag("all") and a.drawn[1] is not None, "no chart")
 
     for key, want in (("<Tab>", True), ("<ISO_Left_Tab>", True)):       # the keyboard and the wheel, as the X server names them
         a.focused = None
@@ -210,7 +219,12 @@ with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_p
 
     a.show("programs")
     feed(playing, third)                                # a game opens: its page comes to the front
-    expect(a.page == "now" and TITLE in say() and "found this game" in say() and "The game" in say(), ("the game isn't shown", a.page))
+    v = a.tracker.view
+    expect(a.page == "now" and TITLE[:20] in say(), ("the game isn't shown", a.page, say()))
+    expect(v["code"] in ("gpu_full", "gpu_power") and rules.SAY[v["code"]][0] in say() and v["main"]["advice"] in say(), ("no verdict", v["code"], say()))
+    expect(re.search(r"^(9\d|1[01]\d) fps", say(), re.M), ("no frame rate", say()))
+    expect(a.drawn[1] is not None, "no chart")
+    expect(a.metric == 0 and "Limited by the graphics card" in say(), ("the chart doesn't show the frame rate", a.metric))
     every_page("game", (560, 779, 780, 1060, 1600))
     a.root.geometry("%dx%d" % (a.px(1060), a.px(700)))
     settle()
@@ -226,7 +240,7 @@ with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_p
     expect("wineserver" not in rows, ("the game's own programs aren't counted with it", rows))
     a.root.geometry("%dx%d" % (a.px(1060), a.px(700)))
     feed(asleep, second)
-    expect(a.page == "now" and "Live readings" in say() and TITLE not in say(), "the game is still there after it closed")
+    expect(a.page == "now" and "start your game from Steam" in say() and TITLE[:20] not in say(), "the game is still there after it closed")
     every_page("asleep", (560, 1060))
     a.show("now")
     settle()
@@ -257,7 +271,6 @@ with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_p
             expect("invalid command" in str(e), str(e))
 
     made.files.clear()                                  # a PC on which hardly anything can be read
-    a.past.clear()
     feed(*readings(3))
     every_page("nothing", (560, 1060))
     a.quit()

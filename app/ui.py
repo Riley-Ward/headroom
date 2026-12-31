@@ -33,8 +33,8 @@ METRICS = (             # name, share of the width, unit, fixed top, [(label, co
 SPAN = 300              # seconds the chart shows
 MOST = 200              # reports in the list; all of them are in the folder
 COLUMNS = (("cpu", "Processor"), ("gpu", "Graphics card"), ("vram", "Video memory"), ("ram", "Memory"), ("io", "Reads and writes"))
-if winapi.LINUX:                                        # no games, frame rate or reports there yet, and not everything is known of each program
-    PAGES, METRICS, COLUMNS = PAGES[:2] + PAGES[3:], METRICS[1:], (COLUMNS[0], COLUMNS[3])
+if winapi.LINUX:                                        # no reports there yet, and not everything is known of each program
+    PAGES, COLUMNS = PAGES[:2] + PAGES[3:], (COLUMNS[0], COLUMNS[3])
 
 
 class Config:
@@ -244,7 +244,6 @@ class App:
         winapi.lower_own_priority()
         session.recover(self.records) if start else None
         self.tracker = session.Tracker(None if winapi.LINUX else self.records)
-        self.past = deque(maxlen=SPAN)                  # what the page for Linux shows
         self.error, self.shown_mode, self.shown, self.known_report, self.fresh = "", None, (None,), None, None
         self.oops, self.faults, self.sure, self.sure_report, self.edge = "", set(), None, None, EDGE    # sure: two-click delete confirmations
         self.ui = self.layout(1060)
@@ -392,7 +391,6 @@ class App:
 
     def _sink(self, s, facts):
         self.tracker.add(s, facts)
-        self.past.append(s)
         self.error = ""
 
     def _failed(self, e):
@@ -562,7 +560,7 @@ class App:
         if self.root.state() == "iconic":
             return True
         g = (view.get("sample") or {}).get("game")
-        if not g or not g.get("covers"):
+        if winapi.LINUX or not g or not g.get("covers"):            # there, nobody tells whether the game covers it
             return False
         fg, _ = winapi.foreground()
         return bool(fg) and winapi.window_monitor(fg)[0] == winapi.window_monitor(int(self.root.wm_frame(), 16))[0]
@@ -678,6 +676,12 @@ class App:
             if r["used"] > 0.004:
                 c.box(x, y + bar_y, x + width * r["used"], y + bar_y + bar_h, (r["part"] or "ink") if r["full"] else "mute")
             y += step
+        return y
+
+    def idle_bars(self, c, x, y, width, idle):
+        y = self.bars(c, x, y, width, "In use now", rules.room(idle))
+        if winapi.LINUX and idle and idle[-1].get("asleep"):
+            y = c.text(x, y, "Nothing uses the graphics card, so Headroom leaves it alone and it can go to sleep.", self.ui["sm"], "soft", width=width) + 14
         return y
 
     def specs(self, c, x, y, width, title, rows):
@@ -879,45 +883,7 @@ class App:
             y = c.text(self.edge, 18, trouble, m["body"], "bad", width=w) - 8
         return getattr(self, "draw_" + self.page)(c, y + m["top"], w, h) + m["bottom"]
 
-    def draw_live(self, c, y, w, h):
-        """The first page on Linux for as long as Headroom can't judge a game there: the readings, and no verdict."""
-        m, edge, v, ss = self.ui, self.edge, self.tracker.view, list(self.past)
-        g = v["sample"]["game"] if v["mode"] == "game" else None
-        side = w >= 780
-        rail_w, gap = (m["rail"], m["gap"]) if side else (w, 0)
-        main_w = w - rail_w - gap if side else w
-        end = c.text(edge, y - 6, g["name"] if g else "Live readings", m["h2"], bold=True, width=main_w) + 6
-        end = c.text(edge, end, "Headroom has found this game, but this early version for Linux can't read its frame rate or tell what limits it yet." if g else
-                     "This is an early version for Linux. It shows what this PC is doing, but it can't read a game's frame rate or tell what limits it yet.",
-                     m["body"], "soft", width=min(760, main_w)) + 20
-        if not ss:
-            return c.text(edge, end, "Taking the first reading…", m["body"], "soft", width=main_w)
-        if self.metric_auto:                            # the first one that this PC tells
-            self.metric = next((i for i, x in enumerate(METRICS) if any(s.get(k) is not None for s in ss for _, _, k, _ in x[4])), 0)
-
-        def rail(x, y, width):
-            now = v["recent"][-rules.WINDOW:] if g else ss[-rules.WINDOW:]
-            y = self.bars(c, x, y, width, "In use now", rules.room(now))
-            if g:                                       # with everything that it has started
-                y = self.specs(c, x, y + 8, width, "The game", [
-                    ("Followed for", report.clock(v["played"])), ("Processor", "%.0f%% of all cores" % (100 * (rules.med(now, "cpu", 0, True) or 0) / now[-1]["cores"])),
-                    ("Memory", rules.gb(rules.med(now, "ram", 0, True) or 0))]) + 6
-            if ss[-1].get("asleep"):
-                y = c.text(x, y, "Nothing uses the graphics card, so Headroom leaves it alone and it can go to sleep.", m["sm"], "soft", width=width) + 14
-            c.rule(x, x + width, y + 6)
-            return self.specs(c, x, y + 26, width, "This PC", self.system_rows(v.get("facts") or {}, v.get("sample")))
-        if not side:
-            end = rail(edge, end, w) + 14
-        c.rule(edge, edge + main_w, end)
-        end = self.chart(c, end + 1, main_w, h, ss, x0=edge)
-        if side:
-            end = max(end, rail(edge + main_w + gap, y, rail_w))
-            c.vrule(edge + main_w + gap // 2, y, end)
-        return end
-
     def draw_now(self, c, y, w, h):
-        if winapi.LINUX:
-            return self.draw_live(c, y, w, h)
         v = self.tracker.view
         return (self.draw_game if v["mode"] == "game" else self.draw_check)(c, y, w, h, v)
 
@@ -941,9 +907,8 @@ class App:
         facts = v.get("facts") or {}
         checks = "load, heat, power and G-Helper" if facts.get("ghelper") else "load, heat and power"
         wait_msg = "Sample %d of 5 · checking %s." % (k["seconds"], checks) if k.get("seconds") else "This takes a few seconds."
-        said = {"wait": wait_msg, "bad": "Then leave this window open (you can minimize it) and start your game.",
-                "warn": "Leave this window open (you can minimize it) and start your game."}
-        subtitle = said.get(k["level"], "Leave this window open (you can minimize it) and start your game.")
+        start = "eave this window open (you can minimize it) and start your game%s." % (" from Steam" if winapi.LINUX else "")
+        subtitle = {"wait": wait_msg, "bad": "Then l" + start}.get(k["level"], "L" + start)
         if w >= 1320:
             rail_w, gap = m["rail"], m["gap"]
             main_w = w - rail_w - gap
@@ -959,7 +924,7 @@ class App:
             else:
                 note = "Nothing is in the way right now." if k["level"] == "ok" else "Headroom is taking its first readings."
                 end = c.text(edge, end, note, m["body"], "soft", width=main_w)
-            ry = self.bars(c, rail_x, y, rail_w, "In use now", rules.room(idle))
+            ry = self.idle_bars(c, rail_x, y, rail_w, idle)
             sys_rows = self.system_rows(facts, v.get("sample"))
             if sys_rows:
                 ry += 18
@@ -982,7 +947,7 @@ class App:
             c.rule(edge, edge + left, end)
             end = self.findings(c, end, left, shown, look.WORD, links=True)
         at = (edge + left + gap, y, bar_w) if side else (edge, end + 12, w)
-        bottom = max(end, self.bars(c, *at, "In use now", rules.room(idle)))
+        bottom = max(end, self.idle_bars(c, *at, idle))
         sys_rows = self.system_rows(facts, v.get("sample"))
         if sys_rows:
             bottom += 22
@@ -1002,7 +967,7 @@ class App:
         same = next((i for i, s in enumerate(reversed(ss)) if s.get("code") != code), len(ss))
         if fps:
             fps_txt = "%.0f fps" % fps
-        elif last_g.get("fg") and not last_g.get("covers"):
+        elif last_g.get("fg") and not last_g.get("covers") and not winapi.LINUX:
             fps_txt = "Frame rate unavailable in a window — use Fullscreen or Borderless"
         else:
             fps_txt = "The frame rate can't be read"
@@ -1172,9 +1137,6 @@ class App:
         read_h = sm + (18 if fs >= 15 else 15)
         bar_t = 10 if m["tier"] == "large" else 8
         bar_gap = 14 if m["tier"] == "large" else 12
-        verdicts = any(s.get("code") for s in ss)       # none before a game, which is all there is on Linux so far
-        if not verdicts:
-            bar_gap = bar_t = 0
         foot_h = bar_gap + bar_t + xs * 2 + 38
         max_tall = min(700, round(w * 0.46)) if w >= 1000 else 460
         tall = min(max_tall, max(130, h - y - high - read_h - foot_h))
@@ -1259,12 +1221,12 @@ class App:
                 if len(run) > 1:
                     c.create_line([(px(left) + x, px(t) - pad + y) for x, y in run], fill=color, width=width, dash=tuple(map(round, dash or ())))
         if not every:
-            c.text(left + 14, t + 12, "This can't be read on this PC." if lines[0][2] != "fps" else "The frame rate can't be read. It can be only while the game fills the screen.",
+            c.text(left + 14, t + 12, "This can't be read on this PC." if self.metric else "The frame rate can't be read. It can be only while the game %s." % (
+                "draws through the X server, as most do" if winapi.LINUX else "fills the screen"),
                    fs, "soft", width=right - left - 28)
 
         bar_y0 = b + bar_gap
-        if verdicts:
-            c.box(left, bar_y0, right, bar_y0 + bar_t, "track")         # what limited the frame rate, on the same time axis
+        c.box(left, bar_y0, right, bar_y0 + bar_t, "track")     # what limited the frame rate, on the same time axis
         judged = [(s, nxt) for s, nxt in zip(ss, ss[1:] + [None]) if s.get("code") and s["code"] not in session.QUIET]
         for s, nxt in judged:
             c.box(x_of(s), bar_y0, x_of(nxt) if nxt else right, bar_y0 + bar_t, rules.part(s["code"]) or "mute")
@@ -1278,7 +1240,7 @@ class App:
         lsq = 9 if xs >= 12 else 8
         for part, text in (("cpu", "Limited by the processor"), ("gpu", "Limited by the graphics card"), ("", "Something else")) if w >= 700 else (
                 ("cpu", "Processor"), ("gpu", "Graphics card"), ("", "Something else")):
-            if part in seen or part and not named and verdicts:
+            if part in seen or part and not named:
                 c.box(x, leg_y + 4, x + lsq, leg_y + 4 + lsq, part or "mute")
                 c.text(x + lsq + 7, leg_y, text, xs, "soft")
                 x += lsq + 7 + self.wide(text, xs) + 22
@@ -1705,7 +1667,8 @@ class App:
         facts = self.tracker.view.get("facts") or {}
         sys_rows = self.system_rows(facts, s)
         about = "Headroom v%s only reads: it changes no setting, touches no game and sends nothing anywhere." % __version__ + (
-            " It now uses %.1f%% of the processor itself." % (100 * s["own_cpu"] / s["cores"]) if s else "")
+            " It now uses %.1f%% of the processor itself." % (100 * s["own_cpu"] / s["cores"]) if s else "") + (
+            " This early version for Linux knows only games that are started from Steam, and it keeps no reports yet." if winapi.LINUX else "")
         if not side_rail:
             c.rule(edge, edge + lw, ly)
             ly = section(ly + 24, "About")
