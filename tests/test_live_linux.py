@@ -249,10 +249,11 @@ class Window(unittest.TestCase):
             with open(log) as f:
                 calls = [line.rstrip().split(None, 1)[1] for line in f if " " in line]
             self.assertEqual((code, said), (124, ""))   # it was still open, and complained about nothing
-            self.assertFalse(os.path.exists(d + "/data/headroom/error.log"))
+            self.assertEqual(sorted(os.listdir(d + "/data/headroom")), ["config.json", "sessions"])             # told to end, it kept the window's size
+            self.assertEqual(os.listdir(d + "/data/headroom/sessions"), [])
         self.assertGreater(len(calls), 300)
         wrote = {c.split('"')[1].replace(d, "~") for c in calls if re.search(r"O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|O_APPEND", c) and "/dev/" not in c}
-        self.assertLessEqual({p for p in wrote if not re.search(r"/\.?(cache/)?fontconfig/|/\.cache/", p)}, {"~/run/.headroom-one-window", "~/program/.write_test"})
+        self.assertLessEqual({p for p in wrote if not re.search(r"/\.?(cache/)?fontconfig/|/\.cache/", p)}, {"~/run/.headroom-one-window", "~/program/.write_test", "~/data/headroom/config.json.new"})
         # only to the X server, and Ubuntu's C library looks for a local program that remembers the names of users
         self.assertEqual({c for c in calls if c.startswith("connect") and "/tmp/.X11-unix/X" not in c and "/nscd/socket" not in c}, set())
         self.assertEqual({c for c in calls if re.match(r"(socket\((?!AF_UNIX)|bind|listen|ptrace|kill|process_vm)", c)}, set())
@@ -459,6 +460,53 @@ class Playing(unittest.TestCase):
         self.rate(ss[-15:], 40, 2)
         self.assertEqual(ss[-1]["about"], "X.Org, tells of frames")
         self.assertEqual((ss[-1]["fg"], ss[-1]["code"], ss[-1]["refresh"]), (True, "cap", None), ss[-1])
+
+
+# Headroom as its user starts it, only that a short game is worth a report: started beside a running game, and ended by a signal
+SITTING = r'''
+import os, runpy, sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from app import session
+session.SHORT = 5
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+'''
+
+
+@unittest.skipUnless(LINUX and shutil.which("Xvfb"), "needs an X server without a screen")
+class Records(unittest.TestCase):
+    """The program itself beside a game that a stand-in for Steam has started. However it ends, the game's report is there."""
+
+    def test_it_keeps_a_report(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(d + "/run")
+            shutil.copytree(HERE, d + "/program", ignore=shutil.ignore_patterns(".git", "data", "__pycache__", "tests"))           # as somebody has unpacked it
+            kept, start = d + "/data/headroom/sessions", steam_with(d, **{"TestGame.x86_64": "#!%s\n%s" % (sys.executable, GAME)})
+            play = " ".join(map(shlex.quote, ["setsid", *start, d + "/TestGame.x86_64", "40", "90", "alone", "large"]))
+            sit = " ".join(map(shlex.quote, [sys.executable, "-c", SITTING, d + "/program/headroom.pyw"]))
+            script = """%(play)s > %(d)s/game.log 2>&1 & game=$!; trap 'kill -9 -- -$game 2>/dev/null' EXIT; sleep 2
+                sit() { %(sit)s & it=$!; sleep $2; ls %(kept)s | sed "s/.*Game//" | sort | tr '\\n' ' '; kill -$1 $it; wait $it 2>/dev/null; echo "/ $? /" $(ls %(kept)s | wc -l); }
+                sit HUP 15; sit KILL 15; kill -9 -- -$game; wait $game 2>/dev/null; sit TERM 4""" % {"play": play, "sit": sit, "d": d, "kept": kept}
+            code, said = Window().hidden("bash", "-c", script, HOME=d, XDG_DATA_HOME=d + "/data", XDG_RUNTIME_DIR=d + "/run")
+            there = sorted(os.listdir(kept))
+            self.assertEqual(said.split("\n")[:-1], [
+                ".jsonl / 0 / 3",                       # the terminal was closed during the game: the report is made at once
+                ".html .json .jsonl .jsonl.gz / 137 / 4",                       # it was killed, so the record stays open
+                ".html .html .json .json .jsonl.gz .jsonl.gz / 0 / 6"], (said, there))              # the next start finishes it
+            self.assertFalse(os.path.exists(d + "/data/headroom/error.log"))
+            for name in there:
+                self.assertRegex(name, r"^\d{4}-\d\d-\d\d_\d{6}_The-Test-Game\.(html|json|jsonl\.gz)$")
+            for name in there:
+                if name.endswith(".json"):
+                    with open(kept + "/" + name) as f:
+                        s = json.load(f)
+                    self.assertEqual((s["game"], s["exe"], s["steam"]), ("The Test Game", "TestGame.x86_64", "620"))
+                    self.assertTrue(8 <= s["seconds"] <= 16, s["seconds"])
+                elif name.endswith(".html"):
+                    with open(kept + "/" + name, encoding="utf-8") as f:
+                        page = f.read()
+                    self.assertIn("as the X server counts them", page)
+                    self.assertNotRegex(page, r"https?://(?!www\.w3\.org/2000/svg)")
 
 
 @unittest.skipUnless(KDE, "needs KDE's desktop and Xwayland")

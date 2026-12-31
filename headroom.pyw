@@ -139,7 +139,7 @@ def stopped(data):
 
 
 def on_linux():
-    """The window on Linux. It doesn't keep reports yet."""
+    """The window on Linux."""
     from app import desktop
     lock = desktop.OnlyOne()
     if not lock.first():
@@ -153,7 +153,9 @@ def on_linux():
                  "on Debian, Ubuntu and Mint in python3-tk, and on Fedora in python3-tkinter.")
     try:
         from app.ui import App
-        App(data, lock=lock).run()
+        app = App(data, lock=lock)
+        desktop.when_told_to_end(lambda: app.root.after_idle(app.quit))
+        app.run()
     except Exception:                                   # noqa: BLE001 - it goes into the log as well
         sys.exit(stopped(data))
 

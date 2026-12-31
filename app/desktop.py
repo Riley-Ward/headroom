@@ -1,9 +1,12 @@
 """What the window needs from a Linux desktop. On Windows, ui.py asks Windows itself and ink.py draws the lines."""
 import ctypes as C
+import errno
 import os
 import re
+import signal
 import subprocess
 import threading
+import time
 
 from . import linux
 
@@ -55,10 +58,30 @@ def dark():
     return bool(re.search(r"^gtk-application-prefer-dark-theme\s*=\s*(1|true)\s*$", said, re.M | re.I))
 
 
-def open_path(path):
-    """Opens a page or a folder with the program that the user has chosen for it."""
-    p = subprocess.Popen(["xdg-open", path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    threading.Thread(target=p.wait, daemon=True).start()        # else it stays in the list of programs after it has ended
+def open_path(path, failed):
+    """Opens a page or a folder with the program that the user has chosen for it. If there's none, `failed` is told so a moment later."""
+    if path.startswith("/") and not os.path.exists(path):
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
+    try:
+        p = subprocess.Popen(["xdg-open", path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except FileNotFoundError:
+        raise OSError(errno.ENOENT, "xdg-open is missing, which comes with the package xdg-utils") from None
+    start = time.monotonic()
+
+    def wait():                                         # else it stays in the list of programs after it has ended
+        if p.wait() in (3, 4) and time.monotonic() - start < 10:            # its own numbers; later, it's what a browser has ended with
+            failed("this desktop knows no program for it")
+    threading.Thread(target=wait, daemon=True).start()
+
+
+def when_told_to_end(end):
+    """Calls `end` when the terminal in which Headroom was started closes, or somebody presses Ctrl and C there. The second time, it ends at once."""
+    def told(number, _):
+        signal.signal(number, signal.SIG_DFL)
+        end()
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(number) is not signal.SIG_IGN:                  # as after `nohup`
+            signal.signal(number, told)
 
 
 class OnlyOne:

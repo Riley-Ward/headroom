@@ -10,6 +10,14 @@ from . import look, rules
 
 MARK = '<meta name="generator" content="Headroom report 6">'     # a report without it is made anew when opened
 ENOUGH = 30             # judged seconds below which a report draws no conclusion
+WINDOWS = {                                             # what a report says of the readings, as the game's own system took them
+    "unread": "It can be only while the game fills the screen.",
+    "counted": "frames that reached the screen, as Windows counts them. There is none while the game is in a window.",
+    "sensor": "the laptop's own sensor, not from the cores"}
+LINUX = {
+    "unread": "It can be only for a game that draws through the X server, as most do.",
+    "counted": "frames that the game showed, as the X server counts them. There is none while another window is in front.",
+    "sensor": "its own sensor"}
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "report.html"), encoding="utf-8") as _f:
     PAGE = _f.read()
 
@@ -110,7 +118,7 @@ def session_details(s, facts, used):
     """Concise read-only facts for the overview rail, without repeating the verdict prose."""
     rows = []
     if s.get("exe"):
-        rows.append(("Executable", s["exe"]))
+        rows.append(("Program" if facts.get("linux") else "Executable", s["exe"]))
     if s.get("seconds"):
         diff = s["seconds"] - (s.get("judged") or 0)
         rec = "%s (%s judged)" % (length(s["seconds"]), length(s["judged"])) if s.get("judged") and diff >= 30 else length(s["seconds"])
@@ -127,6 +135,8 @@ def session_details(s, facts, used):
         if hz[3] and hz[3] > hz[2]:
             disp += " (max %d)" % hz[3]
         rows.append(("Display", disp))
+    if facts.get("linux"):
+        rows.append(("System", facts["linux"]))
     if used:
         rows.append(("G-Helper", ", ".join(m["name"] for m in used)))
     elif facts.get("power_mode"):
@@ -249,6 +259,7 @@ def html(s, ss, last=""):
     """The page for the game `s` with its samples; `last` is the part that `since.html` made."""
     x, facts, used, start = headline(s), s["facts"], s["modes"], s["start"]
     points, size = buckets(s, ss)
+    words = LINUX if facts.get("linux") else WINDOWS
     num = lambda v, unit="", d=0: "–" if v is None else "%.*f%s" % (d, v, unit)
     figures = [("Usual frame rate", num(s["fps"], " fps")), ("Slowest moments (5% low)", num(s["fps_low"], " fps")),
                ("Card, hottest", num(s["gpu_c"], " °C")), ("Processor, hottest", num(s["cpu_c"], " °C"))]
@@ -280,7 +291,7 @@ def html(s, ss, last=""):
     drops = ('<h3>Biggest drops</h3><div class="scroll"><table class="drops"><thead><tr><th>At<th class="num">Fell to<th class="num">Usual<th class="num">Lasted'
              '<th>Going on at the time, not always the cause</tr></thead><tbody>%s</tbody></table></div><p class="note">%s</p>' % (drops, note)) if drops else \
         '<p class="note">The frame rate never fell far below its usual level. %s</p>' % note if s["fps"] else \
-        '<p class="note">Drops can\'t be shown, because the frame rate could not be read. It can be only while the game fills the screen.</p>'
+        '<p class="note">Drops can\'t be shown, because the frame rate could not be read. %s</p>' % words["unread"]
 
     modes, several = "", len(used) > 1
     if several:
@@ -392,7 +403,7 @@ def html(s, ss, last=""):
     meta = [date(start), length(s["seconds"]), " and ".join(filter(None, (facts.get("gpu_name"), chip))), "G-Helper in " + used[0]["name"] if len(used) == 1 else ""]
     codes = {p[9] for p in points if p[9]} | {d["code"] for d in s["dips"]}
     fill = {
-        "mark": MARK, "game": esc(s["game"]), "date": esc(date(start)), "meta": esc(" · ".join(m for m in meta if m)),
+        **words, "mark": MARK, "game": esc(s["game"]), "date": esc(date(start)), "meta": esc(" · ".join(m for m in meta if m)),
         "light": ";".join("--%s:%s" % c for c in look.LIGHT.items()), "dark": ";".join("--%s:%s" % c for c in look.DARK.items()),
         "tabs": "".join('<a href="#%s">%s</a>' % t for t in tabs),
         "say": esc(rules.SAY.get(x["code"], ("", x["title"]))[1]) if x else "Too little play to judge",

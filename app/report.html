@@ -332,7 +332,7 @@ body.fit { height: 100vh; min-height: 420px; display: flex; flex-direction: colu
 
 <section id="tab-data">
   <div class="scroll data" tabindex="0"><table><thead><tr><th>Time<th class="num">Frame rate<th class="num">Card load<th class="num">Card power<th class="num">Card limit<th class="num">Card temperature<th class="num">Processor temperature<th class="num">Processor power<th class="num">Processor load<th>Limited by</tr></thead><tbody>{{table}}</tbody></table></div>
-  <p class="note">{{every}} The frame rate is an estimate: frames that reached the screen, as Windows counts them. There is none while the game is in a window. The 5% low is what the slowest 5% of seconds stayed under. The processor's temperature comes from the laptop's own sensor, not from the cores.</p>
+  <p class="note">{{every}} The frame rate is an estimate: {{counted}} The 5% low is what the slowest 5% of seconds stayed under. The processor's temperature comes from {{sensor}}.</p>
 </section>
 
 </main>
@@ -401,7 +401,7 @@ function draw() {
   if (!width || points.length < 2) { if (width) box.append(make('p', { className: 'soft', textContent: 'Too short for a chart.' })); return }
   const m = METRICS[shown];
   $('dash').hidden = !m.limit; if ($('ring')) $('ring').hidden = shown !== 0;
-  if (!has(m)) { box.append(make('p', { className: 'soft', textContent: shown ? 'This could not be read on this PC.' : 'The frame rate could not be read. It can be only while the game fills the screen.' })); return }
+  if (!has(m)) { box.append(make('p', { className: 'soft', textContent: shown ? 'This could not be read on this PC.' : 'The frame rate could not be read. {{unread}}' })); return }
   const H = Math.round(Math.min(620, Math.max(316, innerHeight * 0.43)));
   const L = width >= 1280 ? 48 : 40, R = width - 4, T = 26, B = H - 60, barH = H >= 440 ? 14 : 10;
   const ticks = H >= 500 ? 6 : H >= 400 ? 5 : 4;

@@ -336,7 +336,9 @@ class Sampler:
             s["game"] = self._game(game, kin, prev, cur, dt, game_cpu, gpu3d, gpu_other if self._sure() else {}, vram, shared)
             s["game"].update(fg=front, covers=front and covers)
             if winapi.LINUX:                            # nobody tells how much of the card's load is the game's, only whether the card has any
-                s["game"]["on_card"] = (0 if asleep else s["gpu"]) if len(self.cards) > 1 else None
+                s["game"].update(on_card=(0 if asleep else s["gpu"]) if len(self.cards) > 1 else None, steam=self.finder.number)
+        elif winapi.LINUX:
+            s["starting"] = self.finder.running()       # what's busy now may already be the game
         return s
 
     def _asleep(self, d, power):

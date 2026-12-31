@@ -70,6 +70,7 @@ class Finder:
         self.since = {}                                 # (pid, created) of what may be a game: when it was first seen
         self.current = self.larger = None               # (pid, created) of the game; (that of a larger program, since when)
         self.family, self.name = set(), ""              # the game's processes, with all that it has started
+        self.number = None                              # Steam's own for the game: unlike the program's name, it's always the same
 
     def configure(self, never, always, wanted=None):
         """Corrections by the user aren't there on Linux yet."""
@@ -82,6 +83,10 @@ class Finder:
 
     def title(self, p):
         return self.name or games.stem(p.name)
+
+    def running(self):
+        """Has Steam started a game, whether or not it has got as far as being recognized?"""
+        return any(number and number not in NOT_GAMES for number, _ in self.apps.values())
 
     def find(self, procs, load, vram, fg_pid, fg_covers, now, memory=None):
         """The game's Proc, or None. Which program is in front, and what each one uses of the graphics card, isn't known here."""
@@ -126,5 +131,5 @@ class Finder:
         p, k, family = best
         if self.apps[k][1] is None:
             self.apps[k][1] = app_name(self.apps[k][0])
-        self.current, self.family, self.name = key(p), set(family), self.apps[k][1]
+        self.current, self.family, (self.number, self.name) = key(p), set(family), self.apps[k]
         return p

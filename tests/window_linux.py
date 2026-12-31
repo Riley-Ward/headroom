@@ -38,7 +38,7 @@ from app import desktop, linux, rules, sampler, screens, ui         # noqa: E402
 from tests.test_linux import CARD, LEGION, Library, Made, stat, steam_game          # noqa: E402
 from tests.test_screens import GAME as WINDOW, Desk, at             # noqa: E402
 
-faults, opened, clock = [], [], [5000.0]
+faults, opened, fails, clock = [], [], [], [5000.0]
 progs = {}
 NAMES = dict(enumerate(("firefox", "steam", "kwin_wayland", "a-very-long-program-name-that-nobody-shortened", "Web Content"), 800))
 for pid, name in NAMES.items():
@@ -178,10 +178,14 @@ with mock.patch.object(linux, "files", made), mock.patch.object(linux.C, "CDLL",
     for path in GAME:
         del made.files[path]
     asleep, second = readings(8, **{CARD + "/power/runtime_status": "suspended"})
-with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_path", opened.append):
+    _, fourth = readings(100, fps=60, **GAME, **{CARD + "/power/runtime_status": "active", "/sys/firmware/acpi/platform_profile": "balanced"})
+    for path in GAME:
+        del made.files[path]
+    _, fifth = readings(8)
+with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_path", lambda path, failed: opened.append(path) or fails.append(failed)):
     a = ui.App(folder, start=False, lock=lock)
     a.root.report_callback_exception = lambda *e: (faults.append(repr(e[1])), a._fault(*e))
-    a.root.clipboard_clear, a.root.clipboard_append = copied.clear, copied.append
+    a.root.clipboard_clear, a.root.clipboard_append = lambda: None, copied.append
     settle()
     expect(abs(a.scale - SCALE) < 0.02, ("scale", a.scale))
     line = a.font(14).metrics("linespace") / a.scale
@@ -197,9 +201,14 @@ with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_p
     expect("Early version for Linux" in say() and "start your game from Steam" in say(), "it doesn't say how it goes on")
     a.show("settings")
     settle()
-    expect("knows only games that are started from Steam, and it keeps no reports yet" in say(), "it doesn't say what is missing")
-    expect(copied and "CachyOS" in copied[0], "the report wasn't copied")
-    expect(opened and all(x.startswith(ui.HOME) for x in opened), ("opened", opened))
+    expect("knows only games that are started from Steam." in say() and "no reports" not in say(), "it doesn't say what is missing")
+    expect(os.path.join(folder, "sessions") in say() and "Your corrections" not in say(), ("the settings don't say where the reports are", say()))
+    expect(any("CachyOS" in x for x in copied) and os.path.join(folder, "sessions") in copied, ("the report or the path wasn't copied", copied))
+    expect(any(x.startswith(ui.HOME) for x in opened) and all(x.startswith((ui.HOME, folder)) for x in opened), ("opened", opened))
+    a.show("reports")
+    settle()
+    expect("No reports yet" in say(), "it doesn't say that there are no reports yet")
+    expect("Now Programs Reports Hardware Settings".split() == say().split("\n")[:5], ("not all pages", say()))
 
     for key, want in (("<Tab>", True), ("<ISO_Left_Tab>", True)):       # the keyboard and the wheel, as the X server names them
         a.focused = None
@@ -239,12 +248,71 @@ with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_p
     expect("firefox" in rows, ("another program is missing", rows))
     expect("wineserver" not in rows, ("the game's own programs aren't counted with it", rows))
     a.root.geometry("%dx%d" % (a.px(1060), a.px(700)))
-    feed(asleep, second)
-    expect(a.page == "now" and "start your game from Steam" in say() and TITLE[:20] not in say(), "the game is still there after it closed")
+    feed(asleep, second)                                # it closes: its report is there, and the page with it comes to the front
+    expect(a.page == "reports" and "report is ready" in say() and TITLE[:20] in say(), ("no report after the game", a.page, say()))
     every_page("asleep", (560, 1060))
     a.show("now")
     settle()
+    expect("start your game from Steam" in say() and TITLE[:20] not in say(), "the game is still there after it closed")
     expect("Nothing uses the graphics card" in say(), "it doesn't say why the card shows nothing")
+
+    a.show("now")
+    feed(playing, fourth)                               # the same game again, in another power mode
+    expect(a.page == "now" and a.tracker.view["mode"] == "game", ("the second game", a.page))
+    feed(asleep, fifth)
+    expect(len(a.rows) == 2 and all(TITLE == s["game"] and s["steam"] == "1245620" for s in a.rows), ("not two reports", a.rows))
+    a.root.geometry("%dx%d" % (a.px(1340), a.px(700)))
+    settle()
+    expect("Performance" in say() and "Balanced" in say(), ("the list doesn't show the power modes", say()))
+    every_page("reports", (560, 640, 779, 780, 900, 1060, 1179, 1180, 1340, 1600))
+    a.root.geometry("%dx%d" % (a.px(1060), a.px(700)))
+    settle()
+    del opened[:], fails[:]
+    newest, first = (s["report"] for s in a.rows)
+
+    def press(key):
+        x = next((x for x in a.body.hits if x[4] == key), None)
+        if not x:
+            return faults.append(("nothing to click", key, [x[4] for x in a.body.hits]))
+        for what in ("<Motion>", "<Button-1>"):
+            a.body.event_generate(what, x=int((x[0] + x[2]) / 2), y=int((x[1] + x[3]) / 2 - a.body.canvasy(0)))
+            settle()
+    a.show("reports")
+    settle()
+    press("open " + newest)
+    expect(opened == [newest] and "report is ready" not in say(), ("the report doesn't open", opened))
+    with open(newest, encoding="utf-8") as f:
+        page = f.read()
+    expect("The graphics card was fully used" in page and "as the X server counts them" in page and "Windows" not in page, "the report speaks of another system")
+    if fails:
+        fails[0]("this desktop knows no program for it")                # as it comes from xdg-open, a moment later
+        a.tick()
+        settle()
+        expect("The report could not be opened: this desktop knows no program for it" in say(), "a report that can't be shown just does nothing")
+    a.show("reports")
+    settle()
+    press("compare toggle")
+    press("open " + newest)
+    press("open " + first)
+    press("compare go")
+    expect(len(opened) == 2 and opened[1].startswith(os.path.join(folder, "comparisons")) and os.path.exists(opened[1]), ("no comparison", opened))
+    if len(opened) == 2:
+        with open(opened[1], encoding="utf-8") as f:
+            page = f.read()
+        expect("Balanced" in page and "Performance" in page and "Windows" not in page, "the comparison doesn't show the power modes")
+    a.show("reports")
+    settle()
+    press("reports folder")
+    expect(opened[-1] == a.records, ("the folder doesn't open", opened))
+    a.show("reports")
+    settle()
+    x = next(x for x in a.body.hits if x[4] == "open " + first)
+    a.body.event_generate("<Motion>", x=int((x[0] + x[2]) / 2), y=int((x[1] + x[3]) / 2 - a.body.canvasy(0)))
+    settle()
+    press("pick rdel " + first)
+    expect(os.path.exists(first) and ("Click again" in say() or "Again?" in say()), "one click deletes a report")
+    press("pick rdel " + first)
+    expect(not os.path.exists(first) and len(os.listdir(a.records)) == 3, ("two clicks don't delete it", os.listdir(a.records)))
 
     a.config.d["theme"] = "windows"
     for back, colors in (("35,38,41", ui.look.DARK), ("239,240,241", ui.look.LIGHT)):       # the desktop's colours change while Headroom is open
@@ -275,7 +343,8 @@ with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_p
     every_page("nothing", (560, 1060))
     a.quit()
 expect(os.path.exists(os.path.join(folder, "config.json")), "the settings weren't kept")
-expect(not os.path.exists(os.path.join(folder, "sessions")), "records are kept, though there are none on Linux yet")
+expect(not os.path.exists(os.path.join(folder, "error.log")), "there were errors")
+expect(sorted(os.listdir(folder)) == ["comparisons", "config.json", "sessions"], ("more is kept than there should be", os.listdir(folder)))
 shutil.rmtree(os.path.dirname(folder))
 shutil.rmtree(home)
 print("faults", len(faults), *faults[:12], sep="\n")

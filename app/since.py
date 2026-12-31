@@ -55,7 +55,7 @@ def changes(a, b):
         out.append((row, cap(was), cap(now), text % (name or row[0].lower() + row[1:], was, now) if own else ""))
 
     for key, row, name in (("gpu_name", "Graphics card", "the graphics card"), ("cpu_name", "Processor", "the processor"),
-                           ("gpu_driver", "Graphics driver", "the graphics driver"),
+                           ("gpu_driver", "Graphics driver", "the graphics driver"), ("linux", "System", "the system"),
                            ("display_card", "Screen driven by", "the chip that drives the screen")):
         if fa.get(key) and fb.get(key) and fa[key] != fb[key]:
             add(row, fa[key], fb[key], name)
@@ -77,7 +77,8 @@ def changes(a, b):
         add("Processor boost", _on(a["boost"]), _on(b["boost"]), own=not follows)
     main = lambda modes: max(modes, key=lambda n: modes[n][1])
     if fa.get("power_mode") and fb.get("power_mode") and fa["power_mode"] != fb["power_mode"] and (not moved or main(ma) == main(mb)):
-        add("Windows power mode", fa["power_mode"], fb["power_mode"], "Windows' power mode")
+        add(*("Power mode", fa["power_mode"], fb["power_mode"], "the power mode") if fb.get("linux") else
+            ("Windows power mode", fa["power_mode"], fb["power_mode"], "Windows' power mode"))
     for n in mb:                                        # modes of both games, whose own settings may have been changed
         pa, pb = (next((m for m in f.get("ghelper") or () if m.get("n", m["name"]) == n), None) for f in (fa, fb))
         if not (pa and pb and min(share(ma, n), share(mb, n)) >= SOME):
@@ -88,6 +89,8 @@ def changes(a, b):
             if was != now and (off or None not in (was, now)):
                 add("%s in %s" % (row, pb["name"]), *(off if v is None else "%.0f %s" % (v, unit) for v in (was, now)),
                     "G-Helper's %s in %s" % (row[0].lower() + row[1:], pb["name"]))
+    if None not in (fa.get("dynamic_boost"), fb.get("dynamic_boost")) and fa["dynamic_boost"] != fb["dynamic_boost"]:       # only Linux tells
+        add("NVIDIA's Dynamic Boost", *("on" if f["dynamic_boost"] else "off" for f in (fa, fb)), "NVIDIA's Dynamic Boost")
     for key, row in (("memory_integrity", "Memory integrity"), ("background_recording", "Background recording")):
         if fa.get(key) is not None and fb.get(key) is not None and bool(fa[key]) != bool(fb[key]):
             add(row, *("on" if f[key] else "off" for f in (fa, fb)))

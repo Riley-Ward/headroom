@@ -33,8 +33,14 @@ METRICS = (             # name, share of the width, unit, fixed top, [(label, co
 SPAN = 300              # seconds the chart shows
 MOST = 200              # reports in the list; all of them are in the folder
 COLUMNS = (("cpu", "Processor"), ("gpu", "Graphics card"), ("vram", "Video memory"), ("ram", "Memory"), ("io", "Reads and writes"))
-if winapi.LINUX:                                        # no reports there yet, and not everything is known of each program
-    PAGES, COLUMNS = PAGES[:2] + PAGES[3:], (COLUMNS[0], COLUMNS[3])
+if winapi.LINUX:                                        # not everything is known of each program there
+    COLUMNS = COLUMNS[0], COLUMNS[3]
+
+
+def mode_of(s):
+    """The G-Helper modes of a finished game, or on Linux the laptop's power mode."""
+    facts = s.get("facts") or {}
+    return ", ".join(x["name"] for x in s.get("modes") or ()) or facts.get("linux") and facts.get("power_mode") or "–"
 
 
 class Config:
@@ -243,7 +249,7 @@ class App:
             pass
         winapi.lower_own_priority()
         session.recover(self.records) if start else None
-        self.tracker = session.Tracker(None if winapi.LINUX else self.records)
+        self.tracker = session.Tracker(self.records)
         self.error, self.shown_mode, self.shown, self.known_report, self.fresh = "", None, (None,), None, None
         self.oops, self.faults, self.sure, self.sure_report, self.edge = "", set(), None, None, EDGE    # sure: two-click delete confirmations
         self.ui = self.layout(1060)
@@ -1529,14 +1535,14 @@ class App:
                 ("gpu_w", "Card power", lambda s: "–" if s.get("gpu_w") is None else "%.0f W" % s["gpu_w"]),
                 ("cpu_c", "Processor", lambda s: "–" if s.get("cpu_c") is None else "%.0f °C" % s["cpu_c"]),
                 ("gpu_c", "Card", lambda s: "–" if s.get("gpu_c") is None else "%.0f °C" % s["gpu_c"]),
-                ("", "Mode", lambda s: self.fit(", ".join(x["name"] for x in s.get("modes") or ()), mode_cap, fs) if s.get("modes") else "–"),
+                ("", "Mode", lambda s: self.fit(mode_of(s), mode_cap, fs)),
                 ("played", "Played", lambda s: report.length(s["seconds"])),
                 ("started", "Started", lambda s: report.day(s["start"]))] if w >= 1500 else [
                 ("fps_low", "5% low", lambda s: "–" if s.get("fps_low") is None else "%.0f fps" % s["fps_low"]),
                 ("fps", "Frame rate", lambda s: "–" if s["fps"] is None else "%.0f fps" % s["fps"]),
                 ("cpu_c", "Processor", lambda s: "–" if s.get("cpu_c") is None else "%.0f °C" % s["cpu_c"]),
                 ("gpu_c", "Card", lambda s: "–" if s.get("gpu_c") is None else "%.0f °C" % s["gpu_c"]),
-                ("", "Mode", lambda s: self.fit(", ".join(x["name"] for x in s.get("modes") or ()), mode_cap, fs) if s.get("modes") else "–"),
+                ("", "Mode", lambda s: self.fit(mode_of(s), mode_cap, fs)),
                 ("played", "Played", lambda s: report.length(s["seconds"])),
                 ("started", "Started", lambda s: report.day(s["start"]))] if w >= 1180 else [
                 ("fps", "Frame rate", lambda s: "–" if s["fps"] is None else "%.0f fps" % s["fps"]),
@@ -1634,10 +1640,12 @@ class App:
         self.rows = session.sessions(self.records)      # an old report has just been made anew
 
     def _start(self, path, what):
+        def failed(why):
+            self.oops = "%s could not be opened: %s" % (what, why)
         try:
-            desktop.open_path(path) if winapi.LINUX else os.startfile(path)
+            desktop.open_path(path, failed) if winapi.LINUX else os.startfile(path)
         except OSError as e:
-            self.oops = "%s could not be opened: %s" % (what, e.strerror or e)
+            failed(e.strerror or e)
 
     def draw_settings(self, c, y, w, h):
         m, edge = self.ui, self.edge
@@ -1661,14 +1669,15 @@ class App:
             c.text(x + 13, ly, text, fs, "ink" if on else "soft")
             x += width + 30
         ly += fs + 38
-        if not winapi.LINUX:                            # nothing to correct and no records there yet
-            ly = self.kept(c, at, ly, lw, side_rail, section)
+        if not winapi.LINUX:                            # nothing to correct there yet
+            ly = self.corrected(c, at, ly, lw, side_rail, section)
+        ly = self.kept(c, at, ly, lw, section)
         s = self.tracker.view["sample"]
         facts = self.tracker.view.get("facts") or {}
         sys_rows = self.system_rows(facts, s)
         about = "Headroom v%s only reads: it changes no setting, touches no game and sends nothing anywhere." % __version__ + (
             " It now uses %.1f%% of the processor itself." % (100 * s["own_cpu"] / s["cores"]) if s else "") + (
-            " This early version for Linux knows only games that are started from Steam, and it keeps no reports yet." if winapi.LINUX else "")
+            " This early version for Linux knows only games that are started from Steam." if winapi.LINUX else "")
         if not side_rail:
             c.rule(edge, edge + lw, ly)
             ly = section(ly + 24, "About")
@@ -1697,9 +1706,9 @@ class App:
         c.vrule(edge + lw + gap // 2, y, bottom)
         return bottom + 8
 
-    def kept(self, c, at, ly, lw, side_rail, section):
-        """The part of Settings about what Headroom keeps: the user's corrections and the games' records."""
-        edge, fs, sm = self.edge, self.ui["body"], self.ui["sm"]
+    def corrected(self, c, at, ly, lw, side_rail, section):
+        """The part of Settings about what the user has told Headroom of programs."""
+        edge, fs = self.edge, self.ui["body"]
         c.rule(edge, edge + lw, ly)
         ly = section(ly + 24, "Your corrections")
         known = [(n, "is a game") for n in self.config.d["always"]] + [(n, "is not a game") for n in self.config.d["never"]]
@@ -1718,7 +1727,11 @@ class App:
             ly = c.text(at, ly, "Headroom finds games by itself. If you correct it under Programs, that is kept here.", fs, "soft", width=min(680, edge + lw - at)) + 6
             self.link(c, at, ly, "Go to Programs", lambda: self.show("programs"), size=fs, key="goto programs")
             ly += fs + 16
-        ly += 10
+        return ly + 10
+
+    def kept(self, c, at, ly, lw, section):
+        """The part of Settings about the games' records."""
+        edge, fs, sm = self.edge, self.ui["body"], self.ui["sm"]
         c.rule(edge, edge + lw, ly)
         ly = section(ly + 24, "Records")
         ly = c.text(at, ly, self.records, fs, "soft", width=edge + lw - at) + 6

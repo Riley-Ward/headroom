@@ -332,6 +332,7 @@ class Steam(unittest.TestCase):
     def test_a_windows_game(self):
         found, f = self.finds(steam_game(1245620, "ELDEN RING\u2122", PROTON + [(9100, "GameThread", 9005, 6000), (9101, "UnityCrashHandl", 9100, 200)]))
         self.assertEqual(found, (9100, "ELDEN RING"))
+        self.assertEqual(f.number, "1245620")
         self.assertEqual(f.family, {9000, *range(9001, 9010), 9100, 9101})      # all that it has started counts as the game
         self.assertNotIn(700, f.family)
 
@@ -343,7 +344,10 @@ class Steam(unittest.TestCase):
         self.assertEqual(self.finds(steam_game(620, "Portal 2", [(9001, "steam-launch-wr", 9000, 1), (9002, "portal2.sh", 9001, 2), (9003, "portal2_linux", 9002, 900)]))[0], (9003, "Portal 2"))
 
     def test_what_is_still_starting_is_no_game(self):
-        self.assertIsNone(self.finds(steam_game(5, "X", PROTON), 100)[0])
+        found, f = self.finds(steam_game(5, "X", PROTON), 100)
+        self.assertEqual((found, f.running()), (None, True))    # but what is busy now is no longer from before the game
+        for none in ({}, steam_game(250820, "SteamVR", []), {**steam_game(5, "X", []), "/proc/9000/cmdline": "reaper\0--config\0x"}):
+            self.assertFalse(self.finds(none)[1].running())
         starting = steam_game(5, "X", PROTON + [(9100, "Game.exe", 9005, 40)])
         self.assertIsNone(self.finds(starting, 10)[0])
         self.assertEqual(self.finds(starting, 31)[0], (9100, "X"))              # it's just small
@@ -647,6 +651,40 @@ class Desktop(unittest.TestCase):
         with open(desktop.__file__, encoding="utf-8") as f:
             code = f.read()
         self.assertEqual(re.findall(r"Popen\((\[[^\]]*\])", code), ['["xdg-open", path]'])
+
+    def test_what_cant_be_opened(self):
+        """A report that nobody can show must not just do nothing."""
+        for ended, took, said in ((0, 1, []), (3, 1, ["this desktop knows no program for it"]), (4, 9, ["this desktop knows no program for it"]), (4, 900, []), (1, 1, [])):
+            why, now = [], iter((50, 50 + took))
+            with self.subTest(ended=ended, took=took), mock.patch.object(desktop.subprocess, "Popen") as start, mock.patch.object(desktop, "time", mock.Mock(monotonic=lambda: next(now))), \
+                    mock.patch.object(desktop.threading, "Thread", lambda target, daemon: mock.Mock(start=target)):
+                start.return_value.wait.return_value = ended                        # the last one is what a browser ended with after a while
+                desktop.open_path("https://example.org/x", why.append)
+                self.assertEqual((start.call_args[0][0], why), (["xdg-open", "https://example.org/x"], said))
+        with mock.patch.object(desktop.subprocess, "Popen", side_effect=FileNotFoundError(2, "No such file or directory")) as start:
+            with self.assertRaisesRegex(OSError, "No such file") as e:              # the report itself is gone
+                desktop.open_path("/none/at/all.html", None)
+            self.assertFalse(start.called)
+            with self.assertRaises(OSError) as e:
+                desktop.open_path("https://example.org/x", None)
+            self.assertIn("comes with the package xdg-utils", e.exception.strerror)
+
+    def test_told_to_end(self):
+        """When the terminal closes in which it was started, the record of a game is still finished."""
+        there, told = {1: "before", 2: "before", 15: "before"}, []
+        has = mock.Mock(SIGINT=2, SIGTERM=15, SIGHUP=1, SIG_IGN="ignored", SIG_DFL="default", getsignal=there.get, signal=there.__setitem__)
+        with mock.patch.object(desktop, "signal", has):
+            desktop.when_told_to_end(lambda: told.append(1))
+            self.assertTrue(all(callable(there[n]) for n in (1, 2, 15)))
+            there[1](1, None)
+            self.assertEqual((told, there[1]), ([1], "default"))                    # the second time, it ends at once
+            there[1] = "ignored"                        # as after `nohup`: then closing the terminal shall not end it
+            desktop.when_told_to_end(None)
+            self.assertEqual(there[1], "ignored")
+
+    def test_what_it_starts_and_reaches(self):
+        with open(desktop.__file__, encoding="utf-8") as f:
+            code = f.read()
         for word in ("os.system", "shell=", "socket", "urllib", "http"):
             self.assertNotIn(word, code)
 
@@ -678,7 +716,7 @@ class Portable(unittest.TestCase):
     def test_it_loads(self):
         r = self.run_it("from app import compare, desktop, games, ghelper, look, probe, report, rules, sampler, session, since, sticks, ui, vendors\n"
                         "print(sampler.winapi.__name__, 'app.winapi' in sys.modules, 'app.ink' in sys.modules, *[p for p, _ in ui.PAGES])")
-        self.assertEqual((r.stdout.strip(), r.stderr), ("app.linux False False now programs hardware settings", ""))
+        self.assertEqual((r.stdout.strip(), r.stderr), ("app.linux False False now programs reports hardware settings", ""))
 
     def test_the_command(self):
         go = "sys.argv = ['headroom.pyw'%s]\nrunpy.run_path(%r, run_name='__main__')" % ("%s", os.path.join(HERE, "headroom.pyw"))
