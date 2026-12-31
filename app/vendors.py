@@ -10,7 +10,7 @@ If a DLL is absent, fails to initialize, or omits a sensor, callers fall back cl
 import ctypes as C
 import struct
 
-from . import winapi
+from .pc import winapi
 
 # ---------------------------------------------------------------- Intel IGCL (ControlLib.dll)
 

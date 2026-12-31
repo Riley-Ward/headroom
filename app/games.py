@@ -4,9 +4,12 @@ import json
 import os
 import re
 import threading
-import winreg
+try:
+    import winreg
+except ImportError:                                     # on Linux; there, nothing below that needs it is used
+    winreg = None
 
-from . import winapi
+from .pc import winapi
 
 # Programs that sit in game folders or draw full screen without being a game.
 NOT_GAMES = {
@@ -159,7 +162,8 @@ class Finder:
     def __init__(self, path_of, never=(), always=()):
         self.path_of = path_of
         self._lock = threading.Lock()
-        self.known, (self.libs, self.names) = _reg_games(), _libraries()
+        # On Linux, games aren't recognized yet
+        self.known, (self.libs, self.names) = (set(), ([], {})) if winapi.LINUX else (_reg_games(), _libraries())
         self.never, self.always = {n.lower() for n in never}, {n.lower() for n in always}
         self.paths, self.since = {}, {}
         self.current = None                             # (pid, created)

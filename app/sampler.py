@@ -4,7 +4,8 @@ import re
 import threading
 import time
 
-from . import games, ghelper, sticks, vendors, winapi
+from . import games, ghelper, sticks, vendors
+from .pc import winapi
 
 GAP = 6.0                       # a longer pause (sleep, freeze) makes the differences meaningless
 STUCK = 30                      # seconds, both calm and busy, after which a sensor that never moved is no sensor
@@ -332,6 +333,8 @@ class Sampler:
         """On battery an unused card switches itself off, and asking it anything would wake it up.
         Windows' own counters tell without the card whether a program draws on it."""
         self.drawn, before = 2, self.drawn
+        if getattr(self.nv, "resting", False):          # Linux says so itself
+            return True
         if power["ac"] or self.game_pid or not self.nv.ok or self._chip() or not d.get("gpu_engine"):
             return False
         if self.gh and self.gh["eco"]:                  # it is being switched off: only asking shows that it is gone

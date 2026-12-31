@@ -60,7 +60,8 @@ if not getattr(sys, "frozen", False):
 
 
 def text_mode(kind, seconds):
-    from app import rules, sampler, session, winapi
+    from app import rules, sampler, session
+    from app.pc import winapi
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     _dpi_aware()
@@ -130,9 +131,13 @@ def main():
         from app import __version__
         print("Headroom v%s" % __version__)
         return
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        sys.exit("Headroom needs no root rights. Please start it as yourself, without sudo.")
     if len(sys.argv) > 1 and sys.argv[1] == "--probe":
         probe_mode(sys.argv[2:])
         return
+    if sys.platform != "win32":
+        sys.exit("On Linux, only the hardware report works so far: python3 headroom.pyw --probe")
     if len(sys.argv) > 1 and sys.argv[1] in ("--check", "--watch"):
         try:
             seconds = float(sys.argv[2]) if len(sys.argv) > 2 else 15 if sys.argv[1] == "--check" else 60

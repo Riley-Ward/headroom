@@ -69,6 +69,41 @@ jobs:
           if ($used -lt 25) { throw "The processor wasn't kept busy, so this shows nothing" }
           if ($null -eq $read -or $read -lt $used - 15) { throw "Headroom reads too little: $read% instead of at least $used%" }
 
+  linux:
+    # Only the hardware report works on Linux so far. These machines are virtual: they have no graphics card, battery, or heat sensors.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Run unit tests
+        run: python -m unittest tests.test_linux tests.test_headroom_look tests.test_rules tests.test_since tests.test_compare tests.test_sticks
+
+      - name: Try the hardware report
+        run: python headroom.pyw --probe
+
+      - name: Check the processor load and memory with half of the cores busy
+        run: |
+          busy=()
+          for i in $(seq $(($(nproc) / 2))); do python -c "while True: pass" & busy+=($!); done
+          trap 'kill "${busy[@]}"' EXIT
+          sleep 1
+          python headroom.pyw --probe --json > probe.json
+          python - <<'END'
+          import json, os
+          r = json.load(open("probe.json"))
+          cpu, gb = r["readings"]["cpu"], os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2 ** 30
+          print("Headroom read a processor load of %s%% and %s GB of memory. The system says %.1f GB." % (cpu, r["memory_gb"], gb))
+          assert cpu >= 100 * (os.cpu_count() // 2) / os.cpu_count() - 15, "too little load"
+          assert abs(r["memory_gb"] - gb) < 0.5, "wrong memory"
+          assert r["cpu_name"] and r["os"].startswith("Ubuntu"), "no name of the processor or the system"
+          END
+
   package:
     needs: test
     runs-on: windows-latest

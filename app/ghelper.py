@@ -6,7 +6,7 @@ AppConfig.cs, AsusACPI.cs, NvidiaGpuControl.cs, GPUModeControl.cs. `_N` in a key
 import json
 import os
 
-from . import winapi
+from .pc import winapi
 
 NAMES = {0: "Balanced", 1: "Turbo", 2: "Silent"}
 MODES = 20                                              # G-Helper stops at this number too
@@ -58,6 +58,8 @@ class GHelper:
 
     def _find(self, procs):
         """Is G-Helper running? Without it, nobody knows whether its settings are in force."""
+        if winapi.LINUX:                                # there's a copy for Linux by someone else, whose settings may mean something else
+            return False
         p = procs.get(self.pid)
         if p and p.name.lower().startswith(("ghelper", "g-helper")):
             return True
