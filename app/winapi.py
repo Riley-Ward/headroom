@@ -412,15 +412,16 @@ class FrameCounter:
         self.where = {}
 
     def _source(self, device):
-        if device not in self.where:
+        s = self.where.get(device, "new")               # one step, because the window asks as well while the readings run
+        if s == "new":
             g = _FromGdi()
             g.name = device
             ok = gdi32.D3DKMTOpenAdapterFromGdiDisplayName(C.byref(g)) == 0
             if ok:
                 h = C.c_uint(g.h)
                 gdi32.D3DKMTCloseAdapter(C.byref(h))
-            self.where[device] = (g.luid.lo, g.luid.hi, g.src) if ok else None
-        return self.where[device]
+            s = self.where[device] = (g.luid.lo, g.luid.hi, g.src) if ok else None
+        return s
 
     def forget(self, device=None):
         """Look the screens up again, or only this one."""

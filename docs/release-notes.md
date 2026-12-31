@@ -6,6 +6,8 @@ Headroom's diagnosis also follows a sudden change within about three seconds now
 
 There are also a few fixes for laptops that I can't test on myself. On many laptops with an AMD processor (CPU), Windows lists the processor's power under different names than it does with Intel, so Headroom likely couldn't show it; it knows those names now. It's also better at telling an AMD graphics card (GPU) apart from the graphics built into the processor, and it no longer suggests DLSS if you have an AMD or Intel graphics card, since DLSS only works on NVIDIA's. On Windows 10, the advice now points to where the settings are in that version. If you have a laptop with AMD or Windows 10, [sharing your hardware info](https://github.com/Riley-Ward/headroom#bugs-ideas-and-hardware-info) would help me find out whether all of this works.
 
+This version fixes a security issue as well. If there was a folder called `lib` right next to the `Headroom` folder, Headroom would run certain script files from it when it started, so a harmful file that ended up there (from another download, for example) would have been run too. It now only runs its own. All of the earlier versions have this issue, so I'd recommend updating, even if the rest of this doesn't matter to you.
+
 I also rewrote parts of the README and SECURITY.md in order to make them clearer.
 
 ## Installing it

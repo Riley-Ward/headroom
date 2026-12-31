@@ -134,12 +134,13 @@ def _libraries():
             with open(item, encoding="utf-8") as f:
                 d = json.load(f)
             names[str(d.get("InstallLocation") or "")] = str(d.get("DisplayName") or "")
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, AttributeError, RecursionError):
             pass
     tidy = lambda d: os.path.normpath(d).lower().rstrip("\\") + "\\"
-    names = {tidy(d): re.sub("[\u00ae\u2122]", "", n).strip() for d, n in names.items() if len(d) > 3}
-    for much in (programs, programs86):                 # an entry that names no folder of its own would make everything a game
-        names.pop(tidy(much), None)
+    names = {tidy(d): re.sub("[\u00ae\u2122]", "", n).strip() for d, n in names.items() if d}
+    # an entry that names no folder of its own would make everything in there a game: a whole drive, or C:\Users
+    shared = [tidy(d) for d in (programs, programs86, *map(os.environ.get, ("SystemRoot", "PROGRAMDATA", "USERPROFILE"))) if d]
+    names = {d: n for d, n in names.items() if d.count("\\") > 1 and not any(s.startswith(d) for s in shared)}
     return sorted({tidy(d) for d in dirs if d} | set(names)), {d: n for d, n in names.items() if n}
 
 

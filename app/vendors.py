@@ -408,9 +408,9 @@ class AmdGpu:
             if _adlx_call(self.sys_p, 1, C.c_int, [C.POINTER(C.c_void_p)], C.byref(gpus)) not in _ADLX_FINE or not gpus.value:
                 self.close()
                 return
+            chosen_rank, chosen_type = -1, 0
             try:
                 count = _adlx_call(gpus, 3, C.c_uint, [])
-                chosen_p, chosen_rank, chosen_type = C.c_void_p(), -1, 0
                 for i in range(count):
                     gp = C.c_void_p()
                     if _adlx_call(gpus, 11, C.c_int, [C.c_uint, C.POINTER(C.c_void_p)], i, C.byref(gp)) not in _ADLX_FINE or not gp.value:
@@ -420,17 +420,16 @@ class AmdGpu:
                         gtype.value = 0
                     rank = {_ADLX_GPUTYPE_DISCRETE: 2, _ADLX_GPUTYPE_INTEGRATED: 1}.get(gtype.value, 0)
                     if rank > chosen_rank:
-                        _adlx_release(chosen_p)
-                        chosen_p, chosen_rank, chosen_type = gp, rank, gtype.value
+                        _adlx_release(self.gpu_p)
+                        self.gpu_p, chosen_rank, chosen_type = gp, rank, gtype.value
                     else:
                         _adlx_release(gp)
-                if not chosen_p.value:
-                    self.close()
-                    return
-                self.gpu_p = chosen_p
-                self.integrated = {_ADLX_GPUTYPE_INTEGRATED: True, _ADLX_GPUTYPE_DISCRETE: False}.get(chosen_type)
             finally:
-                _adlx_release(gpus)
+                _adlx_release(gpus)                     # before the end of the library, which close() brings
+            if not self.gpu_p.value:
+                self.close()
+                return
+            self.integrated = {_ADLX_GPUTYPE_INTEGRATED: True, _ADLX_GPUTYPE_DISCRETE: False}.get(chosen_type)
             name_p = C.c_char_p()
             if _adlx_call(self.gpu_p, 7, C.c_int, [C.POINTER(C.c_char_p)], C.byref(name_p)) in _ADLX_FINE and name_p.value:
                 self.name = name_p.value.decode(errors="replace").strip()

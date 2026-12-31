@@ -14,13 +14,13 @@ Headroom does not:
 - Install a driver, a scheduled task, or anything that starts with Windows.
 - Change settings in Windows, the graphics driver, your power plan, or G-Helper.
 - Use the network. Reports and comparisons are single files that load nothing from the internet.
-- Collect anything about you. The hardware report is only made when you open the **Hardware** page or run `--probe`, and it leaves out usernames, file paths, serial numbers, programs, and games. The laptop's model and the names of its power sensors are included exactly as the manufacturer wrote them. The window shows you all of it, and it only leaves your PC if you choose to post it yourself.
+- Collect anything about you. The hardware report is only made when you open the **Hardware** page or run `--probe`, and it leaves out usernames, file paths, serial numbers, programs, and games. The laptop's model and the names of its power sensors are included exactly as the manufacturer wrote them. The window shows you all of it, and it only leaves your PC if you choose to post it yourself. The reports of your games are different: they name other programs that were running at the time, as well as your G-Helper modes, since either of those can be what slowed the game down. They stay on your PC too, but look through one before you share it, and keep the raw data next to it (`.jsonl.gz` and `.json`) to yourself, as it lists more programs than the report does.
 
 ## Libraries and functions
 
 This section is fairly long, as it's meant to be a complete list. The tables are sorted by file, so any of the names in them can be searched for in the code.
 
-Apart from Python itself, every library is loaded from Windows' own `System32` folder. This means that if a file with the same name is placed next to Headroom (whether by accident or on purpose), it will be ignored.
+Apart from Python itself, every library is loaded from Windows' own `System32` folder. This means that if a file with the same name is placed next to Headroom (whether by accident or on purpose), it will be ignored. The same goes for the scripts of the window itself (Tcl and Tk), which are only loaded from Headroom's own folder.
 
 ### `app/winapi.py`
 
@@ -72,7 +72,7 @@ Windows can only hand over this list as a whole, and it can also contain serial 
 |---|---|---|
 | `user32.dll` | `SetProcessDpiAwarenessContext`, `GetDpiForWindow`, `GetSystemMetrics` | Per-monitor DPI scaling and keeping restored window bounds on screen. |
 | `shell32.dll` | `SetCurrentProcessExplicitAppUserModelID` | Set the taskbar AppUserModelID (`Headroom`). |
-| `dwmapi.dll` | `DwmSetWindowAttribute` (attributes `20`, `35`, `36`) | Match the window title bar to the light/dark theme. |
+| `dwmapi.dll` | `DwmSetWindowAttribute` (attributes `19`, `20`, `35`, `36`) | Match the window title bar to the light/dark theme. |
 
 ### `headroom.pyw`
 

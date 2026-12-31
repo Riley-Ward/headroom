@@ -33,14 +33,14 @@ class Config:
             with open(path, encoding="utf-8") as f:
                 found = json.load(f)
             self.d = found if isinstance(found, dict) else {}
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             pass
         for k in ("never", "always"):
             names = self.d.get(k)
             self.d[k] = [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
         if self.d.get("theme") not in ("light", "dark"):
             self.d["theme"] = "windows"
-        if "geo" in self.d and (not isinstance(self.d["geo"], str) or not re.match(r"^\d+x\d+[+-]-?\d+[+-]-?\d+$", self.d["geo"])):
+        if "geo" in self.d and (not isinstance(self.d["geo"], str) or not re.fullmatch(r"\d+x\d+[+-]-?\d+[+-]-?\d+", self.d["geo"])):
             self.d.pop("geo", None)
         if "max" in self.d and not isinstance(self.d["max"], bool):
             self.d.pop("max", None)
@@ -193,6 +193,25 @@ class Bar(tk.Canvas):
         self.view.yview_moveto(e.y / max(1, self.winfo_height()) - self.grab)
 
 
+class Root(tk.Tk):
+    """The window itself. Left alone, Tcl and tkinter also run scripts that they find in a `lib` folder next to the
+    program's own, in the folders that TCLLIBPATH and TCL8_6_TM_PATH name, and as `.Tk.py` in the home folder."""
+
+    def __init__(self):
+        super().__init__(useTk=False)                   # Tcl alone, which has run nothing but its own start by now
+        ask = lambda what: self.tk.splitlist(self.tk.eval(what))
+        plain = lambda p: os.path.normcase(os.path.abspath(p)).rstrip("\\") + "\\"
+        own = plain(os.path.dirname(self.tk.eval("info library")))
+        self.tk.call("set", "auto_path", tuple(p for p in ask("set auto_path") if plain(p).startswith(own)))
+        for p in ask("::tcl::tm::path list"):
+            if not plain(p).startswith(own):
+                self.tk.call("::tcl::tm::path", "remove", p)
+        self.loadtk()
+
+    def readprofile(self, base, cls):
+        pass
+
+
 class App:
     def __init__(self, folder, start=True):
         self.folder = folder
@@ -220,7 +239,7 @@ class App:
         self.shared = None                              # the hardware report on the page: only this is ever copied
         self.comparisons = os.path.join(folder, "comparisons")
         self.rows, self.colors, self.focused, self.waiting, self.fonts, self.drawn = [], {}, None, False, {}, (None, None)
-        self.root = r = tk.Tk()
+        self.root = r = Root()
         r.withdraw()
         r.report_callback_exception = self._fault
         self.scale = r.winfo_fpixels("1i") / 96

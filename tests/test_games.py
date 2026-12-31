@@ -88,6 +88,16 @@ class Find(unittest.TestCase):
         self.assertNotIn("e:\\programs\\", dirs)       # it would make every program a game
         self.assertIn("e:\\programs\\rockstar games\\", dirs)
 
+    def test_a_launcher_entry_never_covers_the_whole_pc(self):
+        """Anybody on the PC can write Epic's list, and a folder like C:\\Users in it would make every program in there a game."""
+        env = {"PROGRAMDATA": "C:\\NoSuchFolder", "ProgramFiles": "C:\\Program Files", "ProgramFiles(x86)": "C:\\Program Files (x86)",
+               "SystemRoot": "C:\\Windows", "USERPROFILE": "C:\\Users\\Someone", "LOCALAPPDATA": "C:\\Users\\Someone\\AppData\\Local"}
+        for d in ("C:\\", "C:\\\\", "D:\\.", "C:\\Users\\..", "C:/Users/", "C:\\Users\\Someone", "C:\\Windows", "C:\\NoSuchFolder\\", "C:\\Program Files", ".", ""):
+            with self.subTest(d), mock.patch.dict(os.environ, env), mock.patch.object(games, "_installed", lambda: {d: "X", "D:\\Game": "Mine"}):
+                dirs, names = games._libraries()
+                self.assertEqual((sorted(names.values()), names.get("d:\\game\\")), (["Mine", "Roblox"], "Mine"))
+                self.assertFalse([x for x in dirs if "c:\\windows\\".startswith(x) or "c:\\users\\someone\\".startswith(x)])
+
     def test_the_named_game_replaces_the_wrong_one(self):
         self.assertEqual(self.pid({1000: 40}), 1000)
         self.f.always, self.f.wanted = {"mygame"}, "mygame"

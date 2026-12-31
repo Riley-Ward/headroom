@@ -129,6 +129,12 @@ jobs:
           $p = Start-Process dist\Headroom\Headroom.exe -ArgumentList "--probe", $out -PassThru
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Headroom.exe didn't finish" }
           if (-not (Get-Content $out -Raw | ConvertFrom-Json).version) { throw "Headroom.exe wrote no hardware report" }
+          # Tcl would run scripts from a "lib" folder next to the program's own. Headroom must not.
+          $null = New-Item -ItemType Directory dist\lib\tcl8\8.6
+          $ran = "$env:RUNNER_TEMP\ran.txt"
+          $script = "close [open {$($ran.Replace('\', '/'))} w]"
+          Set-Content dist\lib\tcl8\8.6\msgcat-9.9.9.tm $script
+          Set-Content dist\lib\tclIndex "# Tcl autoload index file, version 2.0", $script
           $p = Start-Process dist\Headroom\Headroom.exe -PassThru
           for ($i = 0; $i -lt 60 -and $p.MainWindowTitle -ne "Headroom"; $i++) { Start-Sleep -Milliseconds 500; $p.Refresh() }
           if ($p.MainWindowTitle -ne "Headroom") { $p.Kill(); throw "Headroom's window didn't open: '$($p.MainWindowTitle)'" }
@@ -136,6 +142,8 @@ jobs:
           $null = $p.CloseMainWindow()
           if (-not $p.WaitForExit(20000)) { $p.Kill(); throw "Headroom didn't close" }
           if (Test-Path dist\Headroom\data\error.log) { throw (Get-Content dist\Headroom\data\error.log -Raw) }
+          if (Test-Path $ran) { throw "Headroom ran a script from outside its own folder" }
+          Remove-Item dist\lib -Recurse
 
       - &try-winget
         name: Try it the way winget installs it
@@ -206,6 +214,13 @@ jobs:
         with:
           name: Headroom-windows-x64
 
+      - name: Check the version and the notes
+        run: |
+          $version = (Select-String -Path app/__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME doesn't match version $version" }
+          $notes = Get-Content docs/release-notes.md -Raw -Encoding utf8
+          if ($notes -notmatch "^Headroom $([regex]::Escape($version))\b") { throw "docs/release-notes.md isn't about Headroom $version" }
+
       # Signed proof that this zip was built here from this source. GitHub offers it to public repositories only.
       - name: Attest where the zip comes from
         if: ${{ !github.event.repository.private }}
@@ -218,10 +233,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ATTESTED: ${{ !github.event.repository.private }}
         run: |
-          $version = (Select-String -Path app/__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
-          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME doesn't match version $version" }
+          $version = $env:GITHUB_REF_NAME.Substring(1)
           $notes = Get-Content docs/release-notes.md -Raw -Encoding utf8
-          if ($notes -notmatch "^Headroom $([regex]::Escape($version))\b") { throw "docs/release-notes.md isn't about Headroom $version" }
           $hash = (Get-FileHash Headroom-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
           $notes += "`n## Checking the download`n`nYou don't have to, but you can. In PowerShell, ``Get-FileHash Headroom-windows-x64.zip`` should show this SHA-256:`n`n``````text`n$hash`n```````n"
           if ($env:ATTESTED -eq "true") {

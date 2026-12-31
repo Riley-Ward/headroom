@@ -297,7 +297,36 @@ class Window(unittest.TestCase):
         self.assertEqual(ui.Config(path).d["geo"], "1060x760+-1920+100")
 
 
+SCRIPTS = """
+import ctypes as C
+u = C.WinDLL("user32")
+u.CreateDesktopW.restype = C.c_void_p
+assert u.SetThreadDesktop(C.c_void_p(u.CreateDesktopW("HeadroomScripts", None, None, 0, 0x10000000, None)))
+from app import ui
+r = ui.Root()
+r.withdraw()
+r.tk.eval("catch {package require nothing_of_that_name}")       # makes Tcl look through all the folders it knows
+print("opened", r.tk.eval("package require msgcat"))
+r.destroy()
+"""
+
+
 class OnDesktop(unittest.TestCase):
+    def test_no_script_from_elsewhere_is_run(self):
+        """Tcl and tkinter would run what they find next to the program's folder, in the home folder, and where the environment says."""
+        with tempfile.TemporaryDirectory() as d:
+            ran = os.path.join(d, "ran.txt").replace("\\", "/")
+            tcl = "set mark [open {%s} a]; puts $mark [info script]; close $mark\n" % ran
+            os.makedirs(os.path.join(d, "thing"))
+            for name, text in (("msgcat-9.9.9.tm", tcl + "package provide msgcat 9.9.9"), ("tclIndex", "# Tcl autoload index file, version 2.0\n" + tcl),
+                               ("thing/pkgIndex.tcl", tcl), (".Tk.tcl", tcl), (".Tk.py", "open(%r, 'a').write('.Tk.py')" % ran)):
+                with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+            env = dict(os.environ, TCL8_6_TM_PATH=d, TCLLIBPATH="{%s}" % d.replace("\\", "/"), HOME=d)
+            p = subprocess.run([sys.executable, "-c", SCRIPTS], cwd=HERE, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+            self.assertEqual(read(ran) if os.path.exists(ran) else "", "")
+            self.assertIn("opened", p.stdout)
+
     """Needs a desktop of its own, so GitHub's test run leaves it out."""
 
     def test_whole_window(self):

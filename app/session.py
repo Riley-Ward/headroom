@@ -195,7 +195,7 @@ def load(path):
         for line in f:
             try:
                 d = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(d, dict):
                 continue
@@ -208,7 +208,8 @@ def load(path):
     return head, ss
 
 
-DAMAGED = OSError, EOFError, zlib.error, ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError      # what a broken file can cause
+# what a broken file can cause
+DAMAGED = OSError, EOFError, zlib.error, ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError, RecursionError
 
 
 def finish(path):
@@ -221,7 +222,7 @@ def finish(path):
     stem = path[:-len(".jsonl")]
     summary = summarize(head, ss)
     page = report.html(summary, ss, last_time(os.path.dirname(path), summary))
-    with open(stem + ".html", "w", encoding="utf-8") as f:
+    with open(stem + ".html", "w", encoding="utf-8", errors="replace") as f:       # Windows allows half a character in a name
         f.write(page)
     with gzip.open(stem + ".jsonl.gz", "wt", encoding="utf-8") as z, open(path, encoding="utf-8") as f:
         z.write(f.read())
@@ -247,7 +248,7 @@ def current(s):
         new = summarize(head, ss)
         # each is complete before it takes the old one's place; the report last, as it says that all is done
         for name, text in ((stem + ".json", json.dumps(new)), (path, report.html(new, ss, last_time(os.path.dirname(path), new)))):
-            with open(name + ".new", "w", encoding="utf-8") as f:
+            with open(name + ".new", "w", encoding="utf-8", errors="replace") as f:
                 f.write(text)
             os.replace(name + ".new", name)
     except DAMAGED:
@@ -291,7 +292,7 @@ def sessions(folder):
                     if not isinstance(x, dict) or not NEEDED <= x.keys():
                         raise ValueError("not a summary")
                     _known[path] = stamp, x
-            except (OSError, ValueError):
+            except (OSError, ValueError, RecursionError):
                 _known.pop(path, None)
                 continue
             out.append(dict(x, report=path[:-5] + ".html"))
