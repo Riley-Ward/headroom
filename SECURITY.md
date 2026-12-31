@@ -1,6 +1,6 @@
 # Security
 
-Since Headroom is an executable program from the internet, I think it's only fair that you're able to see exactly what it does. This page lists everything that it uses on your PC, all of which can be checked against the code. In short, Headroom only reads information, runs with normal user permissiosn, and never asks for admin rights or goes online.
+Since Headroom is an executable program from the internet, I think it's only fair that you're able to see exactly what it does. This page lists everything that it uses on your PC, all of which can be checked against the code. In short, Headroom only reads information, runs with normal user permissions, and never asks for admin rights or goes online.
 
 If you find a security problem, please report it through [this private form](https://github.com/Riley-Ward/headroom/security/advisories/new) rather than as a public issue, so that it can be fixed before other people are able to misuse it.
 
@@ -85,7 +85,7 @@ The tests also call `CreateDesktopW` and `SetThreadDesktop`, to keep their windo
 
 ## Registry keys
 
-All of these are read-only.
+Headroom only reads these, and never changes them.
 
 - `HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity` (`Enabled`)
 - `HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR` (`HistoricalCaptureEnabled`)

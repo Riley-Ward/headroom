@@ -2,13 +2,13 @@
 
 Headroom is a small Windows program that lets you easily see what's limiting your laptop's performance in games, rather than having to guess and check.
 
-I came up with the idea for Headroom after struggling to find the optimal settings for maximizing fps in Overwatch; I was basically tweaking settings in [G-Helper](https://github.com/seerge/g-helper) (CPU boost, power limits, fan curves, etc), playing for a while to see if anything had improved, and then going back to change something else. While this 'guess and check' strategy does eventually work, it's sometimes difficult to understand why a certain change worked (was the slowdown caused by thermal throttling? windows power mode? overclocking?). I built Headroom because I couldn't find any program that cleanly monitored and reported potential reasons for unoptimized performance on laptops.
+I came up with the idea for Headroom after struggling to find the optimal settings for maximizing fps in Overwatch; I was basically tweaking settings in [G-Helper](https://github.com/seerge/g-helper) (CPU boost, power limits, fan curves, etc.), playing for a while to see if anything had improved, and then going back to change something else. While this 'guess and check' strategy does eventually work, it's sometimes difficult to understand why a certain change worked (was the slowdown caused by thermal throttling? Windows power mode? overclocking?). I built Headroom because I couldn't find any program that cleanly monitored and reported potential reasons for unoptimized performance on laptops.
 
 As an example, in one of my own Overwatch sessions the limit was a single processor core for about 90% of the time, while the graphics card was only 46% busy and using well under the power it was allowed. Raising the card's power limit likely wouldn't have done anything, whereas turning on CPU boost would likely have helped performance.
 
-Though it started out as something just for my own laptop, I've since changed made updates so that it should be useful on other devices as well.
+Though it started out as something just for my own laptop, I've since made updates so that it should be useful on other devices as well.
 
-Headroom can be used both before and during a game: before you play, it points out anything that's already taking away performance, such as a browser using a lot of video memory or a charger that can't keep up. While you play, it works out what the performance limit is caused by, whether that's the graphics card, the processor, heat, a power limit, or just a frame cap that was left on. Once you close the game, it also puts together a report that you can look back on. The report includes the raw data, alongside charts and graphs that show your temps, fps, and power usage.
+Headroom can be used both before and during a game: before you play, it points out anything that's already taking away performance, such as a browser using a lot of video memory or a charger that can't keep up. While you play, it works out what the performance limit is caused by, whether that's the graphics card, the processor, heat, a power limit, or just a frame cap that was left on. Once you close the game, it also puts together a report that you can look back on. The report has charts and graphs that show your temps, fps, and power usage, and the raw data is saved next to it.
 
 It's also worth noting that Headroom only reads information. It doesn't change any settings, touch your games, draw anything over them, ask for admin rights, or go online. It shouldn't trigger any anti-cheat as it doesn't access anything within games, but I haven't tested it anywhere other than Overwatch so there are no guarantees.
 
@@ -18,9 +18,9 @@ It's also worth noting that Headroom only reads information. It doesn't change a
 
 ## Getting it
 
-Download `Headroom-windows-x64.zip` from the [latest release](https://github.com/Riley-Ward/headroom/releases/latest), right-click it, and choose **Extract All** (your desktop works fine as the place to put it). Then open the `Headroom` folder inside of what you extracted and run `Headroom.exe`.
+Download `Headroom-windows-x64.zip` from the [latest release](https://github.com/Riley-Ward/headroom/releases/latest), right-click it, and choose **Extract All** (your desktop works fine as the place to put it). Then open the `Headroom` folder inside of what you extracted and run `Headroom.exe` (it won't run properly from inside the zip).
 
-Headroom is made for 64-bit Windows 11. I'm currently working on backwards compatibility with Windows 10 and potentially Windows for ARM, but those features are not currently included. 
+Headroom is made for 64-bit Windows 11. I'm currently working on support for Windows 10 and potentially Windows on ARM. It may already work on them, since it starts properly on similar test machines, but I haven't tried it on a real laptop with either.
 
 Since Headroom never goes online, it can't tell you about updates by itself, but there's a link to the newest version in **Settings**. If you'd like to replace an older version and keep your reports, copy the `data` folder from the old `Headroom` folder into the new one.
 
@@ -28,11 +28,11 @@ Since Headroom never goes online, it can't tell you about updates by itself, but
 
 The first time you run it, Windows may show a blue box that says **Windows protected your PC**. This is because Headroom is new and isn't code-signed yet (something I'm looking into), and Windows is cautious about programs it hasn't seen on many PCs. If you downloaded the zip from the link above, you can click **More info** and then **Run anyway**.
 
-If Windows blocks it completely, the cause is probably Smart App Control, a Windows 11 feature that only allows programs it recognizes or that have been signed. I don't recommend turning SAC off just to use Headroom, since you can run the source instead. Instructions on how to do so are below.
+If Windows blocks it completely, the cause is probably Smart App Control (SAC), a Windows 11 feature that only allows programs it recognizes or that have been signed. I don't recommend turning SAC off just to use Headroom, since you can run the source instead. Instructions on how to do so are below.
 
 ### Running the source
 
-This route of install will avoid triggering Windows SAC. The only thing you need is 64-bit [Python 3.13](https://www.python.org/downloads/):
+This route of install should avoid triggering Windows SAC. The only thing you need is 64-bit [Python 3.13](https://www.python.org/downloads/):
 
 ```powershell
 git clone https://github.com/Riley-Ward/headroom
@@ -62,7 +62,7 @@ Throughout the program, orange represents the processor (CPU) and blue represent
 
 ## What it looks for
 
-For the graphics card, Headroom looks at whether it's fully used, at its power limit, too hot, out of video memory, held back by the laptop, or switched off, as well as whether the game is even running on it in the first place. If it says that the card is fully used, that's actually a good sign, since it means nothing else seems to be holding the it back.
+For the graphics card, Headroom looks at whether it's fully used, at its power limit, too hot, out of video memory, held back by the laptop, or switched off, as well as whether the game is even running on it in the first place. If it says that the card is fully used, that's actually a good sign, since it means nothing else seems to be holding it back.
 
 For the processor, it looks at whether one core (or all of them) is full (many games heavily saturate a single core and leave the rest idle, meaning the clock speed of the saturated core is extremely important), along with heat, power limits (only if you use G-Helper), a capped speed, and CPU boost being turned off. Headroom also tells you if only one of your memory slots is in use, since this slows down games that wait for the processor.
 
@@ -89,7 +89,7 @@ The support for AMD and Arc is based on the documentation those companies provid
 
 Since tweaking G-Helper is what led me to make this in the first place, Headroom works with it directly. By reading G-Helper's settings file (but never changing anything), Headroom can tell when a mode is slowing your game down, as well as which of your other modes would likely do better. If you don't use G-Helper, or don't have an ASUS laptop at all, nearly everything else works the same, but Headroom can't see which mode your laptop is in or how much power that mode gives the processor. Because of this, when the processor is what's holding a game back, it suggests trying the fastest mode in your laptop's own app (in case a quieter one is the reason), rather than telling you which specific settings to change.
 
-The Overwatch session I mentioned earlier also shows the tradeoff that comes with CPU boost. In my Balanced mode, which has it turned off, the slowest moments were around 128 fps. After switching to Turbo, which has it turned on, slowest moments were around 182 fps, but the processor's highest temperature also went from 84 to 99 °C.
+The Overwatch session I mentioned earlier also shows the tradeoff that comes with CPU boost. In my Balanced mode, which has it turned off, the slowest moments were around 128 fps. After switching to Turbo, which has it turned on, the slowest moments were around 182 fps, but the processor's highest temperature also went from 84 to 99 °C. Turbo changes more than just CPU boost, so not all of the difference comes from that.
 
 ## Good to know
 
@@ -111,7 +111,7 @@ Headroom avoids the things that anti-cheat software usually has an issue with: i
 |---|---|---|
 | Blizzard | Overwatch | Yes, no problems so far |
 | VAC, Easy Anti-Cheat, BattlEye, RICOCHET, EA Javelin | Counter-Strike 2, Fortnite, Apex Legends, Rainbow Six Siege, Call of Duty, Battlefield, and others | Not yet |
-| Riot Vanguard, FACEIT | Valorant, League of Legends, FACEIT matches | Not yet. These are the strictest and require kernel level access so, unless you're feeling brave, close Headroom before you play  |
+| Riot Vanguard, FACEIT | Valorant, League of Legends, FACEIT matches | Not yet. These are the strictest, so close Headroom before you play |
 
 If you'd rather be safe, you can still use the check before a game and then close Headroom before you start playing.
 
@@ -129,7 +129,7 @@ If something is wrong, let me know what Headroom said and what you expected it t
 
 If you're willing to, you can also share your hardware info. I can only test on the hardware I have, so this is the best way for me to find out whether Headroom works with AMD, with Arc, and on other laptops in general. To do this, start a game, switch to Headroom, and open the **Hardware** page.
 
-Headroom will then show you the entire report, which includes your laptop's model, its parts, which sensors work, and what they read at that moment. It doesn't include your name, files, programs, or games, and Headroom doesn't send it anywhere. If you're comfortable with sharing it, you can copy it and paste it into the form. Opening the report allows you to copy the hardware info in order to send it in the form. It DOES NOT send anything or even create or save a file with your hardware info.
+Headroom will then show you the entire report, which includes your laptop's model, its parts, which sensors work, and what they read at that moment. It doesn't include your name, files, programs, or games, and Headroom doesn't send it anywhere. If you're comfortable with sharing it, you can copy it and paste it into the form. Opening the page DOES NOT send anything or save the report to a file.
 
 ## Working on the code
 
@@ -157,9 +157,10 @@ Some of the tests compare Headroom's readings to those of Windows' own tools, so
 | `app/probe.py` | The hardware report |
 | `app/ui.py`, `app/ink.py`, `app/look.py` | The window, its chart, and its colors |
 
-If you're curious about how Headroom comes to its conclusions, `app/rules.py` is the best place to start. Within that file, you can find the criteria for each diagnoses the app gives.
+If you're curious about how Headroom comes to its conclusions, `app/rules.py` is the best place to start. Within that file, you can find the criteria for each diagnosis the app gives.
+
 GitHub Actions runs the tests and builds the download; steps for both can be found in [ci.yml](.github/workflows/ci.yml).
 
 ## License
 
-Headroom is released under the [MIT license](LICENSE). It uses the NVIDIA, Intel, and AMD libraries that come with your graphics driver, none of which are included here. The download also contains the parts of Python that it needs, which have [their own license](https://docs.python.org/3.13/license.html) (`PYTHON-LICENSE.txt` in the zip). All product names and copyrights belong to their respective owners; none of the above companies are involved, associated with, or participating in this project.
+Headroom is released under the [MIT license](LICENSE). It uses the NVIDIA, Intel, and AMD libraries that come with your graphics driver, none of which are included here. The download also contains the parts of Python that it needs, which have [their own license](https://docs.python.org/3.13/license.html) (`PYTHON-LICENSE.txt` in the zip). All product names and copyrights belong to their respective owners; none of the above companies are involved in, associated with, or participating in this project.
