@@ -5,6 +5,8 @@ from . import rules
 # if each game's usual frame rate lies outside of what the other one moved through by itself.
 LEAST = 1, 0.05                                         # and if it is more than this many frames, and this share
 
+SOME = 0.1                                              # the share of a game from which on something counts, such as time in another mode
+
 COOL = 87                                               # G-Helper's highest heat limit for the card, the same as none
 
 LIMITS = (("cpu_w", "Processor limit", "W", "not set"), ("gpu_w", "Card limit", "W", None),        # None: may only be unknown
@@ -35,10 +37,13 @@ def _modes(s):
     return out
 
 
-def _mode_text(modes):
+def _mode_text(modes, each="%s %.0f%%", last=", "):
     top = sorted(modes.values(), key=lambda m: -m[1])
-    top = [m for m in top if m[1] >= 0.1] or top[:1]
-    return top[0][0] if len(top) == 1 else ", ".join("%s %.0f%%" % (n, 100 * x) for n, x in top)
+    top = [m for m in top if m[1] >= SOME] or top[:1]
+    if len(top) == 1:
+        return top[0][0]
+    names = [each % (n, 100 * x) for n, x in top]
+    return ", ".join(names[:-1]) + last + names[-1]
 
 
 def changes(a, b):
@@ -57,29 +62,32 @@ def changes(a, b):
     ra, rb = fa.get("refresh"), fb.get("refresh")
     if ra and rb and (list(ra[:2]) != list(rb[:2]) or abs(ra[2] - rb[2]) > 1):      # 59 Hz and 60 Hz are the same
         add("Screen", *("%d × %d at %d Hz" % tuple(r[:3]) for r in (ra, rb)), "the screen")
-    if a["battery"] is not None and b["battery"] is not None and abs(a["battery"] - b["battery"]) >= 0.1:
+    if a["battery"] is not None and b["battery"] is not None and abs(a["battery"] - b["battery"]) >= SOME:
         add("Power", _power(a["battery"]), _power(b["battery"]), "the laptop")
 
     ma, mb = _modes(a), _modes(b)
     share = lambda modes, n: modes[n][1] if n in modes else 0
-    moved = bool(ma and mb) and max(abs(share(ma, n) - share(mb, n)) for n in ma.keys() | mb.keys()) >= 0.25
+    shift = [abs(share(ma, n) - share(mb, n)) for n in ma.keys() | mb.keys()] if ma and mb else [0]
+    moved = max(shift) >= SOME and _mode_text(ma) != _mode_text(mb)
     if moved:
-        add("G-Helper mode", _mode_text(ma), _mode_text(mb), "G-Helper", "%s was in %s last time and %s this time", cap=str)     # as its owner spells it
-    if a["boost"] is not None and b["boost"] is not None and abs(a["boost"] - b["boost"]) >= 0.25:
-        add("Processor boost", _on(a["boost"]), _on(b["boost"]), own=not moved)
-    if not moved:
-        if fa.get("power_mode") and fb.get("power_mode") and fa["power_mode"] != fb["power_mode"]:
-            add("Windows power mode", fa["power_mode"], fb["power_mode"], "Windows' power mode")
-        for n in mb:                                    # the same modes, but their own settings may have been changed
-            pa, pb = (next((m for m in f.get("ghelper") or () if m.get("n", m["name"]) == n), None) for f in (fa, fb))
-            if not (pa and pb and min(share(ma, n), share(mb, n)) >= 0.1):
-                continue
-            burst = (("cpu_burst_w", "Processor burst limit", "W", "not set"),) if pa.get("cpu_w") == pb.get("cpu_w") else ()
-            for key, row, unit, off in LIMITS + burst:
-                was, now = (None if key == "gpu_c" and (p.get(key) or COOL) >= COOL else p.get(key) for p in (pa, pb))
-                if was != now and (off or None not in (was, now)):
-                    add("%s in %s" % (row, pb["name"]), *(off if v is None else "%.0f %s" % (v, unit) for v in (was, now)),
-                        "G-Helper's %s in %s" % (row[0].lower() + row[1:], pb["name"]))
+        said = (_mode_text(m, "%s for %.0f%%", " and ") for m in (ma, mb))
+        out.append(("G-Helper mode", _mode_text(ma), _mode_text(mb), "G-Helper was in %s last time and %s this time" % tuple(said)))
+    if a["boost"] is not None and b["boost"] is not None and abs(a["boost"] - b["boost"]) >= SOME:
+        follows = moved and abs(a["boost"] - b["boost"]) <= sum(shift) / 2 + SOME       # no more than the time in other modes explains
+        add("Processor boost", _on(a["boost"]), _on(b["boost"]), own=not follows)
+    main = lambda modes: max(modes, key=lambda n: modes[n][1])
+    if fa.get("power_mode") and fb.get("power_mode") and fa["power_mode"] != fb["power_mode"] and (not moved or main(ma) == main(mb)):
+        add("Windows power mode", fa["power_mode"], fb["power_mode"], "Windows' power mode")
+    for n in mb:                                        # modes of both games, whose own settings may have been changed
+        pa, pb = (next((m for m in f.get("ghelper") or () if m.get("n", m["name"]) == n), None) for f in (fa, fb))
+        if not (pa and pb and min(share(ma, n), share(mb, n)) >= SOME):
+            continue
+        burst = (("cpu_burst_w", "Processor burst limit", "W", "not set"),) if pa.get("cpu_w") == pb.get("cpu_w") else ()
+        for key, row, unit, off in LIMITS + burst:
+            was, now = (None if key == "gpu_c" and (p.get(key) or COOL) >= COOL else p.get(key) for p in (pa, pb))
+            if was != now and (off or None not in (was, now)):
+                add("%s in %s" % (row, pb["name"]), *(off if v is None else "%.0f %s" % (v, unit) for v in (was, now)),
+                    "G-Helper's %s in %s" % (row[0].lower() + row[1:], pb["name"]))
     for key, row in (("memory_integrity", "Memory integrity"), ("background_recording", "Background recording")):
         if fa.get(key) is not None and fb.get(key) is not None and bool(fa[key]) != bool(fb[key]):
             add(row, *("on" if f[key] else "off" for f in (fa, fb)))

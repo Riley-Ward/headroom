@@ -121,6 +121,28 @@ class LastTime(unittest.TestCase):
         self.assertEqual(rows["G-Helper mode"], ("Balanced", "Turbo 50%, Balanced 50%"))
         self.assertEqual(rows["Processor boost"], ("Off", "On for 50%"))
 
+    def test_a_fifth_of_a_game_in_another_mode(self):
+        """As in two real games of Overwatch, which were said to have been played with the same settings."""
+        part = lambda n: dict(mode=lambda i: "Turbo" if i < n else "Balanced", boost=lambda i: 2 if i < n else 0, facts={"ghelper": G_HELPER})
+        self.game(100, 140, 180, **part(90))
+        say, rows = self.said(self.game(100, 140, 180, **part(0)))
+        self.assertRegex(say, r"^One thing was different: G-Helper was in Balanced for 7\d% and Turbo for 2\d% last time and Balanced this time\. Each mode has")
+        self.assertRegex(" to ".join(rows["G-Helper mode"]), r"^Balanced 7\d%, Turbo 2\d% to Balanced$")
+        self.assertRegex(" to ".join(rows["Processor boost"]), r"^On for 2\d% to Off$")
+        say, rows = self.said(self.game(100, 140, 180, **part(20)))             # a short look at another mode is no difference
+        self.assertTrue(say.startswith("Headroom saw nothing"), say)
+        self.assertNotIn("G-Helper mode", rows)
+
+    def test_more_changed_than_the_mode(self):
+        """Some time in another mode must not hide what was changed in the usual one."""
+        new = copy.deepcopy(G_HELPER)
+        new[0].update(cpu_w=65, boost=2)
+        self.game(100, 140, 180, mode=lambda i: "Turbo" if i < 90 else "Balanced", boost=lambda i: 2 if i < 90 else 0, facts={"ghelper": G_HELPER, "power_mode": "Balanced"})
+        say, rows = self.said(self.game(100, 140, 180, mode="Balanced", boost=2, facts={"ghelper": new, "power_mode": "Best performance"}))
+        self.assertTrue(say.startswith("4 things were different"), say)
+        self.assertEqual(rows["Processor limit in Balanced"], ("45 W", "65 W"))
+        self.assertEqual((rows["Processor boost"][1], rows["Windows power mode"][1]), ("On", "Best performance"))
+
     def test_windows_and_the_laptop(self):
         self.game(100, 140, 180, facts={"gpu_driver": "595.10"})
         say, rows = self.said(self.game(100, 140, 180, ac=False, facts={
