@@ -57,6 +57,8 @@ def changes(a, b):
     for key, row, name in (("gpu_name", "Graphics card", "the graphics card"), ("cpu_name", "Processor", "the processor"),
                            ("gpu_driver", "Graphics driver", "the graphics driver"), ("linux", "System", "the system"),
                            ("display_card", "Screen driven by", "the chip that drives the screen")):
+        if key == "gpu_name" and fb.get("linux") and not (fa.get("gpu_driver") and fb.get("gpu_driver")):
+            continue                                    # a card that slept through a game has another name: the one in the system's list of hardware
         if fa.get(key) and fb.get(key) and fa[key] != fb[key]:
             add(row, fa[key], fb[key], name)
     ra, rb = fa.get("refresh"), fb.get("refresh")

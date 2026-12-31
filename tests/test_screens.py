@@ -100,7 +100,9 @@ class Desk:
                 major = 0 if name in self.missing else MAJOR.get(name, 0)
                 self.reply(body=struct.pack("<BBBB", bool(major), major, 0, 0))
             elif op == 16:                              # InternAtom
-                self.reply(body=struct.pack("<I", ATOMS.get(body[4:4 + (first & 0xFFFF)], 0)))
+                name = body[4:4 + (first & 0xFFFF)]
+                self.wrong += [] if extra == 1 else [("a new name", name)]              # it only asks, and adds none
+                self.reply(body=struct.pack("<I", 0 if name in self.missing else ATOMS.get(name, 0)))
             elif op == 17 and first in names:           # GetAtomName
                 self.reply(body=struct.pack("<H", len(names[first])), more=names[first])
             elif op == 20:                              # GetProperty
@@ -253,6 +255,32 @@ class Counting(unittest.TestCase):
             self.f.count()
             self.assertEqual(self.f.at, self.clock)
 
+    def test_a_single_frame_after_a_hitch(self):
+        """While a game loads, a frame or two can come right after a reading, and then none for a second. That's 1 or 2 fps, and not 200."""
+        for t in range(4):
+            self.second((INNER, 60))
+        for n in (1, 2, 3, 5, 12):
+            self.second()                               # nothing for a second
+            before, total = self.f.at, self.f.total
+            self.f.foreground()
+            self.desk.show(INNER, n, last=self.clock + 0.005 * n, apart=0.005)
+            self.clock += 1
+            self.f.count()
+            self.f.follow(GAME)
+            self.assertEqual(round((self.f.total - total) / (self.f.at - before)), n)
+        slow = []                                       # and a game that really shows a frame every 0.7 seconds keeps its time
+        for t in range(12):
+            due = [x for x in (2000 + 0.7 * k for k in range(40)) if 2000 + t < x <= 2001 + t]
+            self.clock = 2000 + t
+            self.f.foreground()
+            before, total = self.f.at, self.f.total
+            if due:
+                self.desk.show(INNER, len(due), last=due[-1], apart=0.7)
+            self.clock += 1
+            self.f.count()
+            slow.append((self.f.total - total) / (self.f.at - before))
+        self.assertLess(max(slow[2:]), 1.6)
+
     def test_a_new_window_inside(self):
         """Games make a new one when the resolution changes. Its first second isn't whole."""
         for _ in range(4):
@@ -273,6 +301,15 @@ class Counting(unittest.TestCase):
         a = self.second((OTHER, 30), window=OTHER)
         self.assertEqual(self.second((OTHER, 30), (INNER, 60), window=OTHER) - a, 30)
         self.assertEqual([self.second(window=DESK) for _ in range(4)][1:], [None] * 3)          # what was learned about one window says nothing about the next
+
+    def test_a_server_that_has_just_started(self):
+        """KDE starts the X server for the first program that needs it, which can be Headroom. The names for the window in front come a moment later."""
+        self.desk.missing = tuple(ATOMS)
+        self.assertEqual((self.f.foreground(), self.f.knows({9100})), ((None, 0), False))
+        self.desk.missing = ()
+        self.clock += 10
+        self.assertEqual((self.f.foreground(), self.f.knows({9100})), ((GAME, 9100), True))
+        self.assertEqual(self.desk.connections, 1)
 
     def test_whose_windows(self):
         self.assertTrue(self.f.knows({5, 9100}))
@@ -351,7 +388,7 @@ def long(clock, w, more_w, h, more_h, flags=0):
 def edid(*modes, more=()):
     """A screen's description with these modes, and with more blocks of 128 bytes."""
     text = b"\0\0\0\xfc\0Panel".ljust(18, b" ")         # what isn't a mode has no clock
-    first = b"\0\xff\xff\xff\xff\xff\xff\0" + b"\x30\xae" + b"\x11" * 44 + (b"".join(modes) + text * 4)[:72]
+    first = b"\0\xff\xff\xff\xff\xff\xff\0" + b"\x30\xae" + b"\x10" * 44 + (b"".join(modes) + text * 4)[:72]
     return first.ljust(126, b"\0") + bytes((len(more), 0)) + b"".join(m.ljust(128, b"\0") for m in more)
 
 
@@ -366,21 +403,25 @@ AT60, AT165 = short(28500, 2560, 160, 1600, 146), short(65535, 2560, 80, 1600, 4
 LAPTOP = edid(AT60, more=[shown_as(0x22, long(746_962, 2560, 160, 1600, 66))])               # 165 Hz
 
 
+def rates(*a):
+    return sorted(hz for hz, _ in screens.described(*a))
+
+
 class Rates(unittest.TestCase):
     def test_every_place_where_a_rate_can_stand(self):
-        self.assertEqual(screens.rates(edid(AT60, AT165), 2560, 1600), [60, 151])
-        self.assertEqual(screens.rates(LAPTOP, 2560, 1600), [60, 165])
-        self.assertEqual(screens.rates(edid(AT60, more=[shown_as(0x03, long(74_696, 2560, 160, 1600, 66))]), 2560, 1600), [60, 165])
+        self.assertEqual(rates(edid(AT60, AT165), 2560, 1600), [60, 151])
+        self.assertEqual(rates(LAPTOP, 2560, 1600), [60, 165])
+        self.assertEqual(rates(edid(AT60, more=[shown_as(0x03, long(74_696, 2560, 160, 1600, 66))]), 2560, 1600), [60, 165])
         cta = b"\x02\x03\x08\0" + b"data" + AT165 + short(14850, 1920, 280, 1080, 45)
-        self.assertEqual(screens.rates(edid(AT60, more=[cta]), 2560, 1600), [60, 151])
-        self.assertEqual(screens.rates(edid(AT60, more=[cta]), 1920, 1080), [60])
+        self.assertEqual(rates(edid(AT60, more=[cta]), 2560, 1600), [60, 151])
+        self.assertEqual(rates(edid(AT60, more=[cta]), 1920, 1080), [60])
 
     def test_what_is_no_rate_at_this_size(self):
-        self.assertEqual(screens.rates(LAPTOP, 1920, 1200), [])
-        self.assertEqual(screens.rates(edid(short(7425, 1920, 280, 540, 22, 0x98)), 1920, 540), [])                # interlaced
+        self.assertEqual(rates(LAPTOP, 1920, 1200), [])
+        self.assertEqual(rates(edid(short(7425, 1920, 280, 540, 22, 0x98)), 1920, 540), [])                # interlaced
         for broken in (b"", None, b"\0" * 128, LAPTOP[:100], LAPTOP[:140], LAPTOP[:128] + b"\x70\x20\xff" + b"\x22\0\xff" * 41 + b"\0\0", LAPTOP[:128] + b"\x02\x03\x7f" + b"\xff" * 125,
                        LAPTOP[:128] + b"\x02\x03\x04" + b"\xff" * 125):
-            self.assertIsInstance(screens.rates(broken, 2560, 1600), list)
+            self.assertIsInstance(rates(broken, 2560, 1600), list)
 
     def asked(self, *outputs, version=4):
         """What `modes` makes of a Wayland desktop with these screens: (name, flags, w, h, mHz)."""
@@ -448,6 +489,21 @@ class Rates(unittest.TestCase):
         self.assertEqual(self.refresh({"screen 4": (2560, 1600, 60.002)}), (2560, 1600, 60, 165))                # the only one there is
         self.assertEqual(self.refresh({"eDP-1": (2560, 1600, 60.0)}, modes="2560x1600\n1920x1200"), (2560, 1600, 60, 60))        # the cable can't carry more
         self.assertEqual(self.refresh({"eDP-1": (2560, 1600, 60.0)}, edid=None), (2560, 1600, 60, 60))
+        # A screen that says it can do 60 and 144 Hz, and as a television also 24, 30, 50 and 60. Linux lists 24, 30 and 60 twice, for films from America
+        short_ones = b"\x02\x03\x09\0" + bytes((0x44, 16, 32, 0x80 | 31, 34))
+        wide = edid(short(14850, 1920, 280, 1080, 45), short(35640, 1920, 280, 1080, 45), more=[short_ones])
+        for n, most in ((7, 60), (3, 60), (8, 144)):    # with 7, all of them but 144 Hz, which the cable can't carry
+            self.assertEqual(self.refresh({"eDP-1": (1920, 1080, 60.0)}, modes="\n".join(["1920x1080"] * n + ["1280x720"] * 4), edid=wide), (1920, 1080, 60, most))
+        free = wide[:24] + b"\x11" + wide[25:]          # one that takes any rate, for which Linux makes up one more
+        self.assertEqual([screens.most(free, 1920, 1080, n) for n in (8, 9)], [60, 144])
+        # In 4K: a mode of its own with 60 Hz beside television's, the same in the shape of a cinema's screen, and one with fewer colours
+        body = bytes((0x43, 97, 107, 118)) + bytes((0xE2, 0x0E, 96))
+        four = edid(short(53325, 3840, 160, 2160, 62), more=[bytes((2, 3, 4 + len(body), 0)) + body, shown_as(0x03, long(107_568, 3840, 80, 2160, 127))])
+        self.assertEqual(rates(four, 3840, 2160), [60, 120])
+        # below 120 Hz: its own with 60, television's with 60 twice, and twice in the other shape, 50, and 24, 25, 30 of an older list, of which 24 and 30 twice
+        self.assertEqual([screens.most(four, 3840, 2160, n) for n in (1, 6, 7, 11, 12)], [0, 0, 60, 60, 120])
+        for broken in (b"", LAPTOP[:100], LAPTOP[:128] + b"\x02\x03\xff\0" + b"\xff" * 124, LAPTOP[:128] + b"\x02\x03\x05\0\x5f" + b"\xff" * 123, LAPTOP[:128] + b"\x02\x03\x7f\0" + b"\0" * 124):
+            self.assertIsInstance(screens.most(broken, 1920, 1080, 5), int)
         self.assertEqual(self.refresh({"eDP-1": (2560, 1600, 144.0)}, edid=edid(AT60)), (2560, 1600, 144, 144))
         self.assertIsNone(self.refresh({}))
         self.assertIsNone(self.refresh({"DP-1": (1, 1, 1), "DP-2": (1, 1, 1)}))
@@ -588,6 +644,36 @@ class Verdict(unittest.TestCase):
         self.assertNotEqual(self.play(card=Idle, fps=0)["code"], "wrong_gpu")                   # loading: no frames, no load
         only = {p: None for p in LEGION if p.startswith(INSIDE)}
         self.assertNotEqual(self.play(card=Idle, files=only)["code"], "wrong_gpu")              # there's no other one
+
+    def test_a_loading_screen_is_not_the_wrong_chip(self):
+        """The card has nothing to do for 15 seconds, so Headroom lets go of it, and then the game goes on."""
+        class Loads(Card):
+            pass
+
+        def each(t, files, desk):
+            Loads.load = 0 if 45 <= t < 60 else 55
+        self.play(seconds=110, card=Loads, fps=lambda t: 0 if 45 <= t < 60 else 97 + t * 7 % 23, hz=165, each=each, files={CARD + "/power/control": "auto"})
+        self.assertNotIn("wrong_gpu", {x["code"] for x in self.views})
+        self.assertEqual({x["sample"]["gpu"] for x in self.views[-48:]}, {55})                   # and it's read all the time
+        self.assertEqual({x["sample"]["gpu"] for x in self.views}, {0, 55})
+
+    def test_a_game_that_starts_right_after_the_card_was_let_go(self):
+        class Loads(Card):
+            pass
+        game = {}
+
+        def each(t, files, desk):
+            Loads.load = 55 if t >= 25 else 0
+            for p in [p for p in files if p.startswith(("/proc/9", "/proc/8"))] if t < 20 else ():
+                game[p] = files.pop(p)
+            if t == 20:
+                files.update((p, v) for p, v in game.items() if p not in files)
+            desk.front = GAME if t >= 20 else 0
+        self.play(seconds=80, card=Loads, fps=lambda t: 97 + t * 7 % 23 if t >= 20 else 0, hz=165, each=each, files={CARD + "/power/control": "auto"})
+        self.assertIn("pre", {x["mode"] for x in self.views[:18]})
+        self.assertEqual(self.views[-1]["mode"], "game")
+        self.assertNotIn("wrong_gpu", {x.get("code") for x in self.views})
+        self.assertEqual({x["sample"]["gpu"] for x in self.views[-45:]}, {55})
 
     def test_another_window_in_front(self):
         def switch(t, files, desk):

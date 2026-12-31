@@ -159,6 +159,15 @@ class Reports(Folder):
         say, _ = self.rows(self.play(5, facts=on(power_mode="Performance", linux="CachyOS, kernel 7.5.0", dynamic_boost=None)))      # what isn't known is no difference
         self.assertIn("Headroom saw nothing that was set differently.", say)
 
+    def test_a_card_that_was_asleep_is_still_the_same(self):
+        """Its own name is known only once it's awake. Until then, it goes by the one in the system's list of hardware."""
+        asleep = on(gpu_name="GeForce RTX 5070 Max-Q / Mobile", gpu_driver="", gpu_max_w=None)
+        self.play(1, facts=asleep)
+        say, rows = self.rows(self.play(2, facts=on(gpu_name="RTX 5070 Laptop GPU", gpu_driver="610.1")))
+        self.assertNotIn("Graphics card", rows)
+        self.assertIn("Headroom saw nothing that was set differently.", say)
+        self.assertEqual([c[0] for c in since.changes(*({"facts": on(gpu_name=n, gpu_driver="610.1"), "battery": None, "modes": [], "play": 1, "boost": None} for n in "AB"))], ["Graphics card"])
+
     def test_windows_keeps_its_name_for_the_power_mode(self):
         a, b = ({"facts": {"power_mode": m}, "battery": 0, "boost": 1, "modes": [], "play": 400} for m in ("Balanced", "Best performance"))
         self.assertEqual(since.changes(a, b), [("Windows power mode", "Balanced", "Best performance", "Windows' power mode was Balanced last time and Best performance this time")])

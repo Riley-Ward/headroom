@@ -231,6 +231,25 @@ class Readings(unittest.TestCase):
         with mock.patch.object(linux, "files", Made({})):       # a desktop PC
             self.assertEqual(linux.power(), {"ac": True, "batt": None, "saver": False, "batt_w": 0.0})
 
+    def test_a_usb_port_is_no_charger_that_is_missing(self):
+        """Many PCs list their USB-C ports among the chargers, with 0 as long as nothing comes in through them."""
+        port = {"/sys/class/power_supply/ucsi-source-psy-USBC000:001/type": "USB", "/sys/class/power_supply/ucsi-source-psy-USBC000:001/online": "0"}
+        with mock.patch.object(linux, "files", Made(port)):     # a desktop PC runs on mains, whatever is said of its ports
+            self.assertTrue(linux.power()["ac"])
+        mouse = {p: v for p, v in LEGION.items() if "hidpp_battery" in p}
+        with mock.patch.object(linux, "files", Made({**port, **mouse})):
+            self.assertEqual(linux.power(), {"ac": True, "batt": None, "saver": False, "batt_w": 0.0})
+        off = {**port, "/sys/class/power_supply/ACAD/online": "0"}
+        with on_linux({**off, "/sys/class/power_supply/BAT0/status": "Discharging"}):
+            self.assertFalse(linux.power()["ac"])
+        with on_linux(off):                                     # a battery that fills up has a charger, even one that isn't listed
+            self.assertTrue(linux.power()["ac"])
+        for doing, on in (("Discharging", False), ("Charging", True), ("Full", True)):          # a laptop that lists no charger at all
+            with on_linux({"/sys/class/power_supply/ACAD/type": None, "/sys/class/power_supply/BAT0/status": doing}):
+                self.assertEqual(linux.power()["ac"], on)
+        with on_linux({**off, "/sys/class/power_supply/ucsi-source-psy-USBC000:001/online": "2", "/sys/class/power_supply/BAT0/status": "Not charging"}):
+            self.assertTrue(linux.power()["ac"])                # 2: a charger that lets the laptop choose its voltage
+
     def test_boost_and_power_mode(self):
         with on_linux():
             self.assertEqual((linux.cpu_boost(), linux.power_mode()), (1, "Performance"))
@@ -647,6 +666,11 @@ class Sleep(unittest.TestCase):
             self.assertEqual(said, [0] * 9 + [None] * 3591)
             self.assertEqual((driver.asleep(), driver.woken, nv.ok, nv.name), (True, 0, False, "RTX 5070 Laptop GPU"))
 
+    def test_let_go_is_not_yet_asleep(self):
+        with self.card() as (driver, nv):
+            said = [(self.seconds(driver, nv, 1)[0], nv.sleeps(), driver.asleep()) for _ in range(20)]
+            self.assertEqual(said, [(0, False, False)] * 9 + [(None, False, False)] * 5 + [(None, True, True)] * 6)
+
     def test_it_is_back_as_soon_as_a_game_uses_the_card(self):
         with self.card() as (driver, nv):
             self.seconds(driver, nv, 60)
@@ -700,6 +724,61 @@ class Sleep(unittest.TestCase):
             driver.second()
             x = s.read()
             self.assertEqual((x["gpu"], x.get("asleep")), (90, None))
+
+
+class WhoDraws(unittest.TestCase):
+    """Whether the game in front draws on NVIDIA's card, told from the card's load and the game's frames."""
+
+    def setUp(self):
+        self.s, self.clock, self.asleep, self.let_go = object.__new__(sampler.Sampler), 1000, False, False
+        self.s.draws, self.s.nv, self.s.drawn, self.asked = (None, 0, None, 0), mock.Mock(spec=["rests", "sleeps"]), 2, []
+        self.s.nv.rests, self.s.nv.sleeps = lambda needed: self.asked.append(needed) or self.asleep or self.let_go, lambda: self.asleep
+        for p in (mock.patch.object(sampler, "winapi", linux), mock.patch("time.monotonic", lambda: self.clock)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def second(self, load, fps, pid=7):
+        """(whether the card was said to be needed, what is said of its load)"""
+        self.clock += 1
+        away = self.s._asleep({}, {})
+        return self.asked[-1], self.s._on_card({"pid": pid, "fps": fps}, None if away else load, away)
+
+    def test_a_game_on_the_card(self):
+        self.assertEqual([self.second(*x) for x in ((0, None), (0, None), (40, 60), (1, 60), (0, 60), (0, None), (40, 60))],
+                         [(False, 0), (True, 0), (True, 40), (True, None), (True, None), (True, None), (True, 40)])     # a quiet moment isn't the other chip
+        self.clock += 1000
+        self.assertEqual([self.second(0, None) for _ in range(20)], [(True, None)] * 20)         # however long it stands still
+        self.assertEqual([self.second(0, 60)[1] for _ in range(12)], [None] * 10 + [0] * 2)      # but frames all the time, and never any load: that was another program
+        self.assertEqual([self.second(*x)[1] for x in ((40, 60), (0, 60), (3, 60), (0, 60))], [40, None, 3, None])
+        self.assertEqual(self.second(0, 60, pid=8), (True, 0))  # another game may be elsewhere
+        self.assertEqual(self.second(0, 60, pid=8), (False, 0))
+
+    def test_a_game_on_the_other_chip(self):
+        self.assertEqual([self.second(0, 60)[1] for _ in range(3)], [0] * 3)
+        self.let_go = True
+        self.assertEqual([self.second(0, 60) for _ in range(3)], [(False, 0)] * 3)
+        self.asleep = True
+        self.assertEqual(self.second(0, 60), (False, 0))
+
+    def test_a_game_of_which_nothing_is_known(self):
+        said = [self.second(5, 60)[0] for _ in range(200)]      # so little can be another program's
+        self.assertEqual((said[1:sampler.Sampler.LOADS], said[-20:]), ([True] * (sampler.Sampler.LOADS - 1), [False] * 20))
+        self.let_go = True
+        self.assertEqual(self.second(0, 60), (False, None))     # nobody has looked since
+        self.asleep = True
+        self.assertEqual(self.second(0, 60), (False, 0))        # what sleeps draws nothing
+
+    def test_after_the_game(self):
+        with on_linux(steam_game(1245620, "A Game", [(9100, "GameThread", 9000, 9000)])) as made, mock.patch.object(linux.C, "CDLL", lambda name: Library()):
+            s = sampler.Sampler()
+            for t in range(6):
+                made.clock[0] += 1
+                if t == 3:
+                    self.assertEqual(s.draws[0], 9100)
+                    for p in [p for p in made.files if p.startswith("/proc/9")]:
+                        del made.files[p]
+                s.read()
+            self.assertEqual(s.draws, (None, 0, None, 0))
 
 
 class Report(unittest.TestCase):

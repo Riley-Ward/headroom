@@ -83,6 +83,7 @@ class Sampler:
         self.game_pid = None
         self.game_display = None
         self.windowed, self.unseen = (None, None), 0    # the last game seen in front, as (pid, created), and its window; readings without one
+        self.draws = None, 0, None, 0                   # only on Linux: the game, since when, whether it draws on the card (None: not known yet), and seconds that speak against it
         self.zones = {}                                 # thermal zone: [first reading, calm seconds, busy seconds, has moved]
         self.raw = {}                                   # Windows' counters as last read, for the hardware report
 
@@ -335,9 +336,11 @@ class Sampler:
         if game:
             s["game"] = self._game(game, kin, prev, cur, dt, game_cpu, gpu3d, gpu_other if self._sure() else {}, vram, shared)
             s["game"].update(fg=front, covers=front and covers)
-            if winapi.LINUX:                            # nobody tells how much of the card's load is the game's, only whether the card has any
-                s["game"].update(on_card=(0 if asleep else s["gpu"]) if len(self.cards) > 1 else None, steam=self.finder.number)
+            if winapi.LINUX:
+                load = self._on_card(s["game"], s["gpu"], asleep)
+                s["game"].update(on_card=load if len(self.cards) > 1 else None, steam=self.finder.number)
         elif winapi.LINUX:
+            self.draws = None, 0, None, 0
             s["starting"] = self.finder.running()       # what's busy now may already be the game
         return s
 
@@ -346,7 +349,9 @@ class Sampler:
         Windows' own counters tell without the card whether a program draws on it."""
         self.drawn, before = 2, self.drawn
         if winapi.LINUX:                                # there, the system itself tells
-            return hasattr(self.nv, "rests") and self.nv.rests()
+            game, since, draws, _ = self.draws
+            needed = game is not None and (draws or draws is None and time.monotonic() - since < self.LOADS)
+            return hasattr(self.nv, "rests") and self.nv.rests(needed)
         if power["ac"] or self.game_pid or not self.nv.ok or self._chip() or not d.get("gpu_engine"):
             return False
         if self.gh and self.gh["eco"]:                  # it is being switched off: only asking shows that it is gone
@@ -355,6 +360,22 @@ class Sampler:
             return False
         self.drawn = min(2, before + 1) if self._gpu_by_pid(d)[0] else 0
         return self.drawn < 2                           # a program that draws for one second now and then doesn't count
+
+    LOADS = 120                                         # seconds in which a new game may still be loading
+
+    def _on_card(self, game, load, asleep):
+        """The card's load, as far as it says something about this game, or None. Linux tells how much the card has to do, but not who for.
+        Frames that come while the card has nothing to do are drawn by the other chip. Without frames, the game is only loading."""
+        who, since, draws, idle = self.draws
+        if game["pid"] != who:
+            who, since, draws, idle = game["pid"], time.monotonic(), None, 0
+        if not asleep and load is not None and (game["fps"] or 0) >= 20:
+            idle = idle + 1 if load == 0 else 0
+            draws = True if load >= 10 else False if idle > (10 if draws else 0) else draws         # once it was at work, a quiet moment proves nothing
+        self.draws = who, since, draws, idle
+        if asleep:                                      # let go of, it may be at work again, unless this game had no use for it
+            return 0 if self.nv.sleeps() or draws is False else None
+        return None if draws and load is not None and load <= 1 else load
 
     def _live_zones(self, zones, cpu):
         """The thermal zones without those that show the same number at rest and under load: some laptops

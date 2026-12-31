@@ -317,10 +317,12 @@ class Nvidia(nvml.Nvidia):
         return all(files.read(d + "/power/control") == "auto" for d in at) and not any(
             files.read(p) == "connected" for d in at for p in files.find(d + "/drm/card*/card*-*/status"))
 
-    def rests(self):
-        """Whether to leave the card alone. To be asked once a second, before `read`."""
+    def rests(self, needed=False):
+        """Whether to leave the card alone. To be asked once a second, before `read`. `needed`: a game may be drawing on it."""
         now = time.monotonic()
         if self.ok:
+            if needed:                                  # with nothing to do for a while, as in a loading screen, but it can't sleep anyway
+                self.busy = now
             if now - self.busy < self.IDLE or now < self.stay or not self._may_sleep():
                 return False
             self.close()
@@ -331,12 +333,18 @@ class Nvidia(nvml.Nvidia):
         if any(map(_sleeps, self.mine)):
             self.left = None
             return True
+        if needed:
+            self.left = None
         if self.left is not None:
             if now - self.left < self.SETTLE:
                 return True
             self.stay, self.left = now + self.KEEP, None        # another program keeps it awake, so asking it costs nothing
         self.__init__()
         return self.resting
+
+    def sleeps(self):
+        """Is it surely asleep, and not only let go?"""
+        return self.resting and self.left is None
 
 
 # ---------------------------------------------------------------- displays
@@ -369,10 +377,9 @@ def refresh(device=None):
         return None
     w, h, hz = here
     at = "/sys/class/drm/%s/" % device
-    known = screens.rates(files.raw(at + "edid"), w, h) if device else []
-    # the kernel lists each size once for every rate that the cable and the chip can carry, too: what is missing are the highest
-    known = known[:(files.read(at + "modes") or "").split("\n").count("%dx%d" % (w, h))]
-    return w, h, round(hz), max([round(hz)] + known)
+    # the kernel lists each size once for every mode that the cable and the chip can carry, too
+    listed = (files.read(at + "modes") or "").split("\n").count("%dx%d" % (w, h)) if device else 0
+    return w, h, round(hz), max(round(hz), screens.most(files.raw(at + "edid"), w, h, listed) if listed else 0)
 
 
 def has_window(pids, main=None):
@@ -392,22 +399,22 @@ class FrameCounter(screens.Frames):
 # ---------------------------------------------------------------- power, memory, settings
 
 def power():
-    out, plugs, amount = {"ac": True, "batt": None, "saver": False, "batt_w": 0.0}, [], []
+    out, plugs, amount, cells = {"ac": True, "batt": None, "saver": False, "batt_w": 0.0}, [], [], []
     for s in files.find("/sys/class/power_supply/*"):
         if files.read(s + "/scope") == "Device":        # a mouse or a headset
             continue
         kind, doing = files.read(s + "/type"), files.read(s + "/status")
         if kind in ("Mains", "USB"):
-            plugs.append(_num(s + "/online") == 1)
+            plugs.append((_num(s + "/online") or 0) > 0)        # 2: the laptop chooses the voltage by itself
         elif kind == "Battery":
+            cells.append(doing)
             amount += _nums([s + "/capacity"])
             volt, amp, watt = (_num(s + "/" + k) for k in ("voltage_now", "current_now", "power_now"))
             w = abs(watt) / 1e6 if watt is not None else abs(volt * amp) / 1e12 if volt is not None and amp is not None else 0.0
             out["batt_w"] += {"Discharging": -w, "Charging": w}.get(doing, 0.0)         # below 0: draining
-            if doing == "Discharging":
-                out["ac"] = False
-    if plugs:
-        out["ac"] = any(plugs)
+    # A USB-C port with nothing in it counts as a charger that isn't plugged in, and desktop PCs have such ports too
+    if cells:
+        out["ac"] = any(plugs) or ("Charging" in cells if plugs else "Discharging" not in cells)
     if amount:
         out["batt"] = round(sum(amount) / len(amount))
     return out

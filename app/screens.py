@@ -44,7 +44,7 @@ class X:
         for major, body in ((self.present, struct.pack("<II", 1, 2)), (self.res, struct.pack("<BBxx", 1, 2)), (self.randr, struct.pack("<II", 1, 5))):
             if major:                                   # each wants to know first which version is spoken
                 self.ask(major, 0, body)
-        self.active, self.managed = self.atom(b"_NET_ACTIVE_WINDOW"), self.atom(b"_NET_CLIENT_LIST")
+        self.atoms = {}
 
     @staticmethod
     def pad(b):
@@ -98,8 +98,11 @@ class X:
         return m[9] if m and m[8] else None
 
     def atom(self, name):
-        m = self.ask(16, 1, struct.pack("<Hxx", len(name)) + name)
-        return struct.unpack_from("<I", m, 8)[0] if m else 0
+        """The number of a name, or 0 as long as no program has used it: the desktop itself may only just have started."""
+        if not self.atoms.get(name):
+            m = self.ask(16, 1, struct.pack("<Hxx", len(name)) + name)
+            self.atoms[name] = struct.unpack_from("<I", m, 8)[0] if m else 0
+        return self.atoms[name]
 
     def named(self, atom):
         if atom not in self.names:
@@ -236,7 +239,7 @@ class Frames:
     def foreground(self):
         """(window, its process), or (None, 0). A program that draws on Wayland directly isn't seen here."""
         def look(x):
-            w = next(iter(x.numbers(x.root, x.active, 1)), 0)
+            w = next(iter(x.numbers(x.root, x.atom(b"_NET_ACTIVE_WINDOW"), 1)), 0)
             return (w, x.pid(w)) if w else (None, 0)
         return self._with(look, (None, 0))
 
@@ -248,7 +251,7 @@ class Frames:
         now = time.monotonic()
         if self.asked is None or now - self.asked >= self.LOOK:
             self.asked = now
-            self.owners = self._with(lambda x: {x.pid(w) for w in x.numbers(x.root, x.managed)}, set()) - {0}
+            self.owners = self._with(lambda x: {x.pid(w) for w in x.numbers(x.root, x.atom(b"_NET_CLIENT_LIST"))}, set()) - {0}
         return not self.owners.isdisjoint(pids)
 
     def follow(self, window):
@@ -267,7 +270,8 @@ class Frames:
 
     def count(self, device=None):
         """The frames of the followed window so far, or None if they aren't known (yet)."""
-        self.at = now = time.monotonic()
+        since, self.at = self.at, time.monotonic()
+        now = self.at
 
         def look(x):
             for w, t in x.frames():
@@ -280,7 +284,8 @@ class Frames:
                 k[2] = k[1]
             if grown is None or new > grown:            # watched for less than the whole time, so there may have been more
                 return None
-            if grown and 0 <= now - last <= 2 / grown:  # from frame to frame, a steady 60 stays 60, and isn't 59 or 61. After a hitch, the clock is right
+            # From frame to frame, a steady 60 stays 60, and isn't 59 or 61. But if no frame has come for longer than usual since the last one, the clock is right
+            if grown and 0 <= now - last <= 2 * (last - since) / grown:
                 self.at = last
             self.total += grown
             self.sure = self.sure or grown >= self.ENOUGH
@@ -358,13 +363,52 @@ def outputs(s):
     return {names[k]: v for k, v in found.items()}
 
 
-def rates(edid, width, height):
-    """The rates in Hz at this size that a screen names in its own description (EDID), lowest first. Its serial number is in there too, and isn't looked at."""
+# The modes for films and television that a screen names only by a number (CTA-861), at the sizes of PC screens: the number, that of the same mode
+# in the shape of a cinema's screen, Hz, MHz
+FILMS = {
+    (1920, 1080): ((16, 76, 60, 148.5), (31, 75, 50, 148.5), (32, 72, 24, 74.25), (33, 73, 25, 74.25), (34, 74, 30, 74.25), (63, 78, 120, 297), (64, 77, 100, 297), (111, 112, 48, 148.5)),
+    (3840, 2160): ((97, 107, 60, 594), (96, 106, 50, 594), (93, 103, 24, 297), (94, 104, 25, 297), (95, 105, 30, 297), (118, 120, 120, 1188), (117, 119, 100, 1188), (114, 116, 48, 594)),
+    (2560, 1080): ((0, 90, 60, 198), (0, 89, 50, 185.625), (0, 86, 24, 99), (0, 87, 25, 90), (0, 88, 30, 118.8), (0, 92, 120, 495), (0, 91, 100, 371.25), (0, 113, 48, 198)),
+}
+
+
+def most(edid, width, height, listed):
+    """The highest rate that the screen names for this size and Linux surely offers, or 0. Linux tells only how many modes it has of a size (`listed`),
+    without those that the cable or the chip can't carry. So a rate counts if there are more modes than there can be below it."""
+    own, clocks = described(edid, width, height), {f[3] for f in FILMS.get((width, height), ())}
+    every = own | _films(edid, width, height)
+    # Linux adds a twin to those that films use, for 23.98, 29.97, and 59.94 Hz
+    below = lambda top: sum(2 if clock in clocks and hz % 6 == 0 else 1 for hz, clock, *_ in every if hz < top)
+    return max((hz for hz, _ in own if listed > below(hz)), default=0)
+
+
+def _films(edid, width, height):
+    """Those of the modes above that this screen may have, as `described` gives them, with a mark for the shape of a cinema's screen."""
+    named, edid = set(), edid or b""
+    for block in range(128, len(edid) - 127, 128):
+        at, end = block + 4, block + min(edid[block + 2], 127)
+        while edid[block] == 0x02 and at < end:         # blocks of many kinds, each with its length
+            kind, body = edid[at] >> 5, edid[at + 1:min(at + 1 + (edid[at] & 31), end)]
+            body = body if kind == 2 else body[1:] if kind == 7 and body[:1] == b"\x0e" else b""        # the second one: with fewer colours
+            named |= {n & 127 if 129 <= n <= 192 else n for n in body}
+            at += 1 + (edid[at] & 31)
+    out = set()
+    for plain, wide, hz, clock in FILMS.get((width, height), ()):
+        # an older list, which isn't looked for, can have the slow ones in 4K
+        out |= {(hz, clock)} if plain in named or height == 2160 and hz <= 30 else set()
+        out |= {(hz, clock, "wide")} if wide in named else set()
+    if (width, height) == (1920, 1080) and len(edid) > 24 and edid[24] & 1:     # one that takes any rate: Linux makes up a mode of its own
+        out.add((60, None))
+    return out
+
+
+def described(edid, width, height):
+    """{(Hz, MHz)} of the modes at this size in the screen's own description (EDID). Its serial number is in there too, and isn't looked at."""
     out, edid = set(), edid or b""
 
     def add(clock, across, blank_x, down, blank_y, interlaced):
         if (across, down) == (width, height) and not interlaced:
-            out.add(round(clock / ((across + blank_x) * (down + blank_y))))
+            out.add((round(clock / ((across + blank_x) * (down + blank_y))), clock / 1e6))
 
     def short(at):
         """One of 18 bytes, or False if there's none at this place."""
@@ -375,7 +419,7 @@ def rates(edid, width, height):
         return len(d) == 18 and clock
 
     if edid[:8] != b"\0\xff\xff\xff\xff\xff\xff\0":
-        return []
+        return out
     for at in range(54, 126, 18):
         short(at)
     for block in range(128, len(edid) - 127, 128):
@@ -392,4 +436,4 @@ def rates(edid, width, height):
                         x, more_x, _, _, y, more_y = (1 + v for v in struct.unpack_from("<6H", d, 4))
                         add((1 + int.from_bytes(d[:3], "little")) * (1_000 if kind == 0x22 else 10_000), x, more_x, y, more_y, d[3] & 0x10)
                 at += 3 + long
-    return sorted(out)
+    return out
