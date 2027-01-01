@@ -267,6 +267,13 @@ class Limiter(unittest.TestCase):
         self.assertEqual(rules.limiter(ss, FACTS), ("cap", "medium"))
         self.assertIn("low clock (1100 MHz)", rules.explain("cap", ss, FACTS)["detail"])
 
+    def test_a_very_warm_processor_is_mentioned(self):
+        also = lambda warm: rules.contributors(run(cpu_c=warm, **POWER), FACTS, {}, "gpu_power")
+        self.assertIn("cpu_hot", also(97))
+        for warm in 96, None:
+            self.assertNotIn("cpu_hot", also(warm))
+        self.assertNotIn("cpu_hot", rules.contributors(run(cpu_c=99), FACTS, {}, "cpu_heat"))      # which already says so
+
     def test_heat_is_not_blamed_when_it_sets_nothing(self):
         ss = run(zone_reason=1, **POWER)                                                      # the card is the limit
         self.assertEqual(code(ss), "gpu_power")

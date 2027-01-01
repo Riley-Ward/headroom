@@ -30,7 +30,7 @@ headroom/
 │   ├── nvml.py                     NVIDIA cards, on both systems
 │   ├── vendors.py                  AMD and Intel graphics, on Windows
 │   ├── sticks.py                   The memory sticks
-│   ├── ghelper.py                  The settings in G-Helper
+│   ├── ghelper.py                  The settings in G-Helper, on Windows
 │   │
 │   │   Finding the game
 │   ├── games.py                    Windows: which of the running programs is the game
@@ -116,11 +116,11 @@ This is what happens once a second while the window is open. If you open the fil
 2. **Everything is read.** Once a second, `Loop.run()` calls `Sampler.read()`. It asks Windows or Linux, the graphics driver, and G-Helper for their current numbers. Many of them only ever count up (such as the processor time of a program), so what matters is the difference to the second before, which is also why the very first reading doesn't give a sample yet.
 3. **The game is found.** In the middle of that, `Finder.find()` in [games.py](../app/games.py) picks the program that is the game, or none. On Linux, the `Finder` in [steam.py](../app/steam.py) does this instead.
 4. **The sample is handed over.** `App._sink()` passes it on to `Tracker.add()` in [session.py](../app/session.py), together with the "facts", which are the things that rarely change, such as the name of the graphics card or the refresh rate of the screen.
-5. **The limit is decided.** Without a game, `precheck()` in [rules.py](../app/rules.py) looks for anything that would be in the way of one. With a game, `limiter()` names the one thing that holds the frame rate back, and how sure it is. `contributors()` adds what else is in the way, and `explain()` turns each of these into a title, the reason, and some advice.
+5. **The limit is decided.** Without a game, `precheck()` in [rules.py](../app/rules.py) looks for anything that would be in the way of one. With a game, `limiter()` names the one thing that holds the frame rate back, and how sure it is. `contributors()` adds what else is in the way, and `explain()` turns each of these into a title, the reason, and some advice. In the first 30 seconds (`SETTLE`), the window only says that it's waiting for the game to load, unless it's something that loading has nothing to do with, such as the laptop running on battery.
 6. **It's written down.** The `Tracker` adds the sample to the recording of the game, which is a text file with one line per second, and puts the newest result into `Tracker.view`.
 7. **The window is drawn.** Twice a second, `App.tick()` checks whether there's a new `view`. If so, the whole page is drawn anew, by `App.draw_check()` before a game and `App.draw_game()` during one.
 
-Once the game closes, `finish()` in [session.py](../app/session.py) sums up the recording with `summarize()`, and `html()` in [report.py](../app/report.py) makes the report out of that. If Headroom was closed by a crash or a power cut before it got there, `recover()` catches up on it at the next start.
+Once the game has been gone for three seconds, `finish()` in [session.py](../app/session.py) sums up the recording with `summarize()`, and `html()` in [report.py](../app/report.py) makes the report out of that. If Headroom was closed by a crash or a power cut before it got there, `recover()` catches up on it at the next start.
 
 ## What is in a sample
 
@@ -134,7 +134,7 @@ These are the keys you'll come across most often. All of them are put together i
 | `gpu_lim` | How many watts the card is allowed to use right now |
 | `held` | What slowed the card down, each as a share of the second from 0 to 1 (`power`, `swtherm` and `hwtherm` for heat, `brake`) |
 | `vram`, `vram_total`, `ram_free`, `ram_total` | Video memory and memory, in bytes |
-| `ac`, `batt_w` | Whether the laptop is plugged in, and the watts that go into the battery (or out of it, if it's below 0) |
+| `ac`, `batt`, `batt_w` | Whether the laptop is plugged in, how full the battery is in %, and the watts that go into it (or out of it, if it's below 0) |
 | `mode`, `boost` | The mode that G-Helper is in, and the setting for processor boost |
 | `apps` | The other programs that are doing something, each with its `cpu` (in cores, so 1.0 is one full core), `gpu`, `vram`, `ram` and `io` |
 | `game` | `None`, or a dictionary of its own (see below) |
@@ -166,20 +166,21 @@ The code uses the same few short names all over the place, which makes it a lot 
 | `code` | The short name of a finding, such as `cpu_thread` or `gpu_power`. `NAME` in [rules.py](../app/rules.py) has all of them. |
 | `v` | What the window shows at the moment (`Tracker.view`) |
 | `c` | The canvas that a page is drawn on |
+| `fs`, `sm`, `xs` | The font sizes in [ui.py](../app/ui.py): normal, small, and very small |
 | `winapi` | The readings of this system, which means that on Linux, it's [linux.py](../app/linux.py) (see [pc.py](../app/pc.py)) |
 
 ## Where to change something
 
 | If you want to change | Look at | Its tests |
 |---|---|---|
-| When Headroom blames something | `limiter()` and `contributors()` in [rules.py](../app/rules.py), and the numbers at the top of that file | [test_rules.py](../tests/test_rules.py) |
-| What it says about it, or its advice | `explain()` in [rules.py](../app/rules.py), and `words()` in [rules_linux.py](../app/rules_linux.py) for Linux | [test_rules.py](../tests/test_rules.py), [test_rules_linux.py](../tests/test_rules_linux.py) |
+| When Headroom blames something | `limiter()` and `contributors()` in [rules.py](../app/rules.py). The numbers that are used more than once are at the top of that file, and the rest are right in the conditions. | [test_rules.py](../tests/test_rules.py) |
+| What it says about it, or its advice | `explain()` in [rules.py](../app/rules.py), and `words()` in [rules_linux.py](../app/rules_linux.py) for Linux. That one only replaces parts of some sentences, so if you reword one of those, it has to be changed there as well (the tests for Linux notice it, and they also run on Windows). | [test_rules.py](../tests/test_rules.py), [test_rules_linux.py](../tests/test_rules_linux.py) |
 | The check before a game | `precheck()` in [rules.py](../app/rules.py) | [test_rules.py](../tests/test_rules.py) |
-| The description of a program in the background | `KNOWN` in [rules.py](../app/rules.py) or [rules_linux.py](../app/rules_linux.py) | [test_rules.py](../tests/test_rules.py) |
-| A program that is taken for a game, but isn't one | `NOT_GAMES` in [games.py](../app/games.py), or `TOOLS` in [steam.py](../app/steam.py) | [test_games.py](../tests/test_games.py), [test_linux.py](../tests/test_linux.py) |
-| A reading, or a new one | [winapi.py](../app/winapi.py) or [linux.py](../app/linux.py), then `Sampler.read()` in [sampler.py](../app/sampler.py), and the lists in [SECURITY.md](../SECURITY.md) | [test_sampler.py](../tests/test_sampler.py), [test_linux.py](../tests/test_linux.py) |
-| A page of the window | The function in [ui.py](../app/ui.py) that is named after it, such as `App.draw_programs()` or `App.draw_settings()` | [test_look.py](../tests/test_look.py) |
-| The report of a game | `html()` in [report.py](../app/report.py), and [report.html](../app/report.html). If older reports should get the change as well, raise the number in `MARK`, and they'll be made anew when they're opened. | [test_look.py](../tests/test_look.py) |
+| The description of a program in the background | `KNOWN` in [rules.py](../app/rules.py) or [rules_linux.py](../app/rules_linux.py). The names are in lowercase and without `.exe`, and Linux cuts them off after 15 letters. | [test_rules.py](../tests/test_rules.py), [test_rules_linux.py](../tests/test_rules_linux.py) |
+| A program that is taken for a game, but isn't one | `NOT_GAMES` in [games.py](../app/games.py), or `TOOLS` in [steam.py](../app/steam.py), with the names written in the same way | [test_games.py](../tests/test_games.py), [test_linux.py](../tests/test_linux.py) |
+| A reading, or a new one | [winapi.py](../app/winapi.py) or [linux.py](../app/linux.py), then `Sampler.read()` in [sampler.py](../app/sampler.py), and the lists in [SECURITY.md](../SECURITY.md). If it should be in the hardware report, it also belongs in `READINGS` and `lines()` in [probe.py](../app/probe.py), and if a diagnosis uses it, in `sample()` in [fake.py](../tests/fake.py). | [test_sampler.py](../tests/test_sampler.py), [test_linux.py](../tests/test_linux.py), [test_probe.py](../tests/test_probe.py) |
+| A page of the window | The function in [ui.py](../app/ui.py) that is named after it, such as `App.draw_programs()` or `App.draw_settings()`. Most of them arrange things differently in a wide window, so look at both. | [test_look.py](../tests/test_look.py) |
+| The report of a game | `html()` in [report.py](../app/report.py), and [report.html](../app/report.html), where every `{{name}}` is filled in from the list called `fill` in `html()`. If older reports should get the change as well, raise the number in `MARK`, and they'll be made anew when they're opened. | [test_look.py](../tests/test_look.py) |
 | The numbers in a report | `summarize()` in [session.py](../app/session.py) | [test_session.py](../tests/test_session.py) |
 | "Compared with last time" | `changes()` and `verdict()` in [since.py](../app/since.py) | [test_since.py](../tests/test_since.py) |
 
@@ -191,9 +192,19 @@ Let's say that Headroom should point it out when the battery is nearly empty, ev
 2. Add the condition to `contributors()`, or to `limiter()` if it's something that can hold the frame rate back all by itself. The order in `limiter()` matters, as the first one that fits is the one that gets the blame.
 3. Give it a title in `NAME`, and say how serious it is in `LEVEL`. Anything that `limiter()` can return also needs its two sentences in `SAY`, one for the window and one for the report, as well as a place in `part()` if it's about the processor or the graphics card.
 4. Write the reason and the advice in `explain()`. If the advice would be a different one on Linux, that one belongs in `words()` in [rules_linux.py](../app/rules_linux.py).
-5. Add a test to [test_rules.py](../tests/test_rules.py), ideally one with the finding, and one that is just short of it.
+5. Add a test to [test_rules.py](../tests/test_rules.py), ideally one with the finding, one that is just short of it, and one where the reading is missing (`None`). Then run [test_rules_linux.py](../tests/test_rules_linux.py) as well, which checks the text of every finding for things that only Windows has.
 
 The window and the reports pick it up from there by themselves.
+
+## Finding out why a game wasn't recorded
+
+There are only a few possible reasons, and it's easiest to go through them in this order:
+
+1. **The records are in another folder.** They're usually in `data/sessions`, next to the program, but `data_dir()` in [headroom.pyw](../headroom.pyw) chooses another place if Headroom can't write there or was started from a temporary folder. **Settings** shows which one it is.
+2. **It was never taken for a game.** While a game is running, **Programs** says which one Headroom is following. On Windows, `Finder.listed()` in [games.py](../app/games.py) knows the games that are in a game library's folder or on Windows' own list. Any other program has to fill the screen and keep the graphics card busy for a few seconds, and `Finder.find()` has the exact numbers for that. On Linux, [steam.py](../app/steam.py) only finds what was started by Steam, and anything else has to be chosen once under **Programs**.
+3. **It's on a list of programs that are never games.** Those are `NOT_GAMES` and `HELPER` in [games.py](../app/games.py), `TOOLS` and `MORE` in [steam.py](../app/steam.py), and `never` in `config.json`, which is where the corrections made under **Programs** are kept (it's one folder above the records).
+4. **It was too short.** Anything under a minute (`SHORT` in [session.py](../app/session.py)) is deleted once the game closes. The same goes for a game that was marked with "This is not a game" while it was running.
+5. **It couldn't be saved.** The window says so at the top, and the text comes from `Tracker.problem`. If something went wrong within Headroom itself, `error.log` has the details (it's next to `config.json`).
 
 ## Trying your change
 

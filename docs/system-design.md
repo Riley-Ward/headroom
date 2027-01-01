@@ -74,7 +74,7 @@ data/
 │   ├── <session>.json          Session summary for listing and comparison
 │   └── <session>.html          Browser-ready report
 └── comparisons/
-    └── compare_<timestamp>.html   Side-by-side report created on request
+    └── compare_<timestamp>_<game>.html   Side-by-side report created on request
 ```
 
 The launcher usually chooses `data/` beside the app. It uses `%LOCALAPPDATA%\Headroom\data` when the app folder is unwritable or considered temporary, including a WinGet install. On Linux, that second place is `headroom` in `$XDG_DATA_HOME`, which is usually `~/.local/share/headroom`. `since.py` supplies the comparison with the most recent earlier session of the same game that has at least five minutes of frame rates. The current session needs that as well. `compare.py` renders two sessions the player selects. [headroom.pyw](../headroom.pyw) · [session.py](../app/session.py) · [since.py](../app/since.py) · [compare.py](../app/compare.py)

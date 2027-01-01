@@ -850,16 +850,21 @@ class App:
 
     def draw_head(self, c, w, h):
         m = self.ui = self.layout(w)
-        if m["head_h"] != self._head_h:
-            self._head_h = m["head_h"]
-            self.head.configure(height=self.px(m["head_h"]))
-            h = m["head_h"]
+        comparing = self.page == "reports" and self.compare_mode
+        high = m["head_h"] + (m["sm"] + 18 if comparing else 0)         # as much as the line above the list needs without it, so the list stays in place
+        if high != self._head_h:
+            self._head_h = high
+            self.head.configure(height=self.px(high))
+            h = high
         self.edge = edge = m["edge"]
         bottom = m["head_h"] - 1
         tab_y = round((bottom - m["body"] * 1.38) / 2)
         stat_y = round((bottom - m["sm"] * 1.38) / 2)
         end = self.tabs(c, edge, tab_y, PAGES, self.page, self.show, bottom)
         c.rule(0, w, bottom)
+        if comparing:
+            self.comparing(c, m["head_h"] + 7, w - edge)
+            c.rule(0, w, high - 1)
         v = self.tracker.view
         s = v["sample"] or {}
         name_cap = min(420, max(220, round(w * 0.24)))
@@ -883,6 +888,22 @@ class App:
                 break
             said.pop()
         return h
+
+    def comparing(self, c, y, right):
+        """What can be done while comparing. It's in the head, to stay in sight however far down the list someone is."""
+        sm, said = self.ui["sm"], "Pick two reports to compare (%d of 2)" % len(self.picked)
+        least = self.edge + self.wide(said, sm) + 32
+        c.text(self.edge, y, said, sm, "soft")
+        links = [("Cancel", self._toggle_compare, "compare cancel")]
+        if len(self.picked) == 2:
+            links.append(("Compare selected", self._run_compare, "compare go"))
+        if self.compared:
+            links.append(("Earlier comparisons", lambda: self._start(self.comparisons, "The folder"), "compare folder"))
+        for text, fn, key in links:
+            right -= self.wide(text, sm)
+            if right > least:
+                self.link(c, right, y, text, fn, size=sm, key=key)
+            right -= 22
 
     def draw_body(self, c, w, h):
         m = self.ui = self.layout(w)
@@ -992,7 +1013,8 @@ class App:
     def draw_game(self, c, y, w, h, v):
         m, code, main, edge = self.ui, v["code"], v["main"], self.edge
         la = v.get("last_active") if code == "away" else None
-        when = "Just before" if la else "In use now"        # the bars then show the game, the numbers below them this moment
+        when = "Just before" if la else "In use now"
+        before = la["recent"] if la else None               # the bars and the numbers below them then show the game, and not the desktop
         if code == "starting":
             left_s = max(1, round(rules.SETTLE - v.get("played", 0)))
             title, sub = "Waiting for the game to load", "Judging starts in %d s · live bars show current readings right away." % left_s
@@ -1033,7 +1055,7 @@ class App:
             ly += 10
             c.rule(edge, edge + main_w, ly)
             ly = c.text(edge, ly + 18, "Last 5 minutes", m["body"], bold=True) + 14
-            ly = self.chart(c, ly, main_w, h, v["recent"], x0=edge)
+            ly = self.chart(c, ly, main_w, h, v["recent"], x0=edge, before=before)
 
             ry = self.bars(c, rail_x, y, rail_w, when, parts)
             ry += 16
@@ -1094,18 +1116,18 @@ class App:
             pre = v["pre"]
             shown = [i for i in pre["items"] if i["level"] != "ok"] if pre else []
             return self.findings(c, y, w, shown) if shown else c.text(edge, y + 16, self.pre_message(pre), m["body"], "soft", width=w)
-        return self.chart(c, y, w, h, v["recent"])
+        return self.chart(c, y, w, h, v["recent"], before=before)
 
     def _below(self, key):
         self.below = key
 
-    def chart(self, c, y, w, h, ss, x0=None):
-        """The row of numbers chooses what the chart below it shows, and is its legend."""
+    def chart(self, c, y, w, h, ss, x0=None, before=None):
+        """The row of numbers chooses what the chart below it shows, and is its legend. before: the game's last seconds in front, if it no longer is."""
         m = self.ui
         fs, sm, xs, num_fs = m["body"], m["sm"], m["xs"], m["num"]
         px, end = self.px, ss[-1]["t"]
         edge = self.edge if x0 is None else x0
-        lately = rules.latest(ss)                       # the same seconds as in "In use now", so that both say the same
+        lately = before or rules.latest(ss)             # the same seconds as in "In use now", so that both say the same
         get = lambda s, key, own: ((s["game"] or {}).get(key) if (s["game"] or {}).get("fg") else None) if own else s.get(key)
         _, _, unit, top, lines, limit = METRICS[self.metric]
         named = w >= 600                                # without the words, the key below names the colours
@@ -1289,6 +1311,13 @@ class App:
                     lx = mx + (6 if idx else 0)
                     if mend - lx > self.wide(mname, xs) + 10:
                         c.text(lx, y + high + 8, mname, xs, "soft")
+        elif every and not at:
+            hint = "Point at the chart to read a moment."
+            if before:
+                hint = "The numbers above are from just before you switched away."
+                more = hint + " Point at the chart to read another moment."
+                hint = more if self.wide(more, sm) < right - left else hint
+            c.text(left, y + high + 8, hint, sm, "soft")
         return leg_y + xs + 8
 
     def corrections(self, c, x, y, w, known, most=12):
@@ -1321,11 +1350,12 @@ class App:
         side_rail = w >= 1360
         rail_w, gap = (m["rail"], m["gap"]) if side_rail else (0, 0)
         tw = w - rail_w - gap if side_rail else w
-        intro = ("Following %s and everything that belongs to it. Click a heading to sort. What each program uses of the graphics card "
-                 "can't be read on Linux yet." % self.fit(g["name"], 360, fs) if g and winapi.LINUX else
+        name, wrong = g and self.fit(g["name"], 360, fs), "If that isn't a game, point at it and click “This is not a game”."
+        intro = ("Following %s and everything that belongs to it. %s Click a heading to sort. What each program uses of the graphics card "
+                 "can't be read on Linux yet." % (name, wrong) if g and winapi.LINUX else
                  "Click a heading to sort · point at a program and choose “This is my game” if Headroom missed it. "
                  "Some games go by an odd name here, such as GameThread." if winapi.LINUX else
-                 "Following %s. Click a heading to sort · everything else that runs is listed below it." % self.fit(g["name"], 360, fs) if g else
+                 "Following %s. %s Click a heading to sort · everything else that runs is listed below it." % (name, wrong) if g else
                  "Click a heading to sort · point at a program and choose “This is my game” if Headroom missed it.")
         ly = c.text(edge, y, intro, fs, "soft", width=tw) + (18 if fs >= 15 else 16)
         each = 148 if side_rail and m["tier"] == "large" else 132 if side_rail else 118 if tw >= 800 else 104
@@ -1445,7 +1475,8 @@ class App:
             self.picked = []
             return
         a, b = sorted(pair, key=lambda s: s["start"])
-        out = os.path.join(self.comparisons, "compare_%s.html" % time.strftime("%Y-%m-%d_%H%M%S"))
+        about = session.in_a_name(a["game"]) if a["game"] == b["game"] else "-vs-".join(session.in_a_name(s["game"], 24) for s in (a, b))
+        out = os.path.join(self.comparisons, "compare_%s_%s.html" % (time.strftime("%Y-%m-%d_%H%M%S"), about))
         try:
             os.makedirs(self.comparisons, exist_ok=True)
             with open(out + ".new", "w", encoding="utf-8", errors="replace") as f:         # Windows allows half a character in a name
@@ -1489,22 +1520,11 @@ class App:
         if self.fresh and not self.compare_mode:
             fresh_row = next((s for s in self.rows if os.path.splitext(s["report"])[0] == os.path.splitext(self.fresh)[0]), None)
             if fresh_row:
-                y = c.text(edge, y, "Your %s report is ready — click the new row to open it in your browser." % fresh_row["game"],
-                           fs, "ink", width=w) + 12
-        if self.compare_mode:
-            cancel_txt = "Cancel"
-            cancel_w = self.wide(cancel_txt, sm)
-            pick_txt, old_txt = "Pick two reports to compare (%d of 2)" % len(self.picked), "Earlier comparisons"
-            c.text(edge, y, pick_txt, sm, "soft")
-            self.link(c, right - cancel_w, y, cancel_txt, self._toggle_compare, size=sm, key="compare cancel")
-            if len(self.picked) == 2:
-                go_txt = "Compare selected"
-                go_w = self.wide(go_txt, sm)
-                self.link(c, right - cancel_w - go_w - 22, y, go_txt, self._run_compare, size=sm, key="compare go")
-            elif self.compared and self.wide(pick_txt, sm) + self.wide(old_txt, sm) + cancel_w + 54 < w:
-                self.link(c, right - cancel_w - self.wide(old_txt, sm) - 22, y, old_txt,
-                          lambda: self._start(self.comparisons, "The folder"), size=sm, key="compare folder")
-        else:
+                said, go = "Your %s report is ready." % fresh_row["game"], "Open it in your browser"
+                beside = self.wide(said, fs) + 12 + self.wide(go, fs) < w
+                end = c.text(edge, y, said, fs, "ink", width=w)
+                y = self.link(c, edge + (self.wide(said, fs) + 12) * beside, y if beside else end + 4, go, lambda: self.open(fresh_row), key="fresh open") + 12
+        if not self.compare_mode:                       # else the head has what belongs to that
             games_txt = "%d saved game%s" % (total_n, "" if total_n == 1 else "s") + (", %d shown" % MOST if total_n > MOST else "")
             summary = games_txt + " · click a row to open its report"
             open_txt = "Open the folder"
@@ -1519,7 +1539,7 @@ class App:
             self.link(c, right - open_w, y, open_txt, lambda: self._start(self.records, "The folder"), size=sm, key="reports folder")
             if cmp_w:
                 self.link(c, right - right_need, y, cmp_txt, self._toggle_compare, size=sm, key="compare toggle")
-        y += sm + 18
+            y += sm + 18
         sort_key = {
             "started": lambda s: s["start"],
             "played": lambda s: s["seconds"],
@@ -1530,8 +1550,13 @@ class App:
             "gpu_w": lambda s: -1 if s.get("gpu_w") is None else s["gpu_w"],
             "cpu_w": lambda s: -1 if s.get("cpu_w") is None else s["cpu_w"],
         }
-        order = self.report_order if self.report_order in sort_key else "started"
-        rows = sorted(self.rows, key=sort_key[order], reverse=True)[:MOST]
+        by_word = {
+            "game": lambda s: s["game"].casefold(),
+            "finding": lambda s: (report.headline(s) or {"title": "\uffff"})["title"],        # what can't be judged comes last
+        }
+        order = self.report_order if self.report_order in {**sort_key, **by_word} else "started"
+        rows = sorted(self.rows, key=sort_key["started"], reverse=True)             # also among those that are alike otherwise
+        rows = (sorted(rows, key=by_word[order]) if order in by_word else sorted(rows, key=sort_key[order], reverse=True))[:MOST]
         find_w = 450 if w >= 1650 else 380 if w >= 1280 else 330 if w >= 780 else 200
         limit, cols, space = right - find_w, [], 0
         col_gap = 50 if w >= 1650 else 38 if w >= 1280 else 28
@@ -1557,9 +1582,13 @@ class App:
                 ("played", "Played", lambda s: report.length(s["seconds"])),
                 ("started", "Started", lambda s: report.day(s["start"]))]
         min_game_w = 240 if w >= 1180 else 216
+        size = lambda sk, name, get: max([self.wide(("↓ " if sk and sk == order else "") + name, sm)] + [self.wide(get(s), fs) for s in rows])
+        if w < 1180 and any(mode_of(s) != "–" for s in rows):           # if there's room for it beside all of the others
+            more = defs[:1] + [("", "Mode", lambda s: self.fit(mode_of(s), mode_cap, fs))] + defs[1:]
+            if x - sum(size(*d) + col_gap for d in more) + col_gap - edge >= min_game_w:
+                defs = more
         for sk, name, get in defs:
-            label = ("↓ " if sk and sk == order else "") + name
-            wide = max([self.wide(label, sm)] + [self.wide(get(s), fs) for s in rows])
+            wide = size(sk, name, get)
             if cols and x - wide - edge < min_game_w:                  # the rest would leave too little for the game's name
                 break
             cols.append((x, sk, name, wide, get))
@@ -1571,8 +1600,10 @@ class App:
                 c.text(at, y, ("↓ " if sk == order else "") + name, sm, "ink" if sk == order or hot else "soft", right=True)
             else:
                 c.text(at, y, name, sm, "soft", right=True)
-        c.text(edge, y, "Game", sm, "soft")
-        c.text(limit, y, "Main finding", sm, "soft")
+        for at, sk, name in (edge, "game", "Game"), (limit, "finding", "Main finding"):
+            name = ("↓ " if sk == order else "") + name
+            hot = c.hit(at - 4, y - 6, at + self.wide(name, sm) + 6, y + sm + 12, "rsort " + sk, lambda k=sk: self._sort_reports(k))
+            c.text(at, y, name, sm, "ink" if sk == order or hot else "soft")
         c.text(right, y, "Of the time", sm, "soft", right=True)
         head_line = y + sm + 14
         c.rule(edge, right, head_line)
@@ -1615,11 +1646,9 @@ class App:
                     del_w = self.wide(del_txt, sm)
                     name = self.fit(s["game"], max(48, space - new_w - del_w - 14), fs, True)
                     c.text(edge, y + text_off, name, fs, bold=True)
-                    nx = edge + self.wide(name, fs, True) + 8
                     if new:
-                        c.text(nx, y + tag_off, "new", sm, "soft")
-                        nx += new_w
-                    dx = nx + 4
+                        c.text(edge + self.wide(name, fs, True) + 8, y + tag_off, "new", sm, "soft")
+                    dx = edge + space - del_w           # in the same place in every row
                     over_d = c.hit(dx - 6, y, dx + del_w + 6, y + rep_h, del_key, lambda s=s: self._delete_report(s))
                     end_d = c.text(dx, y + tag_off, del_txt, sm, "bad" if self.sure_report == path else ("ink" if over_d else "soft"))
                     c.box(dx, end_d - 1, dx + del_w, end_d, "bad" if self.sure_report == path else ("ink" if over_d else "mute"))
@@ -1685,10 +1714,13 @@ class App:
         about = "Headroom v%s only reads: it changes no setting, touches no game and sends nothing anywhere." % __version__ + (
             " It now uses %.1f%% of the processor itself." % (100 * s["own_cpu"] / s["cores"]) if s else "") + (
             " This early version for Linux finds only games from Steam by itself; any other has to be chosen once." if winapi.LINUX else "")
+        keys = ("Keys: Ctrl+1 to Ctrl+5 switch between the pages, Tab and Enter choose something, Delete removes the chosen report, "
+                "F5 refreshes Reports and Hardware, and Esc takes a choice back.")
         if not side_rail:
             c.rule(edge, edge + lw, ly)
             ly = section(ly + 24, "About")
-            ly = c.text(at, ly, about, fs, "soft", width=min(620, edge + lw - at)) + 6
+            ly = c.text(at, ly, about, fs, "soft", width=min(620, edge + lw - at)) + 8
+            ly = c.text(at, ly, keys, fs, "soft", width=min(620, edge + lw - at)) + 8
             ly = self.contact(c, at, ly) + 22
             if sys_rows:
                 c.rule(edge, edge + lw, ly)
@@ -1700,7 +1732,8 @@ class App:
 
         rail_x = edge + lw + gap
         ry = c.text(rail_x, y, "About", fs, bold=True) + 10
-        ry = c.text(rail_x, ry, about, sm, "soft", width=rail_w) + 6
+        ry = c.text(rail_x, ry, about, sm, "soft", width=rail_w) + 8
+        ry = c.text(rail_x, ry, keys, sm, "soft", width=rail_w) + 8
         ry = self.contact(c, rail_x, ry) + 16
         if sys_rows:
             c.rule(rail_x, rail_x + rail_w, ry)

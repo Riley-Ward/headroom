@@ -158,9 +158,8 @@ class Tracker:
         self.problem, self.facts = "", facts
         if not self.folder:
             return
-        name = re.sub(r"[^\w\- ]+", "", self.game["name"]).strip()[:40] or "game"
         stamp = time.strftime("%Y-%m-%d_%H%M%S", time.localtime(self.started))
-        stem = first = os.path.join(self.folder, "%s_%s" % (stamp, name.replace(" ", "-")))
+        stem = first = os.path.join(self.folder, "%s_%s" % (stamp, in_a_name(self.game["name"])))
         n = 1
         while any(os.path.exists(stem + ext) for ext in (".jsonl", ".jsonl.gz", ".json", ".html")):       # the clock can show the same second twice
             n += 1
@@ -275,6 +274,11 @@ def current(s):
             with contextlib.suppress(OSError):
                 os.remove(name)                         # the old report is still better than none
     return path
+
+
+def in_a_name(game, most=40):
+    """What a game is called within the name of a file."""
+    return (re.sub(r"[^\w\- ]+", "", game).strip()[:most] or "game").replace(" ", "-")
 
 
 def played(ss):

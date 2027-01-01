@@ -179,6 +179,19 @@ def draw():
                         a.show(page)
                         settle()
                         check(state, page, a.below, wide, high, dots)
+                        if page == "reports":           # choosing two to compare, with all there is to click
+                            a._toggle_compare()
+                            for a.compared, n in (False, 0), (True, 0), (True, 2):
+                                a.picked = [s["report"] for s in a.rows[:n]]
+                                a.later()
+                                settle()
+                                check(state, "compare", a.compared, n, wide, high, dots)
+                            a.show(page)
+                            settle()
+                            for s in a.rows:
+                                point(a.body, "open " + s["report"])
+                                check(state, page, "pointing at", s["game"], wide, dots)
+                            a.body._leave(None)
                         if page == "programs":
                             point(a.body, next(x[4] for x in a.body.hits if x[4].startswith("app ")))
                             check(state, page, "pointing at the first", wide, dots)
@@ -300,34 +313,96 @@ def act():
     settle()
     expect(len(a.rows) >= 2, "expected at least 2 saved reports for compare test, got %d" % len(a.rows))
     point(a.body, "compare toggle", "<Button-1>")
-    expect(a.compare_mode and "Pick two reports" in say(), "compare mode didn't activate")
+    above = lambda: " | ".join(s for _, s in words(a.head))
+    expect(a.compare_mode and "Pick two reports" in above(), "compare mode didn't activate")
     point(a.body, "open " + a.rows[0]["report"], "<Button-1>")
     point(a.body, "open " + a.rows[1]["report"], "<Button-1>")
     check("compare_picked")
-    expect(len(a.picked) == 2 and "Compare selected" in say(), "didn't select 2 reports")
+    expect(len(a.picked) == 2 and "Compare selected" in above(), "didn't select 2 reports")
     before_open = len(opened)
-    point(a.body, "compare go", "<Button-1>")
+    point(a.head, "compare go", "<Button-1>")
     expect(not a.compare_mode and len(opened) == before_open + 1 and os.path.exists(opened[-1]), "comparison HTML wasn't created and opened")
-    point(a.body, "compare toggle", "<Button-1>")       # the ones already made are one click away
-    point(a.body, "compare folder", "<Button-1>")
-    expect(opened[-1] == a.comparisons and os.path.isdir(a.comparisons), "earlier comparisons can't be opened")
-    check("compare_again")
-    point(a.body, "compare cancel", "<Button-1>")
+    expect(opened[-1].endswith("_Game-A-vs-Game-B.html"), "a comparison's file doesn't say which games it's about")
+    expect("Compare selected" not in above() and "Pick two" not in above(), "the row for comparing stays")
+    for picked in 0, 2:                                 # the ones already made are one click away
+        point(a.body, "compare toggle", "<Button-1>")
+        for s in a.rows[:picked]:
+            point(a.body, "open " + s["report"], "<Button-1>")
+        point(a.head, "compare folder", "<Button-1>")
+        expect(opened[-1] == a.comparisons and os.path.isdir(a.comparisons), "earlier comparisons can't be opened")
+        opened[-1] = ""
+        check("compare_again")
+        point(a.head, "compare cancel", "<Button-1>")
+        expect(not a.compare_mode, "comparing can't be cancelled")
+
+    order = lambda: [next(s["game"] for s in a.rows if "open " + s["report"] == x[4]) for x in a.body.hits if x[4].startswith("open ")]
+    expect(order()[:2] == ["Game B", "Game A"], "the newest report isn't on top")
+    point(a.body, "rsort game", "<Button-1>")
+    expect(order()[:2] == ["Game A", "Game B"], "reports can't be sorted by game")
+    rows, kinds = a.rows, [("B", "Frame cap", 5), ("A", "Frame cap", 9), ("C", None, 7), ("a", "All of it", 1)]
+    a.rows = [dict(rows[0], game=g, start=at, report="%s.html" % at, judged=99 if t else 0, limits=[dict(rows[0]["limits"][0], title=t, share=1.0)])
+              for g, t, at in kinds]
+    for how, wanted in ("game", "AaBC"), ("finding", "aABC"), ("started", "ACBa"):      # alike ones newest first, and what can't be judged last
+        a._sort_reports(how)
+        a.later()
+        settle()
+        expect("".join(order()) == wanted, ("sorted by", how, order()))
+    a.rows = rows
+
+    edges = set()                                       # several reports can be deleted without chasing the link
+    a.rows = [dict(s, game=s["game"] + " with a longer name" * n) for n, s in enumerate(a.rows)]
+    a.later()
+    settle()
+    for s in a.rows:
+        point(a.body, "open " + s["report"])
+        edges.add(next(x[2] for x in a.body.hits if x[4] == "pick rdel " + s["report"]))
+    expect(len(edges) == 1, ("Delete moves from row to row", edges))
+    a.show("reports")
+    settle()
+
+    titles = lambda: [s.lstrip("↓ ") for _, s in words(a.body) if s.lstrip("↓ ") in ("Mode", "Started", "Played", "Frame rate")]
+    expect("Mode" not in titles(), "an empty column for the mode")
+    rows, a.rows = a.rows, [dict(s, modes=[{"name": "Balanced"}]) for s in a.rows]
+    for wide, shown in (1060, True), (800, False), (1060, True):
+        a.root.geometry("%dx760" % wide)
+        a.later()
+        settle()
+        expect(("Mode" in titles()) == shown and "Started" in titles(), ("columns", wide, titles()))
+    a.rows = rows
+    a.root.geometry(SIZE)
+    settle()
 
     expect(a.fresh and "report is ready" in say(), "a new report is not announced")
     point(a.body, "open " + next(s["report"] for s in a.rows if s["report"] != a.fresh), "<Button-1>")
     expect(a.fresh and "report is ready" in say(), "reading another report ends the announcement")
-    point(a.body, "open " + a.fresh, "<Button-1>")
+    newest = a.fresh
+    point(a.body, "fresh open", "<Button-1>")
+    expect(opened[-1] == newest, "the announcement doesn't open the report")
     expect(not a.fresh and "report is ready" not in say(), "a report stays new after it was opened")
 
     feed(run(90, 450, apps=APPS, g={"pid": 9004, "name": "Game C"}))            # the bars say of when they are
     expect("In use now" in say() and "Just before" not in say(), "the bars don't say that they are of now")
-    feed(run(8, 540, apps=APPS, g={"pid": 9004, "name": "Game C", "fg": False, "fps": None}))
+    expect("Point at the chart to read a moment." in say() and "switched away" not in say(), "nothing says that the chart can be read")
+    feed(run(8, 540, apps=APPS, gpu=12, gpu_w=31.0, g={"pid": 9004, "name": "Game C", "fg": False, "fps": None}))
     expect("Just before" in say() and "In use now" not in say(), "old numbers are shown as those of now")
+    expect("Card 97%" in say() and "Card 12%" not in say() and "from just before you switched away" in say(), "the bars and the numbers below them disagree")
+    point(a.body, "plot")
+    expect("ago" in say() and "Point at the chart" not in say(), "the chart doesn't say what it's pointed at")
+    x = next(x for x in a.body.hits if x[4] == "plot")
+    a.body.event_generate("<Motion>", x=x[2] - 3, y=int((x[1] + x[3]) / 2 - a.body.canvasy(0)))
+    settle()
+    expect("Card 12%" in say(), "the desktop's numbers can't be read any more")
+    a.body._leave(None)
+    a.show("programs")
+    settle()
+    expect("click “This is not a game”" in say(), "nothing says how to correct Headroom")
+    a.show("now")
+    settle()
     feed(run(4, 550, game=False))
 
     a.show("settings")                                  # the hardware report: all of it on the page before any of it is copied
     settle()
+    expect("Ctrl+1" in say(), "nothing says which keys there are")
     point(a.body, "share", "<Button-1>")
     page = say()
     expect(a.page == "hardware" and not copied, "the report was copied before it was read")

@@ -1,5 +1,6 @@
 """Tests for side-by-side HTML comparison of two saved reports."""
 import os
+import re
 import shutil
 import tempfile
 import types
@@ -31,8 +32,8 @@ class Saving(unittest.TestCase):
         self.dir = os.path.join(tempfile.mkdtemp(), "comparisons")
         self.addCleanup(shutil.rmtree, os.path.dirname(self.dir))
 
-    def compare(self, **b):
-        rows = [dict(summary(), report="a"), dict(summary(start=1798700000, **b), report="b")]
+    def compare(self, first="Overwatch", game="Overwatch"):
+        rows = [dict(summary(game=first), report="a"), dict(summary(start=1798700000, game=game), report="b")]
         app = types.SimpleNamespace(picked=["a", "b"], rows=rows, comparisons=self.dir, oops="", compare_mode=True, opened=[])
         app._start = lambda path, what: app.opened.append(path)
         ui.App._run_compare(app)
@@ -43,6 +44,13 @@ class Saving(unittest.TestCase):
         self.assertEqual((app.oops, [os.path.join(self.dir, n) for n in os.listdir(self.dir)]), ("", app.opened))
         with open(app.opened[0], encoding="utf-8") as f:
             self.assertTrue(f.read().rstrip().endswith("</html>"))
+
+    def test_the_file_is_named_after_the_games(self):
+        named = lambda *games: re.fullmatch(r"compare_\d{4}-\d\d-\d\d_\d{6}_(.+)\.html", os.path.basename(self.compare(*games).opened[0]))[1]
+        self.assertEqual(named("Elden Ring", "Elden Ring"), "Elden-Ring")
+        self.assertEqual(named("Elden Ring", "Baldur's Gate 3"), "Elden-Ring-vs-Baldurs-Gate-3")
+        self.assertEqual(named("???", "a/b:c*d"), "game-vs-abcd")
+        self.assertLessEqual(len(named("x" * 300, "y" * 300)), 60)
 
     def test_a_full_disk_leaves_nothing_half_written(self):
         full = OSError(28, "No space left on device")
