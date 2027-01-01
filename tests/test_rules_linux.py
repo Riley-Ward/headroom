@@ -242,8 +242,6 @@ class Wording(unittest.TestCase):
         self.assertNotIn("Elden Ring", says(game(60, g=over), 165))
         hitch = lambda i: {"fps": {7: 31.0, 8: 66.0}.get(i, 60.0), "thread": .5}                # one hitch hides nothing
         self.assertIn(fixed, says(game(60, g=hitch), 60))
-        windows = {k: v for k, v in LINUX.items() if k != "linux"}
-        self.assertNotIn("Elden Ring", rules.explain("cap", game(60), dict(windows, refresh=(2560, 1600, 60, 165)))["advice"])
 
     def test_a_cap_after_a_few_seconds(self):
         """Only while playing, and only an even rate at a known cap."""

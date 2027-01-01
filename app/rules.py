@@ -674,8 +674,12 @@ def explain(code, ss, facts, base=None, now=None):
         app = {0x10DE: "the NVIDIA app or Control Panel", 0x1002: "AMD Software"}.get(facts.get("gpu_vendor"))
         advice = "Nothing is wrong. For more frames, raise the cap or turn off V-Sync (in the game's settings%s); for a better picture, raise the graphics settings." % (
             ", or in %s" % app if app else "")
+        rates = vals(seen, "fps", True)
+        fixed = "sits at 60 fps" in detail and sum(f > 63 for f in rates) <= 0.05 * len(rates)     # the game itself may stop there; then nothing above helps
         if n("gpu") < 50 and n("thread", True) < 0.6:
-            advice += " Many games cap their menus and loading screens."
+            advice += " Many games cap their menus and loading screens%s." % (", and some, such as Elden Ring, never go above 60 fps at all" if fixed else "")
+        elif fixed:
+            advice += " Some games, such as Elden Ring, never go above 60 fps, whatever you set."
         if hz[2] and fps < 0.8 * hz[2]:
             advice += " Your screen can show up to %d." % hz[2]
     elif code == "gpu_power":

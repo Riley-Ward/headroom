@@ -50,6 +50,26 @@ class Limiter(unittest.TestCase):
         self.assertEqual(code(ss), "cap")
         self.assertIn("60 fps", rules.explain("cap", ss, FACTS)["detail"])
 
+    def test_a_game_that_never_runs_faster(self):
+        """Elden Ring stays at 60 fps whatever is set, so the advice about more frames may change nothing."""
+        fixed = " Some games, such as Elden Ring, never go above 60 fps, whatever you set."
+        def says(rate, hz=360, **kw):
+            ss = run(40, gpu=62, g=lambda i: {"fps": rate(i), "thread": .83}, **kw)
+            self.assertEqual(code(ss), "cap")
+            return rules.explain("cap", ss, dict(FACTS, refresh=(2560, 1600, hz, 360)))["advice"]
+        even = lambda fps: lambda i: fps + (-1) ** i * .1
+        for hz, after in ((360, " Your screen can show up to 360."), (60, "")):
+            self.assertTrue(says(even(60), hz).endswith("for a better picture, raise the graphics settings." + fixed + after), hz)
+        for fps in (30, 59, 120, 360):
+            self.assertNotIn("Elden Ring", says(even(fps)), fps)
+        self.assertNotIn("Elden Ring", says(lambda i: 60 + (i % 3 == 0) * 5.0))             # it does run faster at times
+        ss = run(40, gpu=20, g=lambda i: {"fps": 60.0, "thread": .2})
+        menu = rules.explain("cap", ss, FACTS)["advice"]
+        self.assertIn(" Many games cap their menus and loading screens, and some, such as Elden Ring, never go above 60 fps at all.", menu)
+        self.assertNotIn(fixed, menu)
+        ss = run(20, gpu=20, g=lambda i: {"fps": 120.0, "thread": .2})
+        self.assertIn(" Many games cap their menus and loading screens. Your", rules.explain("cap", ss, FACTS)["advice"])
+
     def test_cap_names(self):
         for fps, words in ((360, "screen's 360 Hz"), (327.3, "Reflex"), (60, "60 fps"), (143.9, "144 fps")):
             self.assertIn(words, rules.cap_name(fps, 360) or "", fps)

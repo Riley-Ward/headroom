@@ -148,11 +148,6 @@ def words(code, detail, advice, ss, facts):
         if most > now and ("your screen's" in detail or "just under %d Hz" % now in detail):        # the screen itself is the cap, and it can do more
             advice = advice.replace("Nothing is wrong. For more frames, raise", "Your screen can do %d Hz at this resolution, so choose that first (%s). If the frame rate doesn't "
                                     "follow, raise" % (most, _where(facts, *DISPLAYS)), 1)
-        fps = vals(ss, "fps", True)
-        if "sits at 60 fps" in detail and sum(f > 63 for f in fps) <= 0.05 * len(fps):          # the game itself may stop there; then nothing above helps
-            menus, games = " Many games cap their menus and loading screens", "such as Elden Ring, never go above 60 fps"
-            advice = advice.replace(menus, "%s, and some, %s at all" % (menus, games), 1) if menus in advice else advice.replace(
-                "raise the graphics settings.", "raise the graphics settings. Some games, %s, whatever you set." % games, 1)
     elif code == "gpu_power" and not n("gpu_lim"):
         how = _faster_card(facts, laptop)
         advice = (how + " " if how else "") + "Lower graphics settings%s help." % (" also" if how else "")
