@@ -269,6 +269,19 @@ class Records(unittest.TestCase):
         self.assertEqual(self.only_report()["dips"], [])
         self.t.close()
 
+    def test_loading_screens_are_not_taken_for_the_game(self):
+        """Without a cap they run much faster than a calm game, but never for long. They used to count as the game from a quarter of the time on."""
+        load, menu = (200, 97, .9), (60, 60, .5)
+        for name, usual, *parts in (("15 s", 60, (45, 60, 35, .4), (15, *load)), ("25 s", 60, (35, 60, 35, .4), (25, *load)),
+                                    ("a game at 30 with menus at 60", 30, (45, 30, 40, .4), (15, *menu))):
+            with self.subTest(name):
+                self.feed(self.slow_at(self.turns(*parts), 430, slow=(usual / 3, 30, 1.0)))
+                s = self.only_report()
+                self.assertAlmostEqual(s["fps"], usual, delta=1)
+                self.assertEqual([(d["seconds"], d["code"]) for d in s["dips"]], [(10, "cpu_thread")])
+                self.assertAlmostEqual(s["dips"][0]["usual"], usual, delta=1)
+                self.assertGreater(s["play"], 550)                              # and the game isn't counted as a menu
+
     def test_settings_that_come_back_count_together(self):
         for i, x in enumerate(run(400, 0)):
             hz, mode = (60, "Balanced" if i // 100 != 1 else "Best performance") if i < 300 else (360, "Balanced")
