@@ -6,8 +6,10 @@ import io
 import os
 import random
 import re
+import tempfile
 import unittest
 
+from app import session
 from tests import fake
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -76,6 +78,9 @@ class Guide(unittest.TestCase):
         for name, file in placed:
             path = next(p for p in every if p.endswith("/" + file) or p == file)
             self.assertIn(name, every[path], "%s looks for it in %s" % (GUIDE, path))
+        constants = set(re.findall(r"`([A-Z][A-Z_]+)`", page))
+        self.assertGreater(len(constants), 10)
+        self.assertEqual(constants - known, set())
 
     def test_every_key_exists(self):
         s = fake.sample(0)
@@ -84,6 +89,10 @@ class Guide(unittest.TestCase):
         self.assertGreater(len(keys(outer)), 20)
         self.assertEqual(keys(outer) - set(s), {"code", "conf", "also"})         # which Tracker adds
         self.assertEqual(keys(inner) - set(s["game"]), set())
+        for key, there in ("held", s["held"]), ("apps", fake.app("x")):          # these two have keys of their own, named beside them
+            named = set(re.findall(r"`(\w+)`", re.search(r"^\| `%s` \|(.+)" % key, outer, re.M)[1]))
+            self.assertGreater(len(named), 3)
+            self.assertEqual(named - set(there), set(), key)
 
     def test_the_example(self):
         code = section("Trying your change").split("```python\n")[1].split("```")[0]
@@ -94,6 +103,18 @@ class Guide(unittest.TestCase):
         first, rest = said.getvalue().split("\n", 1)
         self.assertIn("# " + first, code)
         self.assertIn("one processor core", rest)
+
+    def test_the_example_with_a_recording(self):
+        code = section("Trying your change").split("```python\n")[2].split("```")[0]
+        random.seed(1)
+        with tempfile.TemporaryDirectory() as d, contextlib.chdir(d):
+            t = session.Tracker(os.path.join("data", "sessions"))
+            for s in fake.run(90, gpu=60, g={"thread": 0.97}) + fake.run(5, 190, game=False):
+                t.add(s, fake.FACTS)
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                exec(code, {})
+        self.assertEqual(said.getvalue(), "Test Game ('cpu_thread', 'high')\n")
 
 
 class Links(unittest.TestCase):
