@@ -725,6 +725,14 @@ class Advice(unittest.TestCase):
         with on_linux({**gone, "/proc/900/stat": stat(900, "nvidia-powerd", 5)}):
             self.assertEqual(linux.details()["NVIDIA's Dynamic Boost service"], "running")
 
+    def test_the_cards_normal_limit(self):
+        """On a desktop PC, it decides whether the limit is low. NVIDIA's library tells it on Linux as well."""
+        for told, want in (({"nvmlDeviceGetPowerManagementDefaultLimit": 200000}, 200.0), ({}, None)):
+            library = Library()
+            library.NUMBERS = {**Library.NUMBERS, **told}
+            with on_linux(), mock.patch.object(linux.C, "CDLL", lambda name: library):
+                self.assertEqual(sampler.Sampler().facts()["gpu_base_w"], want)
+
     def test_it_reaches_the_rules(self):
         """From this PC's files to the sentence."""
         with on_linux({"/sys/firmware/acpi/platform_profile": "low-power"}), mock.patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "KDE"}):

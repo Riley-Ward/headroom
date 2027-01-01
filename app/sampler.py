@@ -148,6 +148,7 @@ class Sampler:
         src = "" if nv is None else getattr(nv, "source", "nvml") if nv.ok else ("pdh" if self.nv_luid is not None else "")
         s.update(gpu_name=getattr(self.nv, "name", "") or self.nv_name, gpu_vendor=self.nv_vendor,
                  gpu_max_w=getattr(nv, "max_w", None),
+                 gpu_base_w=None if hasattr(nv, "source") else getattr(nv, "base_w", None),       # only NVIDIA's library tells both: Intel's `max_w` is the normal limit already
                  gpu_max_mhz=getattr(nv, "max_mhz", None),
                  gpu_driver=getattr(nv, "driver", ""),
                  gpu_source=src, memory=self.memory,

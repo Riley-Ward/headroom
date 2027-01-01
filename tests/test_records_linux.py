@@ -126,6 +126,15 @@ class Reports(Folder):
         power = lambda **b: since.changes(*({"facts": {}, "battery": x, "boost": 1, "modes": [], "play": 400, **b} for x in (0, 1)))[0][3]
         self.assertEqual([power(), power(laptop=True), power(laptop=False)], ["%s was plugged in last time and on battery this time" % x for x in ("the laptop", "the laptop", "the PC")])
 
+    def test_a_desktop_card_at_its_normal_limit(self):
+        """Its report. What an older Headroom recorded doesn't tell the normal limit, and can still be read."""
+        full = dict(batt=None, batt_w=None, gpu=98, gpu_w=448.0, gpu_lim=450.0)
+        known = on(gpu_name="RTX 5090", gpu_max_w=600.0, gpu_base_w=450.0)
+        for day, (facts, low) in enumerate(((known, False), ({k: v for k, v in known.items() if k != "gpu_base_w"}, True)), 1):
+            said = self.sound(self.play(day, facts=facts, before=0, **full))      # without the check before it, which has other samples
+            self.assertEqual(("running at full power" in said, "Low power limit" in said), (not low, low), said)
+        self.assertEqual([s["facts"].get("gpu_base_w") for s in session.sessions(self.dir)], [None, 450.0])
+
     def test_every_finding(self):
         """All that a game can come to on Linux, through the whole report and a comparison of two."""
         kinds = [dict(gpu=98, gpu_w=100.0, gpu_lim=130.0), dict(gpu=98, gpu_w=79.0, gpu_lim=80.0, held={"power": 1.0}), dict(gpu=97, gpu_c=88, held={"swtherm": 1.0}), dict(gpu=40, cpu=98.0),

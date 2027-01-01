@@ -689,9 +689,9 @@ class WithoutABattery(unittest.TestCase):
         ways = ({}, dict(gpu=98, gpu_w=198.0, gpu_lim=200.0), dict(gpu=70, gpu_w=198.0, gpu_lim=200.0), dict(gpu_lim=120.0, gpu_w=119.0, boost=0, cpu_top=2650, cpu_c=99, gpu_c=87),
                 dict(gpu_lim=185.0, gpu_w=184.0, cpu_w=70.0), dict(ac=False, saver=True), dict(ac=False, eco="auto"), dict(cpu_limit=60, zone_reason=1, saver=True), dict(mode="Turbo", gpu_lim=120.0), dict(mode="Balanced", gpu_lim=150.0),
                 dict(gpu_w=None, gpu_lim=None, gpu_c=None, gpu_mhz=None, cpu_w=None, cpu_c=None))
-        for power, windows, helper, maker in (("Balanced", 11, None, 0x10DE), ("Best power efficiency", 10, None, 0x1002), ("Low power", 11, MODES, 0x10DE),
-                                              ("Performance", 10, MODES, 0x8086), ("", 11, None, 0x8086)):
-            for facts, how in itertools.product(self.both(power_mode=power, windows=windows, ghelper=helper, gpu_vendor=maker), ways):
+        for power, windows, helper, maker, normal in (("Balanced", 11, None, 0x10DE, None), ("Best power efficiency", 10, None, 0x1002, None), ("Low power", 11, MODES, 0x10DE, 160.0),
+                                                      ("Performance", 10, MODES, 0x8086, None), ("", 11, None, 0x8086, None), ("Balanced", 11, None, 0x10DE, 190.0)):
+            for facts, how in itertools.product(self.both(power_mode=power, windows=windows, ghelper=helper, gpu_vendor=maker, gpu_base_w=normal), ways):
                 if facts.get("linux"):
                     facts = {k: v for k, v in facts.items() if k != "windows"} | {"ghelper": None}
                 ss, idle = run(12, batt=None, **how), run(12, game=False, batt=None, **how)
@@ -730,6 +730,80 @@ class WithoutABattery(unittest.TestCase):
             ss, without = run(**how), run(batt=None, **how)
             self.assertEqual(rules.limiter(ss, FACTS), rules.limiter(without, FACTS))
             self.assertEqual(rules.contributors(ss, FACTS, {"gpu_lim": 130.0}), rules.contributors(without, FACTS, {"gpu_lim": 130.0}))
+
+    def judged(self, facts, lim, base=None, batt=None):
+        """What is said of a card that is full at this power limit: (the finding, what else is in the way, {what the check before a game points out: why})."""
+        ss = run(20, gpu=98, gpu_w=lim - 2, gpu_lim=lim, batt=batt)
+        self.assertEqual(code(ss, facts, base), "gpu_power")
+        check = rules.precheck(run(20, game=False, gpu_lim=lim, batt=batt), facts)
+        found = {i["title"]: i["detail"] for i in check["items"] if i["level"] in ("warn", "bad")}
+        self.assertEqual(check["title"], "Almost ready: 1 thing to look at" if found else "Ready to play")
+        return rules.explain("gpu_power", ss, facts, base), rules.contributors(ss, facts, base, "gpu_power"), found
+
+    def test_a_card_at_its_normal_limit(self):
+        """The highest limit is only there for overclocking, so a card that nobody has touched isn't held back, however far below it is."""
+        for normal, top in ((450.0, 600.0), (320.0, 370.0), (200.0, 215.0), (200.0, 200.0), (450.0, None)):
+            for facts in self.both(gpu_base_w=normal, gpu_max_w=top):
+                for lim in (normal, normal - 0.1):                      # rounded somewhere on the way
+                    x, also, found = self.judged(facts, lim, {"gpu_lim": normal})
+                    self.assertEqual((x["level"], x["title"], also, found), ("info", "Graphics card running at full power", [], {}), (normal, top))
+                    self.assertIn("uses %.0f W of the %.0f W it is allowed. This is normal full-power operation." % (lim - 2, lim), x["detail"])
+
+    def test_a_limit_that_somebody_lowered(self):
+        for normal, top, lim in ((450.0, 600.0, 360.0), (450.0, 600.0, 440.0), (320.0, 370.0, 150.0), (200.0, 215.0, 170.0)):
+            for facts in self.both(gpu_base_w=normal, gpu_max_w=top):
+                x, also, found = self.judged(facts, lim)
+                self.assertEqual((x["level"], x["title"], also), ("warn", "Graphics card at its power limit", ["low_budget"]), (normal, lim))
+                self.assertEqual(x["advice"], "The card's normal limit is %.0f W. %s" % (normal, rules.TUNED))
+                self.assertEqual(found, {"Low power limit": "The graphics card may use %.0f W; its normal limit is %.0f W." % (lim, normal)})
+                low = rules.explain("low_budget", run(20, gpu_lim=lim, batt=None), facts)
+                self.assertEqual((low["detail"], low["advice"]), (found["Low power limit"], rules.TUNED))
+                x, also, _ = self.judged(facts, lim, {"gpu_lim": normal})
+                self.assertEqual((x["level"], also), ("warn", ["budget_cut" if normal - lim > 45 or normal == 200 else "low_budget"]), (normal, lim))        # in the middle of the game
+
+    def test_a_limit_that_somebody_raised(self):
+        for facts in self.both(gpu_base_w=450.0, gpu_max_w=600.0):
+            for lim in (460.0, 520.0, 600.0):
+                x, also, found = self.judged(facts, lim, {"gpu_lim": lim})
+                self.assertEqual((x["level"], x["title"], also, found), ("info", "Graphics card running at full power", [], {}), lim)
+            x, also, found = self.judged(facts, 450.0, {"gpu_lim": 600.0})                              # and then set back while playing
+            self.assertEqual((x["level"], also, found), ("warn", ["budget_cut"], {}))
+            self.assertEqual(x["advice"], "The card can get up to 600 W. " + rules.TUNE)
+
+    def test_a_normal_limit_that_isnt_known(self):
+        """As in records from before it was noted down: then the highest limit is all there is to go by."""
+        for facts in (*self.both(gpu_max_w=600.0), *self.both(gpu_max_w=600.0, gpu_base_w=None)):
+            x, also, found = self.judged(facts, 450.0)
+            self.assertEqual((x["level"], also), ("warn", ["low_budget"]))
+            self.assertEqual(x["advice"], "The card can get up to 600 W. " + rules.TUNE)
+            self.assertEqual(found, {"Low power limit": "The graphics card may use 450 W; it can be allowed up to 600 W."})
+            x, also, found = self.judged(facts, 540.0)
+            self.assertEqual((x["level"], also, found), ("info", [], {}))
+
+    def test_a_limit_that_cant_be_read(self):
+        for facts in self.both(gpu_base_w=450.0, gpu_max_w=600.0):
+            ss = run(20, gpu=98, gpu_lim=None, batt=None)
+            self.assertEqual(rules.contributors(ss, facts, {}, "gpu_power"), [])
+            x = rules.explain("gpu_power", ss, facts)
+            self.assertEqual(x["title"], "Graphics card at its power limit")
+            self.assertNotRegex(x["detail"] + x["advice"], r"\b(0|450) W")
+            self.assertEqual(rules.precheck(run(20, game=False, gpu_lim=None, batt=None), facts)["title"], "Ready to play")
+
+    def test_a_laptops_normal_limit_says_nothing(self):
+        """80 W on a card that may use 130 W: a laptop is judged as if it weren't known."""
+        slow = dict(FACTS, ghelper=MODES)
+        for before in (FACTS, on(), slow):
+            for normal, lim, batt in itertools.product((80.0, 130.0), (60.0, 79.0, 80.0, 97.5, 98.0, 110.0, 116.9, 117.0, 130.0, None), (80, lambda i: 80 if i == 9 else None)):
+                facts, how = dict(before, gpu_base_w=normal), dict(gpu_lim=lim, batt=batt, mode="Silent" if before is slow else None)
+                ss, idle = run(20, gpu=98, gpu_w=(lim or 90) - 1, **how), run(20, game=False, **how)
+                for base in ({}, {"gpu_lim": 130.0}):
+                    self.assertEqual(rules.limiter(ss, facts, base), rules.limiter(ss, before, base))
+                    self.assertEqual(rules.contributors(ss, facts, base, "gpu_power"), rules.contributors(ss, before, base, "gpu_power"))
+                    for c in ("gpu_power", "low_budget", "slow_mode", "budget_cut"):
+                        self.assertEqual(rules.explain(c, ss, facts, base), rules.explain(c, ss, before, base))
+                self.assertEqual(rules.precheck(idle, facts), rules.precheck(idle, before))
+        self.assertEqual([self.judged(dict(FACTS, gpu_base_w=80.0), lim, batt=80)[0]["level"] for lim in (80.0, 116.0, 117.0, 130.0)], ["warn", "warn", "info", "info"])
+        self.assertEqual([self.judged(dict(FACTS, gpu_base_w=80.0), lim, batt=80)[1] for lim in (80.0, 97.5, 98.0)], [["low_budget"], ["low_budget"], []])
 
     def test_a_battery_that_cant_be_read_for_a_moment(self):
         self.assertTrue(rules.is_laptop(run(5, batt=lambda i: 80 if i == 2 else None)))
