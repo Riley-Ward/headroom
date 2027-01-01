@@ -136,7 +136,7 @@ All three are the system's own. The download only includes what a desktop might 
 
 Programs on Linux talk to the screen through local sockets (files that lead to another program on the same PC), and Headroom does this as well. It doesn't open any other kind of connection, so nothing goes to another computer. Both of these are in `app/screens.py`:
 
-- The X server (`/tmp/.X11-unix/X*`, or the abstract socket of the same name if that one doesn't answer, with the key in `~/.Xauthority` or wherever `XAUTHORITY` says it is) is asked which window is in front, which program each window belongs to, how large the one in front is and which screen it's on, and when it shows a new frame. Headroom doesn't ask for the titles or contents of windows, nor for what you type in them. The requests are `QueryExtension`, `InternAtom`, `GetAtomName`, `GetProperty` (only `_NET_ACTIVE_WINDOW` and `_NET_CLIENT_LIST`), `GetGeometry`, `QueryTree`, and `TranslateCoordinates`, along with `QueryClientIds` (X-Resource), `SelectInput` (Present), and `GetMonitors` (RANDR), as well as `QueryVersion` of those three.
+- The X server (`/tmp/.X11-unix/X*`, or the abstract socket of the same name if that one doesn't answer, with the key for this PC in `~/.Xauthority` or wherever `XAUTHORITY` says it is) is asked which window is in front, which program each window belongs to, how large the one in front is and which screen it's on, and when it shows a new frame. Headroom doesn't ask for the titles or contents of windows, nor for what you type in them. The requests are `QueryExtension`, `InternAtom`, `GetAtomName`, `GetProperty` (only `_NET_ACTIVE_WINDOW` and `_NET_CLIENT_LIST`), `GetGeometry`, `QueryTree`, and `TranslateCoordinates`, along with `QueryClientIds` (X-Resource), `SelectInput` (Present), and `GetMonitors` (RANDR), as well as `QueryVersion` of those three.
 - The Wayland desktop (the socket that `WAYLAND_DISPLAY` names) is asked for the name, resolution, and refresh rate of each screen (`wl_output`), and for nothing else.
 
 The window itself is also drawn through the X server, as is the case with any program that uses Tk.
@@ -171,7 +171,7 @@ In this table, a `*` stands for any name or number.
 Besides these, it reads the following in your home folder:
 
 - `steamapps/libraryfolders.vdf` and `steamapps/appmanifest_*.acf` in Steam's folder (`~/.local/share/Steam`, `~/.steam/steam`, `~/.var/app/com.valvesoftware.Steam/.local/share/Steam`, or `~/snap/steam/common/.local/share/Steam`) and in the library folders that are named there, for the name of the game.
-- `kdeglobals` and `gtk-3.0/settings.ini` in `~/.config` (and `kdeglobals` in `/etc/xdg` if you haven't changed anything), for whether your desktop is dark or light.
+- `kdeglobals` and `gtk-3.0/settings.ini` in `~/.config` (and `kdeglobals` in `/etc/xdg` if you haven't changed anything), for whether your desktop is dark or light. GNOME and Cinnamon keep this in `dconf/user` instead, which is a single file with all of their settings, and Headroom only looks up that one (`color-scheme` or `gtk-theme`).
 
 The system's own libraries read a few other files by themselves, such as the fonts.
 

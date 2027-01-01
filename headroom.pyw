@@ -46,7 +46,8 @@ def data_dir(here=None):
         except OSError:
             pass
     if os.name != "nt":
-        return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "headroom")
+        chosen = os.environ.get("XDG_DATA_HOME") or ""
+        return os.path.join(chosen if os.path.isabs(chosen) else os.path.expanduser("~/.local/share"), "headroom")      # only whole paths count there
     local = os.environ.get("LOCALAPPDATA") or here
     return os.path.join(local, "Headroom", "data")
 
@@ -158,7 +159,10 @@ def on_linux():
         app = App(data, lock=lock)
         desktop.when_told_to_end(lambda: app.root.after_idle(app.quit))
         app.run()
-    except Exception:                                   # noqa: BLE001 - it goes into the log as well
+    except Exception as e:                              # noqa: BLE001 - it goes into the log as well
+        if isinstance(e, tkinter.TclError) and "display" in str(e):
+            sys.exit("Headroom needs a desktop for its window, and there is none here that it can reach (%s). "
+                     "On a Wayland desktop, it needs Xwayland, which nearly all of them start by themselves." % e)
         sys.exit(stopped(data))
 
 
@@ -181,8 +185,12 @@ def main():
         return
     if sys.platform != "win32":
         if len(sys.argv) > 1:
-            me = "./headroom" if getattr(sys, "frozen", False) else "python3 headroom.pyw"
-            sys.exit("On Linux, only the window and the hardware report work so far: %s, or the same with --probe" % me)
+            me = ("" if getattr(sys, "frozen", False) else "python3 ") + sys.argv[0]
+            said = "On Linux, only the window and the hardware report work so far:\n  %s\n  %s --probe" % (me, me)
+            if sys.argv[1] not in ("--help", "-h"):
+                sys.exit(said)
+            print(said)
+            return
         on_linux()
         return
     if len(sys.argv) > 1 and sys.argv[1] in ("--check", "--watch"):

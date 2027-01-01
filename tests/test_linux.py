@@ -1,9 +1,11 @@
 """The Linux part, tried with the made-up files of a laptop with an Intel processor and an NVIDIA card.
 The files look as the kernel's and systemd's sources and documents say. They don't prove that a real laptop has the same."""
+import base64
 import contextlib
 import fnmatch
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -20,13 +22,33 @@ RAPL, LIMIT = "/sys/class/powercap/intel-rapl:0", "/sys/class/firmware-attribute
 CARD, INSIDE = PCI + "0000:01:00.0", PCI + "0000:00:02.0"
 
 
-def stat(pid, name, ticks, flags=0x400000, started=5000, pages=1000, parent=0):
-    """A program's `stat`: 52 fields, of which the 2nd is the name, the 4th the program that started it, the 9th the flags, the 14th and 15th the time, the 22nd the start, the 24th the memory."""
+def stat(pid, name, ticks, flags=0x400000, started=5000, pages=1000, parent=0, session=0, terminal=0):
+    """A program's `stat`: 52 fields, of which the 2nd is the name, the 4th the program that started it, the 6th its session, the 7th its terminal, the 9th the flags, the 14th and 15th the time, the 22nd the start, the 24th the memory."""
     f = ["0"] * 52
     f[0], f[1], f[2], f[3], f[8], f[13], f[14], f[21], f[23] = str(pid), "(%s)" % name, "S", str(parent), str(flags), str(ticks), "0", str(started), str(pages)
+    f[5], f[6] = str(session), str(terminal)
     return " ".join(f)
 
 
+# What GNOME and Cinnamon keep their settings in
+DCONF = {k: base64.b64decode(v) for k, v in (("GNOME_DARK", (
+    "R1ZhcmlhbnQAAAAAAAAAABgAAAA4AQAAAAAAKAoAAAAAAAAAAgAAAAIAAAADAAAAAwAAAAMAAAAEAAAABAAAAAcAAAAJAAAA1LUCAP////84AQAAAQBMADwBAABAAQAA/h+efwYAAABAAQAADwB2AF"
+    "ABAABTAQAAeE5VEwQAAABTAQAADQB2AGABAACQAQAAS1CQCwAAAACQAQAABABMAJQBAACYAQAANyxwnAgAAACYAQAABgBMAKABAACkAQAAuYj92ggAAACkAQAACABMAKwBAACwAQAAOcU7TwUAAACw"
+    "AQAACgBMALwBAADIAQAAmke3lgYAAADIAQAADAB2ANgBAADmAQAAsLckMAMAAADmAQAABgBMAOwBAAD0AQAAnwmHMwYAAAD0AQAACQB2AAACAAAMAgAALwAAAAMAAABjbG9jay1zaG93LWRhdGUAAQ"
+    "BiZmF2b3JpdGUtYXBwc2ZpcmVmb3guZGVza3RvcABvcmcuZ25vbWUuTmF1dGlsdXMuZGVza3RvcAAQKwBhc29yZy8IAAAAc2hlbGwvAAACAAAAZGVza3RvcC8GAAAAaW50ZXJmYWNlLwAAAQAAAAcA"
+    "AAAJAAAAY29sb3Itc2NoZW1lAAAAAHByZWZlci1kYXJrAABzZ25vbWUvBQAAAAQAAABndGstdGhlbWUAAABZYXJ1LWRhcmsAAHM=")), ("GNOME_LIGHT", (
+    "R1ZhcmlhbnQAAAAAAAAAABgAAAAAAQAAAAAAKAgAAAAAAAAAAgAAAAUAAAAGAAAABwAAAAgAAAAIAAAACAAAABDHrcEBAAAAAAEAAAcATAAIAQAADAEAALC3JDAGAAAADAEAAAYATAAUAQAAHAEAAP"
+    "HDA0wAAAAAHAEAAAwAdgAoAQAANgEAALmI/doBAAAANgEAAAgATABAAQAARAEAADnFO08DAAAARAEAAAoATABQAQAAVAEAAJpHt5YEAAAAVAEAAAwAdgBgAQAAbwEAAEtQkAsHAAAAbwEAAAQATAB0"
+    "AQAAeAEAANS1AgD/////eAEAAAEATAB8AQAAgAEAAFB0eXhpcy8AAgAAAGdub21lLwAAAAAAAAMAAABjb2xvci1zY2hlbWVwcmVmZXItZGFyawAAc2Rlc2t0b3AvAAAEAAAAaW50ZXJmYWNlLwAABQ"
+    "AAAGNvbG9yLXNjaGVtZXByZWZlci1saWdodAAAc29yZy8AAQAAAC8AAAAGAAAA")), ("MINT_DARK", (
+    "R1ZhcmlhbnQAAAAAAAAAABgAAAA4AQAAAAAAKAoAAAAAAAAAAQAAAAEAAAACAAAAAgAAAAMAAAAGAAAABwAAAAcAAAAJAAAA1LUCAP////84AQAAAQBMADwBAABAAQAA9pf7mgcAAABAAQAACgBMAE"
+    "wBAABQAQAAdqFwngUAAABQAQAABwBMAFgBAABcAQAAV2e76QIAAABcAQAADAB2AGgBAAB2AQAAS1CQCwAAAAB2AQAABABMAHwBAACEAQAAtTxpvQgAAACEAQAABQBMAIwBAACQAQAA/EAAzQEAAACQ"
+    "AQAACQB2AKABAACzAQAANlvKTAkAAACzAQAACABMALwBAADAAQAAsp7lMAQAAADAAQAAAgBMAMQBAADIAQAALV1ZmAQAAADIAQAACQBMANQBAADYAQAALwAAAAQAAABpbnRlcmZhY2UvAAAGAAAAcG"
+    "9ydGFsLwADAAAAY29sb3Itc2NoZW1lcHJlZmVyLWRhcmsAAHNvcmcvAAAJAAAACAAAAGFwcHMvAAAAAgAAAGd0ay10aGVtZQAAAAAAAABNaW50LVktRGFyay1BcXVhAABzZGVza3RvcC8AAQAAAHgv"
+    "AAAFAAAAY2lubmFtb24vAAAABwAAAA==")), ("MINT_LIGHT", (
+    "R1ZhcmlhbnQAAAAAAAAAABgAAADIAAAAAAAAKAYAAAAAAAAAAQAAAAMAAAAFAAAABQAAAAYAAAA2W8pMAgAAAMgAAAAIAEwA0AAAANQAAABLUJALBAAAANQAAAAEAEwA2AAAANwAAAAtXVmYAQAAAN"
+    "wAAAAJAEwA6AAAAOwAAAD8QADNBQAAAOwAAAAJAHYA+AAAAAYBAADUtQIA/////wYBAAABAEwACAEAAAwBAAD2l/uaAAAAAAwBAAAKAEwAGAEAABwBAABkZXNrdG9wLwUAAABvcmcvAgAAAGNpbm5h"
+    "bW9uLwAAAAAAAABndGstdGhlbWUAAABNaW50LVktQXF1YQAAcy8AAQAAAGludGVyZmFjZS8AAAMAAAA=")))}
 LEGION = {
     "/etc/os-release": 'NAME="CachyOS Linux"\nPRETTY_NAME="CachyOS"\nID=cachyos',
     "/sys/class/dmi/id/sys_vendor": "LENOVO", "/sys/class/dmi/id/product_name": "83XX", "/sys/class/dmi/id/product_version": "Legion 5 15XXX10",
@@ -144,6 +166,13 @@ class Readings(unittest.TestCase):
         self.assertEqual(p[700].threads, {700: 600 * linux.TICK, 701: 400 * linux.TICK})
         self.assertEqual(p[0].cpu100ns, 8100 * linux.TICK)          # what ran nothing, for PCs with more than 64 threads
 
+    def test_odd_files_of_programs(self):
+        """None of this may end the reading, or show as something else than it is."""
+        with on_linux({"/proc/700/stat": stat(700, "two\nlines \x1b[31m", 1000, pages=50000), "/proc/700/statm": "90000 20000 50000 1 0 1 0",
+                       "/proc/700/task/701/stat": stat(701, "render", "none"), "/proc/700/task/x/stat": stat(702, "x", 5)}):
+            p = linux.processes(700)[700]
+        self.assertEqual((p.name, p.private, list(p.threads)), ("two lines [31m", 0, [700]))
+
     def test_a_program_that_ends_while_it_is_read(self):
         with on_linux({"/proc/700/stat": None, "/proc/1/stat": "1 (sys"}):
             self.assertEqual(sorted(linux.processes(700)), [0, 2])
@@ -207,6 +236,27 @@ class Readings(unittest.TestCase):
             made.files[RAPL + "/energy_uj"] = "100"             # it has started again from the beginning
             self.assertNotIn("energy", c.read())
 
+    def test_two_power_meters(self):
+        """A server has one for each processor. If one can't be read for a moment, the other one's numbers aren't its own."""
+        two = RAPL[:-1] + "1"
+        with on_linux({RAPL + "/energy_uj": "5000000", two + "/name": "package-1", two + "/energy_uj": "100000000"}) as made:
+            c, watts = linux.Counters(), []
+            for first, second in ((15, 105), (None, 110), (35, 115), (45, 120)):
+                made.clock[0] += 1
+                made.files.update({RAPL + "/energy_uj": first and str(first * 10 ** 6), two + "/energy_uj": str(second * 10 ** 6)})
+                watts.append(sampler.Sampler._cpu(c.read())["cpu_w"])
+        self.assertEqual(watts, [15, None, None, 15])
+
+    def test_a_heat_sensor_that_can_not_be_read(self):
+        """AMD's processors can have two. The first one is the better one, but only if it says something."""
+        at = "/sys/class/hwmon/hwmon5/"
+        amd = {at + "name": "k10temp", at + "temp1_label": "Tctl", at + "temp1_input": "71000", at + "temp2_label": "Tdie", at + "temp2_input": "61000"}
+        for more, want in (({}, 61), ({at + "temp2_input": None}, 71)):
+            with on_linux({**amd, **more}) as made:
+                c = linux.Counters()
+                made.clock[0] += 1
+                self.assertEqual(sampler.Sampler._cpu(c.read())["cpu_c"], want)
+
     def test_drives_and_memory(self):
         with on_linux() as made:
             c = linux.Counters()
@@ -229,7 +279,7 @@ class Readings(unittest.TestCase):
         with on_linux({**off, "/sys/class/power_supply/ucsi/type": "USB", "/sys/class/power_supply/ucsi/online": "1"}):
             self.assertTrue(linux.power()["ac"])                # charged by USB-C, which may still not be enough
         with mock.patch.object(linux, "files", Made({})):       # a desktop PC
-            self.assertEqual(linux.power(), {"ac": True, "batt": None, "saver": False, "batt_w": 0.0})
+            self.assertEqual(linux.power(), {"ac": True, "batt": None, "saver": False, "batt_w": None})    # no battery isn't one at 0 W
 
     def test_a_usb_port_is_no_charger_that_is_missing(self):
         """Many PCs list their USB-C ports among the chargers, with 0 as long as nothing comes in through them."""
@@ -238,7 +288,7 @@ class Readings(unittest.TestCase):
             self.assertTrue(linux.power()["ac"])
         mouse = {p: v for p, v in LEGION.items() if "hidpp_battery" in p}
         with mock.patch.object(linux, "files", Made({**port, **mouse})):
-            self.assertEqual(linux.power(), {"ac": True, "batt": None, "saver": False, "batt_w": 0.0})
+            self.assertEqual(linux.power(), {"ac": True, "batt": None, "saver": False, "batt_w": None})
         off = {**port, "/sys/class/power_supply/ACAD/online": "0"}
         with on_linux({**off, "/sys/class/power_supply/BAT0/status": "Discharging"}):
             self.assertFalse(linux.power()["ac"])
@@ -273,6 +323,7 @@ class Readings(unittest.TestCase):
                            ("NUM_DEVICES=1\nD0_SIZE=17179869184\nD0_TYPE=LPDDR5\nD0_FORM_FACTOR=<OUT OF SPEC>", ([None], 1)),       # LPCAMM2 can be taken out
                            ("NUM_DEVICES=2\nD0_SIZE=17179869184\nD0_TYPE=DDR5\nD0_FORM_FACTOR=SODIMM\nD1_FORM_FACTOR=SODIMM", ([False], None)),        # the size of one is unknown
                            ("NUM_DEVICES=3\nD0_SIZE=17179869184\nD0_TYPE=DDR5\nD0_FORM_FACTOR=SODIMM", ([False], None)),
+                           ("NUM_DEVICES=2\nD0_SIZE=17179869184\nD0_TYPE=DDR5\nD0_FORM_FACTOR=SODIMM\nD1_SIZE=0\nD1_FORM_FACTOR=SODIMM", ([False], None)),       # no stick of 0 GB
                            ("NUM_DEVICES=2\nD0_SIZE=1073741824\nD0_TYPE=Unknown\nD1_SIZE=16106127360\nD1_TYPE=Unknown", ([None, None], 2)),     # GitHub's virtual machines
                            ("", ([], None))):
             said = re.sub(r"^D(\d)", r"E:MEMORY_DEVICE_\1", said, flags=re.M).replace("NUM_DEVICES", "E:MEMORY_ARRAY_NUM_DEVICES")
@@ -384,13 +435,23 @@ class Steam(unittest.TestCase):
         other = steam_game(5, "X", PROTON + [(9200, "Game.exe", 9000, 3000), (9300, "Movie.exe", 9200, 4000)])
         self.assertEqual(self.finds(other, 60, f)[0][0], 9200)  # not much larger: it stays
 
+    def test_a_large_launcher(self):
+        """The game doesn't have to be twice as large once it's the one in front."""
+        both = steam_game(5, "X", PROTON + [(9100, "start_protected", 9005, 400), (9200, "Game.exe", 9100, 700)])
+        f = steam.Finder()
+        self.assertEqual(self.follow(f, steam_game(5, "X", PROTON + [(9100, "start_protected", 9005, 400)]), 1, 0), [9100])
+        self.assertEqual(self.follow(f, both, 30, 1), [9100] * 30)              # nobody tells what's in front
+        self.assertEqual(self.follow(f, both, 30, 31, front=9100), [9100] * 30)
+        self.assertEqual(self.follow(f, both, 20, 61, front=9200), [9100] * 8 + [9200] * 12)
+        self.assertEqual(self.follow(f, both, 20, 81, front=9100), [9200] * 20)
+
     def test_what_runs_beside_a_game(self):
         """Also when the kernel has cut the name off after 15 letters."""
         for name in ("UnityCrashHandler64.exe", "UnityCrashHandler32.exe", "CrashReportClient.exe", "crashpad_handler", "SocialClubHelper.exe", "RockstarErrorHandler.exe",
                      "RockstarService.exe", "EpicGamesLauncher.exe", "EpicWebHelper.exe", "UbisoftGameLauncher.exe", "UplayWebCore.exe", "upc.exe", "EADesktop.exe",
                      "EABackgroundService.exe", "QtWebEngineProcess.exe", "UnrealCEFSubProcess.exe", "CefSharp.BrowserSubprocess.exe", "EasyAntiCheat_EOS.exe", "BEService.exe",
                      "vc_redist.x64.exe", "DXSETUP.exe", "dotNetFx40_Full_x86_x64.exe", "REDprelauncher.exe", "GameOverlayUI.exe", "Paradox Launcher.exe",
-                     "steam-launch-wrapper", "steam-runtime-launcher-interface-0", "pressure-vessel-adverb", "wine64-preloader", "iscriptevaluator.exe", "gamescope-wl"):
+                     "steam-launch-wrapper", "steam-runtime-launcher-interface-0", "pressure-vessel-adverb", "wine64-preloader", "iscriptevaluator.exe", "gamescope-wl", "winemenubuilder.exe"):
             with self.subTest(name):
                 self.assertTrue(steam.beside(name[:15]))
                 self.assertIsNone(self.finds(steam_game(5, "X", PROTON + [(9100, name[:15], 9005, 300)]), 40)[0])
@@ -431,6 +492,7 @@ class Steam(unittest.TestCase):
         files[at + "libraryfolders.vdf"] = '"libraryfolders"\n{\n"0"\n{\n"path"\t\t"%s/.local/share/Steam"\n}\n"1"\n{\n"path"\t\t"/mnt/My Games"\n"apps"\n{\n"5"\t"1"\n}\n}\n}' % home
         files["/mnt/My Games/steamapps/appmanifest_5.acf"] = '"AppState"\n{\n"name"\t\t"The \\"Best\\" Game\u00ae: Part 2 \u2122"\n}'
         self.assertEqual(self.finds(files)[0][1], 'The "Best" Game: Part 2')
+        self.assertEqual(self.finds(steam_game(5, "Two\n lines \x1b[31mred", game))[0][1], "Two lines [31mred")
         for root in (".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"):
             files = {**steam_game(5, "X", game), at + "appmanifest_5.acf": None, "%s/%s/steamapps/appmanifest_5.acf" % (home, root): '"name"\t"Here"'}
             self.assertEqual(self.finds(files)[0][1], "Here")
@@ -466,6 +528,24 @@ class Steam(unittest.TestCase):
         self.assertFalse(f.running())
         self.assertEqual(self.follow(f, self.runs((800, "lutris", 1, 200)), 1, 3), [None])
         self.assertEqual((f.family, f.name, f.number), (set(), "", None))
+
+    def test_a_game_started_in_a_terminal(self):
+        """What else was started in the same terminal is no part of it."""
+        files = self.runs((800, "konsole", 1, 200), (811, "bash", 800, 5), (815, "start.sh", 811, 2), (820, "game", 815, 3000), (830, "browser", 811, 900), (840, "headroom", 811, 90))
+        files["/proc/811/stat"] = stat(811, "bash", 0, parent=800, session=811, terminal=34816)
+        for pid, name in ((815, "sh"), (830, "browser"), (840, "headroom")):
+            files["/proc/%d/stat" % pid] = stat(pid, name, 0, parent=811, pages=9, session=811, terminal=34816)
+        f = steam.Finder((), ("game",))
+        self.assertEqual(self.follow(f, files, 1, 0), [820])
+        self.assertEqual(f.family, {815, 820})                                  # the script that starts it is, and the shell that the user types into isn't
+
+    def test_a_script_apart_from_any_terminal(self):
+        """A desktop starts programs in sessions of their own as well, but nobody types into those."""
+        files = self.runs((815, "start.sh", 1, 2), (820, "game", 815, 3000))
+        files["/proc/815/stat"] = stat(815, "sh", 0, parent=1, pages=9, session=815)
+        f = steam.Finder((), ("game",))
+        self.assertEqual(self.follow(f, files, 1, 0), [820])
+        self.assertEqual(f.family, {815, 820})
 
     def test_a_small_game_that_was_just_chosen(self):
         files = self.runs((820, "celeste", 1, 30))
@@ -909,6 +989,34 @@ class Desktop(unittest.TestCase):
             with self.subTest(files), mock.patch.object(linux, "files", Made(files)), mock.patch.dict(os.environ, env):
                 self.assertIs(desktop.dark(), want)
 
+    def test_dark_or_light_in_gnome_and_cinnamon(self):
+        """They keep it in a file of their own kind. These were made by `dconf compile` 0.40, the program that belongs to it."""
+        at = "/c/dconf/user"
+        for desk, name, want in (("ubuntu:GNOME", "GNOME_DARK", True), ("GNOME", "GNOME_LIGHT", False), ("X-Cinnamon", "MINT_DARK", True), ("X-Cinnamon", "MINT_LIGHT", False),
+                                 ("GNOME", "MINT_DARK", False), ("KDE", "GNOME_DARK", False), ("", "GNOME_DARK", False)):
+            with self.subTest(desk, file=name), mock.patch.object(linux, "files", Made({at: DCONF[name]})), \
+                    mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/c", "XDG_CONFIG_DIRS": "/x", "XDG_CURRENT_DESKTOP": desk}):
+                self.assertIs(desktop.dark(), want)
+        both = {at: DCONF["GNOME_LIGHT"], "/c/kdeglobals": "[General]\nColorScheme=BreezeDark", "/c/gtk-3.0/settings.ini": "gtk-application-prefer-dark-theme=1"}
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/c", "XDG_CURRENT_DESKTOP": "GNOME"}):
+            for files, want in ((both, False), ({**both, at: b""}, True)):      # the desktop's own word counts first, and what KDE left behind only if it says nothing
+                with mock.patch.object(linux, "files", Made(files)):
+                    self.assertIs(desktop.dark(), want)
+
+    def test_a_damaged_settings_file(self):
+        raw, some = DCONF["GNOME_DARK"], random.Random(3)
+        self.assertEqual(desktop.setting(raw, "/org/gnome/desktop/interface/color-scheme"), "prefer-dark")
+        self.assertIsNone(desktop.setting(raw, "/org/gnome/desktop/interface/clock-show-date"))             # not a text
+        self.assertIsNone(desktop.setting(raw, "/org/gnome/desktop/interface/color"))
+        for n in range(len(raw)):
+            desktop.setting(raw[:n], "/org/gnome/desktop/interface/color-scheme")
+        for _ in range(3000):
+            odd = bytearray(raw)
+            for _ in range(some.randint(1, 8)):
+                odd[some.randrange(len(odd))] = some.choice((0, 1, 127, 255, some.randrange(256)))
+            said = desktop.setting(bytes(odd), "/org/gnome/desktop/interface/color-scheme")
+            self.assertTrue(said is None or isinstance(said, str))
+
     def test_the_icon(self):
         found = desktop.icons(os.path.join(HERE, "headroom.ico"))
         self.assertEqual(len(found), 7)
@@ -979,6 +1087,8 @@ class Desktop(unittest.TestCase):
             a.file.close()                              # as when it ends, however it ends
             c = desktop.OnlyOne(d)
             self.assertTrue(c.first())
+            with mock.patch.object(desktop.os, "utime", side_effect=FileNotFoundError):        # it's being cleaned away right now
+                self.assertFalse(desktop.OnlyOne(d).first())
             c.file.close()
             self.assertTrue(desktop.OnlyOne(d + "/none").first())                   # no such folder: better two windows than none
 
@@ -1050,6 +1160,9 @@ class SecurityPage(unittest.TestCase):
         with open(os.path.join(HERE, "headroom.pyw"), encoding="utf-8") as f:
             self.assertIn('"XDG_DATA_HOME"', f.read())
         self.assertIn("`XDG_DATA_HOME`", self.page)
+        for name in ("kdeglobals", "dconf/user", "gtk-3.0/settings.ini"):
+            self.assertIn('/%s"' % name, self.code)
+            self.assertIn("`%s`" % name, self.page)
 
     def test_what_is_asked_of_the_x_server(self):
         names = {14: "GetGeometry", 15: "QueryTree", 16: "InternAtom", 17: "GetAtomName", 20: "GetProperty", 40: "TranslateCoordinates", 98: "QueryExtension",
@@ -1093,6 +1206,38 @@ class Portable(unittest.TestCase):
             r = self.run_it("os.geteuid = lambda: 0\n" + go % more)
             self.assertIn("needs no root rights", r.stderr)
             self.assertEqual((r.returncode, r.stdout), (1, ""))
+
+    def test_how_it_is_started(self):
+        """The command that it names is the one that was typed, wherever the download lies."""
+        at = os.path.join(HERE, "headroom.pyw")         # not by runpy, which puts a name of its own in place of the command
+        go = "sys.argv = [%%r, %%r]\nsys.frozen = %%r\nexec(compile(open(%r, encoding='utf-8').read(), %r, 'exec'), {'__name__': '__main__', '__file__': %r})" % (at, at, at)
+        for argv0, frozen, want in (("./Headroom/headroom", True, "./Headroom/headroom"), ("headroom.pyw", False, "python3 headroom.pyw"), ("/opt/Headroom/headroom", True, "/opt/Headroom/headroom")):
+            for flag, code in (("--check", 1), ("--help", 0), ("-h", 0)):
+                with self.subTest(argv0, flag=flag):
+                    r = self.run_it(go % (argv0, flag, frozen))
+                    self.assertEqual(r.returncode, code, r.stderr)
+                    said = r.stdout if code == 0 else r.stderr
+                    self.assertIn(want + " --probe", said)
+                    self.assertIn("only the window and the hardware report work so far", said)
+
+    @unittest.skipIf(os.name == "nt", "the folder is another one on Windows")
+    def test_where_the_reports_are_kept(self):
+        """The rules for XDG_DATA_HOME say that one that isn't a whole path doesn't count."""
+        go = "print(runpy.run_path(%r, run_name='headroom')['data_dir']('/tmp/Headroom'))" % os.path.join(HERE, "headroom.pyw")
+        for chosen, want in (("/srv/mine", "/srv/mine/headroom"), ("mine", "/home/x/.local/share/headroom"), ("", "/home/x/.local/share/headroom")):
+            r = self.run_it("os.environ.update(HOME='/home/x', XDG_DATA_HOME=%r)\n" % chosen + go)
+            self.assertEqual((r.stdout.strip(), r.stderr), (want, ""))
+
+    def test_without_a_desktop(self):
+        """As in a text console or over SSH. Nothing is broken then, so there's nothing to report."""
+        go = ("sys.argv = ['headroom.pyw']\nimport tkinter, types\nfrom app import desktop\ndesktop.OnlyOne.first = lambda self: True\n"
+              "def App(*a, **k):\n    raise tkinter.TclError(%r)\n"
+              "sys.modules['app.ui'] = types.SimpleNamespace(App=App)\nrunpy.run_path(%r, run_name='__main__')")
+        for why in ("no display name and no $DISPLAY environment variable", "couldn't connect to display \":7\""):
+            r = self.run_it(go % (why, os.path.join(HERE, "headroom.pyw")))
+            self.assertEqual((r.returncode, r.stdout), (1, ""))
+            self.assertIn("Headroom needs a desktop for its window", r.stderr)
+            self.assertNotIn("has stopped", r.stderr)
 
     def test_without_tk(self):
         """Many Linux systems leave it out of Python. That must be said, not end in a list of errors."""

@@ -287,11 +287,25 @@ class Counting(unittest.TestCase):
             a = self.second((INNER, 60))
         del self.desk.windows[INNER]
         self.desk.windows[0x400009] = (GAME, (0, 0, 2560, 1600), 9100)
-        self.assertEqual(self.second((INNER, 25)), a + 25)
+        self.assertIsNone(self.second((INNER, 25)))     # nor is the last second of the old one: no game fell to 25 fps there
+        self.assertGreater(a, 0)
         self.f.foreground()
         self.assertIsNone(self.second((0x400009, 40)))
         b = self.second((0x400009, 60))
         self.assertEqual(self.second((0x400009, 60)) - b, 60)
+
+    def test_a_new_window_in_front(self):
+        """The same when the game makes its outer window anew."""
+        for _ in range(4):
+            self.assertIsNot(self.second((INNER, 60)), 0)
+        new = 0x400010
+        del self.desk.windows[INNER], self.desk.windows[GAME]
+        self.desk.windows[new] = (ROOT, (0, 0, 2560, 1600), 9100)
+        self.desk.front = new
+        self.assertIsNone(self.second((INNER, 12), window=new))
+        self.assertIsNone(self.second((new, 40), window=new))
+        b = self.second((new, 60), window=new)
+        self.assertEqual(self.second((new, 60), window=new) - b, 60)
 
     def test_another_window(self):
         for _ in range(4):
@@ -357,6 +371,13 @@ class Counting(unittest.TestCase):
         self.assertEqual(self.f.foreground(), (None, 0))
         self.assertIsNone(self.f.x)
 
+    def test_an_answer_that_is_far_too_long(self):
+        """It isn't waited for, and no memory is set aside for it."""
+        x = screens.X.__new__(screens.X)
+        x.s, x.buf = mock.Mock(recv=mock.Mock(side_effect=AssertionError("it goes on reading"))), bytearray(struct.pack("<BBHI", 1, 0, 1, 1 << 20) + b"\0" * 24)
+        with self.assertRaises(OSError):
+            x._next()
+
     def test_the_report_asks_nothing(self):
         """The window's own thread makes the report, while the sampler's uses the connection."""
         self.assertEqual((self.f.about(), self.desk.connections), ("doesn't answer", 0))
@@ -368,10 +389,14 @@ class Counting(unittest.TestCase):
         self.assertEqual(self.f.about(), "doesn't answer")
 
     def test_the_proof(self):
-        entry = lambda number, secret: b"".join([struct.pack(">H", 256)] + [struct.pack(">H", len(p)) + p for p in (b"pc", number, b"MIT-MAGIC-COOKIE-1", secret)])
-        self.assertEqual(screens.cookies(entry(b"0", b"a" * 16) + entry(b"1", b"b" * 16), b"1"), [(b"MIT-MAGIC-COOKIE-1", b"b" * 16)])
-        self.assertEqual(screens.cookies(entry(b"1", b"b" * 16)[:-3], b"7"), [])
-        with mock.patch("builtins.open", mock.mock_open(read_data=entry(b"0", b"s" * 16))):
+        entry = lambda number, secret, kind=256, of=b"pc": b"".join([struct.pack(">H", kind)] + [struct.pack(">H", len(p)) + p for p in (of, number, b"MIT-MAGIC-COOKIE-1", secret)])
+        known = lambda raw, number: [x[1][:1] for x in screens.cookies(raw, number, b"pc")]
+        self.assertEqual(screens.cookies(entry(b"0", b"a" * 16) + entry(b"1", b"b" * 16), b"1", b"pc"), [(b"MIT-MAGIC-COOKIE-1", b"b" * 16)])
+        self.assertEqual(known(entry(b"1", b"b" * 16)[:-3], b"7"), [])
+        others = entry(b"0", b"x" * 16, 0, b"\xc0\xa8\1\2") + entry(b"0", b"y" * 16, 6, b"\0" * 16) + entry(b"0", b"z" * 16, 256, b"laptop")
+        self.assertEqual(known(others + entry(b"0", b"a" * 16), b"0"), [b"a"])              # the keys of other computers are nobody else's business
+        self.assertEqual(known(others + entry(b"", b"w" * 16, 65535, b""), b"0"), [b"w"])    # one that is meant for every computer
+        with mock.patch("builtins.open", mock.mock_open(read_data=entry(b"0", b"s" * 16))), mock.patch.object(screens.socket, "gethostname", return_value="pc", create=True):
             self.f.foreground()
         self.assertEqual(self.desk.secret, b"s" * 16)
 

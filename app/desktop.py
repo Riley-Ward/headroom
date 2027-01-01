@@ -1,9 +1,11 @@
 """What the window needs from a Linux desktop. On Windows, ui.py asks Windows itself and ink.py draws the lines."""
+import contextlib
 import ctypes as C
 import errno
 import os
 import re
 import signal
+import struct
 import subprocess
 import sys
 import threading
@@ -43,9 +45,40 @@ def _dpi(said):
     return float(dpi[1]) if dpi and 48 <= float(dpi[1]) <= 960 else None
 
 
+def setting(raw, path):
+    """A text from the file in which GNOME and Cinnamon keep their settings, or None. It's a table of names and values, and every name hangs
+    from the one before it: color-scheme from interface/, and that from desktop/. glib's gvdb-format.h has the whole description."""
+    try:
+        if raw[:8] != b"GVariant":
+            return None
+        start, end = struct.unpack_from("<II", raw, 16)
+        filters, buckets = struct.unpack_from("<II", raw, start)
+        rows = raw[start + 8 + 4 * (filters & 0x07FFFFFF) + 4 * buckets:end]
+        rows = list(struct.iter_unpack("<4xIIHcxII", rows[:len(rows) // 24 * 24]))
+        for above, at, long, kind, first, last in rows:
+            name = raw[at:at + long].decode()
+            if kind != b"v" or not name or not path.endswith(name):
+                continue
+            for _ in range(20):                         # no name has more parts, and a damaged file could lead in a circle
+                if above >= len(rows) or len(name) > len(path):
+                    break
+                above, at, long = rows[above][:3]
+                name = raw[at:at + long].decode() + name
+            said, _, sort = raw[first:last].rpartition(b"\0")
+            if name == path and sort == b"s":
+                return said.rstrip(b"\0").decode()
+    except (struct.error, ValueError):
+        pass
+    return None
+
+
 def dark():
-    """Whether the desktop's colours are dark ones: KDE's own, or else what it or another desktop tells GTK programs. Light if nobody says."""
-    own = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    """Whether the desktop's colours are dark ones: GNOME's, Cinnamon's or KDE's own, or else what another desktop tells GTK programs. Light if nobody says."""
+    own, now = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), (os.environ.get("XDG_CURRENT_DESKTOP") or "").lower()
+    for desk, path in (("gnome", "/org/gnome/desktop/interface/color-scheme"), ("cinnamon", "/org/cinnamon/desktop/interface/gtk-theme")):
+        said = setting(linux.files.raw(own + "/dconf/user", 1 << 22), path) if desk in now else None
+        if said:
+            return "dark" in said.lower()
     for folder in [own] + (os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(":"):
         said = linux.files.read(folder + "/kdeglobals", 1 << 17) or ""
         back = re.search(r"^\[Colors:Window\]\n(?:(?!\[).*\n)*?BackgroundNormal=(\d+),(\d+),(\d+)", said + "\n", re.M)
@@ -109,7 +142,8 @@ class OnlyOne:
             fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             self.file.close()
-            os.utime(self.path)
+            with contextlib.suppress(OSError):          # the file may be gone by now, but the first window isn't
+                os.utime(self.path)
             return False
         except OSError:
             return True                                 # two windows are better than none
