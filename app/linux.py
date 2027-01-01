@@ -518,13 +518,19 @@ def settings():
     dev, card = display()
     return {"display": dev, "display_card": card, "refresh": refresh(dev), "power_mode": power_mode(), "linux": _which(),
             "desktop": _tidy(os.environ.get("XDG_CURRENT_DESKTOP"), 40), "mode_key": "Fn+Q" if re.search(r"LENOVO.*\b(Legion|LOQ)\b", model(), re.I) else "",
-            "dynamic_boost": dynamic_boost(),
+            "dynamic_boost": dynamic_boost(), "boost_service": boost_service(),
             "memory_integrity": False, "background_recording": False, "cpu_name": cpu_name(), "cores": os.cpu_count() or 1}
 
 
 def dynamic_boost():
     """Is NVIDIA's service running that gives a laptop's card more power while the processor needs less?"""
     return any(p.name == "nvidia-powerd" for p in processes().values())
+
+
+def boost_service():
+    """Could that service be started? Some systems bring the program along, but leave its service file among the documentation, such as Ubuntu 24.04.
+    One that someone has switched off for good (masked) is empty."""
+    return any(files.read(p) for p in ("/usr/lib/systemd/system/nvidia-powerd.service", "/etc/systemd/system/nvidia-powerd.service"))
 
 
 def details():
@@ -547,7 +553,7 @@ def details():
     return {k: v for k, v in (
         ("Desktop", _tidy(", ".join(filter(None, map(os.environ.get, ("XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE")))))),
         ("NVIDIA driver", said("/sys/module/nvidia/version")),
-        ("NVIDIA's Dynamic Boost service", files.there("/sys/module/nvidia") and ("running" if dynamic_boost() else "not running")),
+        ("NVIDIA's Dynamic Boost service", files.there("/sys/module/nvidia") and ("running" if dynamic_boost() else "not running" if boost_service() else "not set up")),
         ("Cards", ", ".join(cards)),
         ("Clock driver", said(first + "scaling_driver", first + "scaling_governor", first + "energy_performance_preference")),
         ("Power modes", said("/sys/firmware/acpi/platform_profile_choices")),

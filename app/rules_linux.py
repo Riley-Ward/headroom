@@ -73,8 +73,9 @@ def more_watts(ss, facts, lim):
     how, service = faster(facts), facts.get("gpu_vendor") == 0x10DE and facts.get("dynamic_boost") is False and vals(ss, "batt")
     said = how and how[0].upper() + how[1:] + ", with the original charger."
     if service:                                         # Windows' driver does this by itself
-        return said + " " * bool(said) + ("NVIDIA's Dynamic Boost can raise the limit%s (RTX 30 and newer), but its service isn't running. "
-                                          "To start it for good: sudo systemctl enable --now nvidia-powerd" % (" too" if said else ""))
+        return said + " " * bool(said) + "NVIDIA's Dynamic Boost can raise the limit%s (RTX 30 and newer), but its service isn't " % (" too" if said else "") + (
+            "set up on this system. NVIDIA's driver manual explains how, under \"Dynamic Boost on Linux\"." if facts.get("boost_service") is False else
+            "running. To start it for good: sudo systemctl enable --now nvidia-powerd")
     return said + _one_game(ss, facts) if said else (
         "The laptop is already in its fastest usual power mode (%s), so the laptop itself is holding the card at %.0f W. "
         "Heat, a busy processor or a weak charger can cause this." % (facts["power_mode"], lim))

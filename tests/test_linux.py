@@ -66,7 +66,7 @@ LEGION = {
     PCI + "0000:01:00.1/class": "0x040300", PCI + "0000:01:00.1/vendor": "0x10de", PCI + "0000:01:00.1/device": "0x22eb",
     "/run/udev/data/+pci:0000:01:00.0": "E:ID_PCI_CLASS_FROM_DATABASE=Display controller\nE:ID_MODEL_FROM_DATABASE=GB205M [GeForce RTX 5070 Max-Q / Mobile]",
     "/run/udev/data/+pci:0000:00:02.0": "E:ID_MODEL_FROM_DATABASE=Raptor Lake-S UHD Graphics",
-    "/sys/module/nvidia/version": "620.85.02",
+    "/sys/module/nvidia/version": "620.85.02", "/usr/lib/systemd/system/nvidia-powerd.service": "[Unit]",
     DRM + "card1/device/uevent": "DRIVER=i915\nPCI_SLOT_NAME=0000:00:02.0", DRM + "card2/device/uevent": "DRIVER=nvidia\nPCI_SLOT_NAME=0000:01:00.0",
     DRM + "card1-eDP-1/status": "connected", DRM + "card1-eDP-1/enabled": "enabled", DRM + "card2-HDMI-A-1/status": "disconnected",
     "/proc/1/stat": stat(1, "systemd", 100), "/proc/2/stat": stat(2, "kworker/0:1", 50, flags=0x208040),
@@ -630,8 +630,20 @@ class Advice(unittest.TestCase):
             self.assertEqual(linux.details()["NVIDIA's Dynamic Boost service"], "running")
             del made["/proc/900/stat"]
             self.assertEqual(linux.details()["NVIDIA's Dynamic Boost service"], "not running")
+            self.assertIs(linux.settings()["boost_service"], True)
             del made["/sys/module/nvidia"], made["/sys/module/nvidia/version"]
             self.assertNotIn("NVIDIA's Dynamic Boost service", linux.details())
+        gone = {"/sys/module/nvidia": "", "/usr/lib/systemd/system/nvidia-powerd.service": None}          # as on Ubuntu 24.04, which leaves it among the documentation
+        with on_linux(gone):
+            self.assertEqual(linux.details()["NVIDIA's Dynamic Boost service"], "not set up")
+            self.assertIs(linux.settings()["boost_service"], False)
+        with on_linux({**gone, "/etc/systemd/system/nvidia-powerd.service": "[Unit]"}):         # someone has copied it
+            self.assertEqual(linux.details()["NVIDIA's Dynamic Boost service"], "not running")
+            self.assertIs(linux.settings()["boost_service"], True)
+        with on_linux({**gone, "/etc/systemd/system/nvidia-powerd.service": ""}):               # and this is a switched off one
+            self.assertIs(linux.settings()["boost_service"], False)
+        with on_linux({**gone, "/proc/900/stat": stat(900, "nvidia-powerd", 5)}):
+            self.assertEqual(linux.details()["NVIDIA's Dynamic Boost service"], "running")
 
     def test_it_reaches_the_rules(self):
         """From this PC's files to the sentence."""
@@ -1006,14 +1018,14 @@ class SecurityPage(unittest.TestCase):
             linux.refresh("card1-eDP-1")
             linux.FrameCounter().window_monitor(1)
             steam.app_id(700)
-        asked = {p for p in made.asked if p.startswith(("/proc", "/sys", "/run", "/etc"))}
+        asked = {p for p in made.asked if p.startswith(("/proc", "/sys", "/run", "/etc", "/usr"))}
         self.assertGreater(len(asked), 60)
         self.assertEqual({p for p in asked if not self.listed(p)}, set())
         for p in ("/proc/700/mem", "/proc/700/environ", "/sys/class/dmi/id/product_serial"):
             self.assertFalse(self.listed(p))
 
     def test_every_folder_in_the_code(self):
-        said = set(re.findall(r'"(/(?:proc|sys|run|etc)/[^"%*]*)', self.code))
+        said = set(re.findall(r'"(/(?:proc|sys|run|etc|usr)/[^"%*]*)', self.code))
         self.assertGreater(len(said), 20)
         for path in said:
             with self.subTest(path):

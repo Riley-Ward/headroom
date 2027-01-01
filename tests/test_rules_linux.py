@@ -8,7 +8,7 @@ from unittest import mock
 from app import rules, rules_linux
 from tests.fake import FACTS, app, run
 
-LINUX = dict({k: v for k, v in FACTS.items() if k != "windows"}, linux="CachyOS, kernel 7.4.1-2-cachyos", desktop="KDE", power_mode="Balanced", mode_key="Fn+Q", dynamic_boost=True,
+LINUX = dict({k: v for k, v in FACTS.items() if k != "windows"}, linux="CachyOS, kernel 7.4.1-2-cachyos", desktop="KDE", power_mode="Balanced", mode_key="Fn+Q", dynamic_boost=True, boost_service=True,
              gpu_vendor=0x10DE, gpu_source="nvml", ghelper=None, background_recording=False, memory_integrity=False)
 # These come from G-Helper's settings alone, which don't exist on Linux
 NOT_THERE = {"gpu_off", "slow_mode", "cpu_power", "gpu_clock"}
@@ -131,6 +131,11 @@ class Wording(unittest.TestCase):
         self.assertNotIn("nvidia-powerd", says())
         self.assertRegex(says(dynamic_boost=False), "^The card can get up to 130 W. Choose Performance .*NVIDIA's Dynamic Boost can raise the limit too .*sudo systemctl enable --now nvidia-powerd$")
         self.assertEqual(says(dynamic_boost=False, power_mode="Performance").count("Performance"), 0)       # it's on already
+        for mode in ("Balanced", "Performance"):        # Ubuntu 24.04 has the program, but no service that the command could start
+            missing = says(dynamic_boost=False, boost_service=False, power_mode=mode)
+            self.assertNotIn("systemctl", missing)
+            self.assertIn("NVIDIA's Dynamic Boost can raise the limit", missing)
+            self.assertRegex(missing, r"its service isn't set up on this system\. NVIDIA's driver manual explains how, under \"Dynamic Boost on Linux\"\.$")
         self.assertIn("already in its fastest usual power mode (Performance), so the laptop itself is holding the card at 80 W", says(power_mode="Performance"))
         self.assertNotIn("nvidia-powerd", says(dynamic_boost=False, gpu_vendor=0x1002))
         self.assertNotIn("nvidia-powerd", says(played(held={"power": 1.0}, gpu_w=79.0, gpu_lim=80.0, batt=None), dynamic_boost=False))      # only laptops have it

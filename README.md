@@ -51,9 +51,9 @@ cd headroom
 python headroom.pyw
 ```
 
-If you don't have Git, you can click **Code** and then **Download ZIP** at the top of this page, unzip it, and double-click `headroom.pyw`.
+If you don't have Git, you can click **Code** and then **Download ZIP** at the top of this page, unzip it, and double-click `headroom.pyw` (on Linux, you'd open a terminal in the unzipped folder and run the command below instead).
 
-On Linux, the last command is `python3 headroom.pyw`, and Python 3.12 or newer will do. Many distributions keep the part of Python that opens windows in a package of its own, which is `tk` on Arch and CachyOS, `python3-tk` on Ubuntu and Debian, and `python3-tkinter` on Fedora.
+On Linux, the command for starting it is `python3 headroom.pyw`, and Python 3.12 or newer will do. Many distributions keep the part of Python that opens windows in a package of its own, which is `tk` on Arch and CachyOS, `python3-tk` on Ubuntu and Debian, and `python3-tkinter` on Fedora.
 
 ## Using it
 

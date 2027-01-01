@@ -163,6 +163,8 @@ In this table, a `*` stands for any name or number.
 | `/sys/firmware/acpi/` | `platform_profile`, `platform_profile_choices` | The laptop's power mode. |
 | `/sys/class/firmware-attributes/*/attributes/*/` | `current_value`, `min_value`, `max_value` | Power and temperature limits that Lenovo and ASUS laptops offer, for the hardware report. |
 | `/sys/module/nvidia/` | `version` | Version of NVIDIA's driver. |
+| `/usr/lib/systemd/system/` | `nvidia-powerd.service` | Whether the system has a service for NVIDIA's Dynamic Boost. |
+| `/etc/systemd/system/` | `nvidia-powerd.service` | The same, if someone has set it up by hand. |
 | `/run/udev/data/` | `+pci:*`, `+dmi:id` | Names of the graphics chips, and the memory sticks. The second one also contains serial numbers, which Headroom skips as it does on Windows. |
 | `/etc/` | `os-release` | Name of the distribution. |
 
