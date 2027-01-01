@@ -269,6 +269,15 @@ class Records(unittest.TestCase):
         self.assertEqual(self.only_report()["dips"], [])
         self.t.close()
 
+    def test_the_cap_is_named_from_its_own_seconds(self):
+        """After a slower part, a cap with hitches was named from half a minute, and the middle of both was a cap that never was."""
+        ss = run(70, 0, gpu=40, g=lambda i: {"fps": 120.0 + i % 5 * 4, "thread": 0.9})
+        ss += run(30, 70, gpu=14, g=lambda i: {"fps": 180.0 if i % 3 == 2 else 240 + random.uniform(-.3, .3), "thread": 0.96})
+        said = [v["main"]["detail"] for v in (self.t.add(s, FACTS) for s in ss) if v["code"] == "cap"]
+        self.t.close()
+        self.assertGreater(len(said), 10)
+        self.assertEqual([x for x in said if "sits at 240 fps (a 240 fps cap)" not in x], [])
+
     def test_loading_screens_are_not_taken_for_the_game(self):
         """Without a cap they run much faster than a calm game, but never for long. They used to count as the game from a quarter of the time on."""
         load, menu = (200, 97, .9), (60, 60, .5)

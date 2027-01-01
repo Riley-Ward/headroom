@@ -109,7 +109,7 @@ class Tracker:
         w = seen = rules.latest(ss)
         if code == "cap":
             seen = ss[-rules.REST:] if rules.resting(ss[-rules.REST:], facts) else \
-                ss[-rules.CAP_WINDOW if rules.find_cap(ss, facts) else -rules.EDGE_WINDOW:]
+                ss[-rules.CAP_WINDOW if rules.find_cap(ss, facts) or rules.hitched_cap(ss, facts) else -rules.EDGE_WINDOW:]
             seen = rules.in_front(seen, len(seen))      # a cap can show soon after the game came back, and not as it was before
         main = rules.explain(code, seen, facts, self.base, w)
         also_ex = [rules.explain(c, w, facts, self.base) for c in also]

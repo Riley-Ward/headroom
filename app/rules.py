@@ -413,11 +413,12 @@ def limiter(ss, facts, base=None, soon=False):
     if resting(w[-REST:], facts):
         return "cap", "high"
     cap = find_cap(cont, facts)
-    if not cap or not cap[2]:
+    slowed = cpu >= 88 or cpu_slowed(w) or bool(cpu_at_limit(w))        # that causes hitches by itself, and is worth more than a likely cap
+    if (not cap or not cap[2]) and not slowed:
         cap = hitched_cap(cont, facts) or cap
     if gpu < GPU_FULL and not (gpu >= 85 and at_limit):
         # a limiter may spin, but a processor that is full or held back can be flat too
-        full = cpu >= 88 or thread >= 0.9 or cpu_slowed(w) or bool(cpu_at_limit(w))
+        full = slowed or thread >= 0.9
         if cap and (cap[2] or not full):
             return "cap", "high" if cap[1] and not full else "medium"
         # Each look at another window starts the seconds in front anew. Until there are enough, the processor would get the blame
@@ -426,7 +427,7 @@ def limiter(ss, facts, base=None, soon=False):
             early = find_cap(cont, facts, 4)
             if early and early[1] and (early[2] or not full):           # with more seconds, it would be a cap
                 return ("cap", "medium") if early[2] and not full else ("reading", "low")
-            if hitched_cap(cont, facts, 7):
+            if not slowed and hitched_cap(cont, facts, 7):
                 return "reading", "low"
             if rates < 5:                               # the frame rate has only just come, and one hitch says nothing
                 return "reading", "low"
@@ -466,7 +467,8 @@ def limiter(ss, facts, base=None, soon=False):
     if thread >= 0.75:
         return "cpu_thread", "medium"
     # Very short frames leave gaps between them, so the card doesn't look full, but its watts tell
-    return ("gpu_power", "medium") if at_limit and gpu >= 50 else ("waiting", "low")
+    # (unless its limit was lowered because of heat, or another program uses it: more power is no answer to those)
+    return ("gpu_power", "medium") if at_limit and gpu >= 50 and not cooled and bg_gpu < 20 else ("waiting", "low")
 
 
 def detour(ss):
@@ -974,7 +976,7 @@ def precheck(ss, facts):
     if gpu:
         g, draws, lim = mean(gpu), med(w, "gpu_w"), med(w, "gpu_lim")
         # A card at rest runs so slowly that a large desktop alone looks like a lot. At a game's speed, that's hardly anything
-        rests = draws is not None and bool(lim) and draws < 0.25 * lim
+        rests = bool(draws) and bool(lim) and draws < min(40, 0.25 * lim) and g < 50       # large cards rest at hardly more watts than small ones
         apps = listing(top_apps(w, "gpu", 1), lambda v: "%.0f%%" % v)
         if g >= 10 and not rests:
             linux = facts.get("linux")                  # nobody tells there which program it is
