@@ -275,6 +275,23 @@ class Sampler(unittest.TestCase):
         count[LUID] += 120
         self.assertAlmostEqual(fps(), 120, delta=1)
 
+    def test_very_high_frame_rates(self):
+        """A light game without a cap passed 2,000 fps, and all seconds above that were thrown away."""
+        s, _, _ = self.play(True)
+        count = [0]
+        s.frames.count = lambda device: count[0]
+        def fps(more):
+            count[0] = more(count[0])
+            return self.second_later(s)["game"]["fps"]
+        fps(lambda n: 5_000_000)
+        for rate in (1990, 2400, 9000):
+            self.assertAlmostEqual(fps(lambda n: n + rate), rate, delta=0.02 * rate)
+        self.assertIsNone(fps(lambda n: 100))           # the count started anew
+        self.assertAlmostEqual(fps(lambda n: n + 2400), 2400, delta=50)
+        count[0] = 2 ** 32 - 1000
+        fps(lambda n: n)
+        self.assertAlmostEqual(fps(lambda n: 1400), 2400, delta=50)     # it has room for 32 bits only
+
     def test_a_screen_that_moved_is_looked_up_again(self):
         f, opened = winapi.FrameCounter(), []
         self.patch(gdi32=mock.Mock(D3DKMTOpenAdapterFromGdiDisplayName=lambda p: opened.append(1) or 0, D3DKMTQueryStatistics=lambda b: 1))

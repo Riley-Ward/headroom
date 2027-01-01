@@ -494,6 +494,42 @@ class Records(unittest.TestCase):
         self.assertEqual(dips(calm(60, 60, 60, 30, 30)), [5])                  # far slower than the rate it seems to be capped at
         self.assertEqual(dips(calm(70, 60, 60, 60, 66)), [])                   # into a menu and out of it
 
+    def test_a_game_far_faster_than_the_screen(self):
+        """At 1,300 fps on a 360 Hz screen, a real report said to lower the shadows."""
+        fast = lambda fps, n, start, **kw: run(n, start, boost=0, cpu_top=2700, **dict(dict(gpu=33, g=lambda i: {"fps": fps + random.uniform(-90, 90), "thread": 0.86}), **kw))
+        v = self.feed(fast(1400, 200, 0))
+        self.assertEqual((v["code"], v["conf"], v["main"]["level"], v["also"]), ("cpu_thread", "medium", "ok", []))
+        self.assertNotIn("probable", ui.App.said(None, v))                      # only the core is, not that there are more than enough frames
+        self.feed(fast(1040, 60, 200, gpu=75, gpu_w=127.0, g=lambda i: {"fps": 1040 + random.uniform(-90, 90), "thread": 0.6}))
+        s, page = self.report()
+        self.assertEqual([x["code"] for x in s["limits"]][:2], ["cpu_thread", "gpu_power"])
+        self.assertEqual({x["level"] for x in s["limits"]}, {"ok"})
+        self.assertEqual(s["also"], [])
+        self.assertIn(rules.ABOVE[1], page)
+        self.assertNotIn("shadows", page)
+        self.assertEqual([page.count(words) for words in ("far more frames than your screen can show", "Nothing needs changing")], [1, 1])
+        self.assertIn("only 75% busy", page)
+        self.assertIn("100% of the", page)                                      # both limits were far above what the screen shows
+        self.assertNotIn(", probably", page)
+
+    def test_boost_is_not_blamed_for_the_slowest_part_of_a_fast_game(self):
+        """As in a real game: at a cap of 240 fps first, then without one, and for a while at 620 fps."""
+        part = lambda fps, n, start, by=0.07: run(n, start, boost=0, cpu_top=2700, gpu=30, g=lambda i: {"fps": fps * random.uniform(1 - by, 1 + by), "thread": 0.93})
+        self.feed(part(240, 110, 0, 0.002) + part(620, 60, 110) + part(1500, 240, 170))
+        s, page = self.report()
+        self.assertEqual(sorted(x["code"] for x in s["limits"]), ["cap", "cpu_thread"])
+        self.assertEqual(s["also"], [])
+        self.assertNotIn("CPU Boost", page)
+        self.assertNotIn("Processor boost was off for", page)
+
+    def test_an_older_record_of_a_very_fast_game(self):
+        """It has a switched-off boost in each second, which isn't in the way at that speed."""
+        ss = [dict(s, code="cpu_thread", conf="medium", also=["boost_off", "bg_cpu"], facts=FACTS) for s in
+              run(200, 0, gpu=33, boost=0, cpu_top=2700, apps=[app("HandBrake", cpu=3)], g={"fps": 1300, "thread": 0.88})]
+        says = lambda ss: [x["code"] for x in session.summarize({"game": "G", "exe": "G.exe", "start": 0, "facts": FACTS, "pre": None}, ss)["also"]]
+        self.assertEqual(says(ss), ["bg_cpu"])
+        self.assertEqual(sorted(says([dict(s, game=dict(s["game"], fps=300)) for s in ss])), ["bg_cpu", "boost_off"])
+
     def test_bars_and_text_are_of_the_same_mode(self):
         made = lambda n, start, **kw: [dict(s, code="gpu_power", conf="high", also=[], facts=FACTS) for s in run(n, start, **kw)]
         ss = made(80, 0, mode="Turbo", gpu_w=128.0, gpu_lim=130.0) + made(60, 80, mode="Silent", gpu_w=59.0, gpu_lim=60.0)

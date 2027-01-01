@@ -1006,7 +1006,7 @@ class App:
         said = [fps_txt]
         if code != "none" and same >= 60:
             said.append("the same limit for %s%s" % (report.length(ss[-1]["t"] - ss[-same]["t"]), " or more" if same >= 300 else ""))
-        if v["conf"] == "medium":
+        if v["conf"] == "medium" and not v["main"].get("plenty"):
             said.append("probable, not certain")
         return " · ".join(said)
 
@@ -1021,7 +1021,7 @@ class App:
             pair_rows, parts, also = [], rules.room(rules.latest(v["recent"])), v["also"]
         elif code == "away" and la:
             title = "Paused while in background"
-            sub = "Before you switched away: %s · switch back to your game to keep measuring." % rules.SAY.get(la["code"], (la["main"]["title"],))[0]
+            sub = "Before you switched away: %s · switch back to your game to keep measuring." % rules.say(la["main"])
             pair_rows = [("Why", la["main"]["detail"]), ("What to do", la["main"]["advice"])]
             parts, also = rules.room(la["recent"]), la["also"]
         elif code in ("away", "reading"):
@@ -1033,7 +1033,7 @@ class App:
             boost = rules.lever(main, also)
             also = [a for a in also if a is not boost]          # it stands at the top already
             other = "" if not boost else boost["advice"] if "boost" in main["detail"] else "%s. %s" % (boost["title"], boost["advice"])
-            title, sub = rules.SAY.get(code, (main["title"],))[0], self.said(v)
+            title, sub = rules.say(main), self.said(v)
             pair_rows = [("Why", main["detail"]), ("What to do", main["advice"]), ("Also", other)]
         if self.metric_auto and v["recent"]:
             get_m = lambda s, key, own: ((s["game"] or {}).get(key) if (s["game"] or {}).get("fg") else None) if own else s.get(key)
