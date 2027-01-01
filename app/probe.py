@@ -4,12 +4,17 @@ import sys
 import time
 from collections import Counter
 
-from . import __version__, sampler, vendors, winapi
+from . import __version__, sampler, vendors
+from .pc import winapi
 
 
 MAKERS = (0x10DE, 0x1002, 0x8086, 0x5143)             # NVIDIA, AMD, Intel, Qualcomm
 READINGS = ("ac", "gpu", "gpu_w", "gpu_lim", "gpu_c", "gpu_target", "gpu_mhz", "vram", "vram_total",
             "cpu", "cpu_w", "cpu_c", "cpu_top", "cpu_base", "cpu_limit", "batt_w")
+# what `capabilities` says on Linux instead
+ON_LINUX = {"Unavailable (no Energy Meter)": "Unavailable (no power meter that is open to users)", "Motherboard zone only": "The processor's own sensor",
+            "Display counter (full screen only)": "The X server (the window in front)", "None (Windows power mode)": "None (the laptop's power mode)",
+            "Resting on battery; read once a program uses the card": "Asleep; read once a program uses the card"}
 
 
 def capabilities(facts, sample):
@@ -51,6 +56,10 @@ def capabilities(facts, sample):
     out.append(("CPU boost flag", "Yes" if sample.get("boost") is not None else "Unavailable"))
     out.append(("Frame rate", "Display counter (full screen only)"))
     out.append(("Mode reader", "G-Helper" if facts.get("ghelper") else "None (Windows power mode)"))
+    if facts.get("linux"):
+        if sample.get("gpu") is None and facts.get("gpu_vendor") in (0x1002, 0x8086):
+            out[0] = "GPU load", "Not on Linux yet (only NVIDIA)"
+        out = [(k, ON_LINUX.get(v, v)) for k, v in out if (k, bool(sample.get("asleep"))) != ("GPU load", True)]
     return out
 
 
@@ -63,7 +72,7 @@ def snapshot(facts, sample):
     return {
         "schema": 2,
         "version": __version__,
-        "os": "%d.%d.%d" % (wv.major, wv.minor, wv.build) if wv else "",
+        "os": facts.get("linux") or ("%d.%d.%d" % (wv.major, wv.minor, wv.build) if wv else ""),
         "cpu_name": facts.get("cpu_name") or "",
         "cores": sample.get("cores") or facts.get("cores"),
         "gpu_name": (facts.get("gpu_name") or "") if facts.get("gpu_vendor") in (None, *MAKERS) else "",        # see `details`
@@ -139,6 +148,7 @@ def details(s):
     cards = winapi.adapters()
     asked = nv and nv.ok and not s._off()
     return {
+        **({"linux": {**winapi.details(), "X server": s.frames.about()}} if winapi.LINUX else {}),
         "model": winapi.model(),
         "memory_sticks": _sticks(*s.sticks),
         "gpu_library": {
@@ -183,12 +193,14 @@ def lines(d):
     r, shown, helper = d["readings"], d["display"], d["ghelper"]
     gb = lambda v: None if v is None else v / 2 ** 30
     pdh, lib, held = d.get("pdh") or {}, d.get("gpu_library") or {}, d.get("nvml_field_check") or {}
-    cards = ["%s (%s GB, maker %s)" % (a["name"] or "unnamed", a["vram_gb"], a["vendor_hex"]) for a in d.get("adapters", ()) if not a["soft"]]
+    linux, more = "linux" in d, d.get("linux") or {}
+    cards = ["%s (%smaker %s)" % (a["name"] or "unnamed", "" if linux and not a["vram_gb"] else "%s GB, " % a["vram_gb"], a["vendor_hex"])
+             for a in d.get("adapters", ()) if not a["soft"]]
     engines = pdh.get("gpu_engines") or {}
     out = [
         ("This PC", [
             ("Model", d.get("model")),
-            ("Windows", d["os"]),
+            ("Linux" if linux else "Windows", d["os"]),
             ("Processor", of(d["cpu_name"], "%d threads" % d["cores"] if d["cores"] else "", ", ")),
             ("Memory", num(d["memory_gb"], " GB", 1)),
             ("Memory sticks", d.get("memory_sticks")),
@@ -200,7 +212,7 @@ def lines(d):
             ("Power mode", d["power_mode"]),
             ("G-Helper", "%d modes; own limits for: %s" % (helper["mode_count"], ", ".join(
                 t for k, t in (("has_cpu_limits", "processor"), ("has_gpu_limits", "graphics card"), ("has_boost", "boost"))
-                if helper[k]) or "nothing") if helper["running"] else "not running")]),
+                if helper[k]) or "nothing") if helper["running"] else "" if linux else "not running")]),
         ("Readings at that moment", [
             ("Game open", "yes" if r["game_open"] else "no"),
             ("Power", "" if r["ac"] is None else "plugged in" if r["ac"] else "on battery"),
@@ -216,6 +228,7 @@ def lines(d):
             ("Speed limit", num(r["cpu_limit"], "%")),
             ("Battery", num(r["batt_w"], " W", 1))]),
         ("What Headroom can read", list(d["capabilities"].items())),
+        ("Only on Linux", list(more.items())),
         ("For fixing problems", [
             ("Headroom", "%s, report format %d" % (d["version"], d["schema"])),
             ("Driver library", of(lib.get("in_use", ""), ", ".join(lib.get("has", ())), ": ") or ("none" if lib else "")),
@@ -228,7 +241,7 @@ def lines(d):
             ("Heat sensors", ", ".join("%.1f °C" % z for z in pdh.get("thermal_zones_c", ())) or ("none" if pdh else "")),
             ("Card engines", "%d adapter%s: %s" % (engines["adapter_count"], "" if engines["adapter_count"] == 1 else "s", ", ".join(engines["types"])) if engines.get("adapter_count") else "")]),
     ]
-    return [(title, [(a, b) for a, b in rows if b]) for title, rows in out]
+    return [(title, [(a, b) for a, b in rows if b]) for title, rows in out if rows]
 
 
 def text(shown):

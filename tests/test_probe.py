@@ -36,6 +36,12 @@ class Probe(unittest.TestCase):
         self.assertEqual(caps["CPU temp"], "Unavailable")
         self.assertEqual(caps["Mode reader"], "None (Windows power mode)")
 
+    def test_capabilities_on_linux_without_readings(self):
+        bare = sample(0, gpu=None, gpu_w=None, gpu_lim=None, gpu_c=None, gpu_mhz=None, vram=None, vram_total=None)
+        says = lambda vendor, **kw: dict(probe.capabilities(dict(FACTS, linux="Fedora Linux 45", gpu_source="pdh", gpu_vendor=vendor, ghelper=None), dict(bare, **kw))).get("GPU load")
+        self.assertEqual([says(v) for v in (0x1002, 0x8086, 0x10DE)], ["Not on Linux yet (only NVIDIA)"] * 2 + ["Unavailable (no GPU telemetry)"])
+        self.assertIsNone(says(0x10DE, asleep=True))
+
     def test_capabilities_pdh_fallback(self):
         s = sample(0, gpu=68.0, gpu_w=None, gpu_lim=None, gpu_c=None, gpu_mhz=None)
         caps = dict(probe.capabilities(dict(FACTS, gpu_source="pdh", ghelper=None), s))

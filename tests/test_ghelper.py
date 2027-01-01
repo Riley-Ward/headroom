@@ -2,9 +2,10 @@
 import ctypes as C, json, os, random, shutil, tempfile, unittest
 from unittest import mock
 from tests.fake import FACTS, app, run
-from app import ghelper, rules, session, winapi
-from app.winapi import Proc
+from app import ghelper, rules, session
+from app.pc import winapi
 
+Proc = winapi.Proc
 CONFIG = {
     "performance_mode": 0, "performance_0": 2, "performance_1": 0, "gpu_mode": 1,
     "gpu_power_0": 30, "gpu_boost_0": 20, "gpu_temp_0": 87, "auto_boost_0": 0, "auto_apply_power_0": 0,

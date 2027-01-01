@@ -8,7 +8,7 @@ import ctypes as C
 import ctypes.wintypes as W
 import struct
 
-from . import winapi
+from .pc import winapi
 
 _RSMB = int.from_bytes(b"RSMB", "big")
 _MAX_TABLE = 1 << 20
@@ -40,7 +40,7 @@ TYPES = {
     0x25: "MRDIMM",
 }
 
-_kernel32 = winapi.kernel32
+_kernel32 = getattr(winapi, "kernel32", None)           # not on Linux
 try:
     _kernel32.GetSystemFirmwareTable.argtypes = [W.DWORD, W.DWORD, C.c_void_p, W.DWORD]
     _kernel32.GetSystemFirmwareTable.restype = W.UINT
@@ -236,13 +236,13 @@ def parse(table):
 
 
 def read():
-    """parse() of this PC's own table; [] if Windows gives nothing."""
-    return parse(_raw())
+    """The memory in place in this PC, as parse() gives it; [] if the system tells nothing."""
+    return read_layout()[0]
 
 
 def read_layout():
-    """layout() of this PC's own table; ([], None) if Windows gives nothing."""
-    return layout(_raw())
+    """layout() of this PC's own table; ([], None) if the system tells nothing."""
+    return winapi.memory_sticks() if winapi.LINUX else layout(_raw())
 
 
 def summary(sticks, slots, seen=0):

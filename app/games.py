@@ -4,9 +4,12 @@ import json
 import os
 import re
 import threading
-import winreg
+try:
+    import winreg
+except ImportError:                                     # on Linux; there, nothing below that needs it is used
+    winreg = None
 
-from . import winapi
+from .pc import winapi
 
 # Programs that sit in game folders or draw full screen without being a game.
 NOT_GAMES = {

@@ -22,6 +22,11 @@ body:
     validations:
       required: true
   - type: textarea
+    id: linux
+    attributes:
+      label: If you're on Linux (optional)
+      description: Which distribution and desktop do you use (and is it Wayland or X11, if you know), and how did you start the game (Steam, Lutris, Heroic, or something else)? If Headroom didn't open at all, please paste what it said in the terminal as well.
+  - type: textarea
     id: hardware
     attributes:
       label: Hardware report (optional)

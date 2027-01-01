@@ -8,11 +8,20 @@ import time
 import tkinter as tk
 import tkinter.font as tkfont
 import traceback
-import winreg
+from collections import deque
+try:
+    import winreg
+except ImportError:                                     # on Linux
+    winreg = None
 
-from . import HOME, __version__, compare, games, ink, look, probe, report, rules, sampler, session, winapi
+from . import HOME, __version__, compare, games, look, probe, report, rules, sampler, session
+from .pc import winapi
+if winapi.LINUX:
+    from . import desktop, desktop as ink
+else:
+    from . import ink
+    dwmapi = winapi.system("dwmapi")
 
-dwmapi = winapi.system("dwmapi")
 EDGE = 28               # least space left and right of a page
 WIDEST = 2160           # a page gets no wider than the report: centred with balanced margins on 2560x1440
 PAGES = (("now", "Now"), ("programs", "Programs"), ("reports", "Reports"), ("hardware", "Hardware"), ("settings", "Settings"))
@@ -24,6 +33,15 @@ METRICS = (             # name, share of the width, unit, fixed top, [(label, co
 SPAN = 300              # seconds the chart shows
 MOST = 200              # reports in the list; all of them are in the folder
 COLUMNS = (("cpu", "Processor"), ("gpu", "Graphics card"), ("vram", "Video memory"), ("ram", "Memory"), ("io", "Reads and writes"))
+if winapi.LINUX:                                        # not everything is known of each program there
+    from . import steam
+    COLUMNS = COLUMNS[0], COLUMNS[3]
+
+
+def mode_of(s):
+    """The G-Helper modes of a finished game, or on Linux the laptop's power mode."""
+    facts = s.get("facts") or {}
+    return ", ".join(x["name"] for x in s.get("modes") or ()) or facts.get("linux") and facts.get("power_mode") or "–"
 
 
 class Config:
@@ -198,23 +216,27 @@ class Root(tk.Tk):
     program's own, in the folders that TCLLIBPATH and TCL8_6_TM_PATH name, and as `.Tk.py` in the home folder."""
 
     def __init__(self):
-        super().__init__(useTk=False)                   # Tcl alone, which has run nothing but its own start by now
+        super().__init__(useTk=False, **{"className": "Headroom"} if winapi.LINUX else {})         # Tcl alone, which has run nothing but its own start by now
         ask = lambda what: self.tk.splitlist(self.tk.eval(what))
-        plain = lambda p: os.path.normcase(os.path.abspath(p)).rstrip("\\") + "\\"
+        plain = lambda p: os.path.normcase(os.path.abspath(p)).rstrip(os.sep) + os.sep
         own = plain(os.path.dirname(self.tk.eval("info library")))
         self.tk.call("set", "auto_path", tuple(p for p in ask("set auto_path") if plain(p).startswith(own)))
         for p in ask("::tcl::tm::path list"):
             if not plain(p).startswith(own):
                 self.tk.call("::tcl::tm::path", "remove", p)
+        if winapi.LINUX:
+            self.tk.call("rename", "exec", "")          # Tk 9 would start `ps`, `grep`, and others to guess the scale, which desktop.scale asks the X server for
         self.loadtk()
+        if winapi.LINUX:
+            self.tk.call("rename", "send", "")          # with it, any program on the screen could have this one run Tcl
 
     def readprofile(self, base, cls):
         pass
 
 
 class App:
-    def __init__(self, folder, start=True):
-        self.folder = folder
+    def __init__(self, folder, start=True, lock=None):
+        self.folder, self.lock = folder, lock           # lock: a desktop.OnlyOne; on Windows, headroom.pyw sees to it alone
         self.records = os.path.join(folder, "sessions")
         self.config = Config(os.path.join(folder, "config.json"))
         try:
@@ -242,7 +264,7 @@ class App:
         self.root = r = Root()
         r.withdraw()
         r.report_callback_exception = self._fault
-        self.scale = r.winfo_fpixels("1i") / 96
+        self.scale = desktop.scale(r) if winapi.LINUX else r.winfo_fpixels("1i") / 96
         r.title("Headroom")
         self._apply_geometry()
         r.minsize(self.px(560), self.px(440))
@@ -250,9 +272,15 @@ class App:
         self.families = [next(f for f in names if f in have or f == "Segoe UI") for names in (
             ("Segoe UI Variable Text", "Segoe UI"), ("Segoe UI Variable Text Semibold", "Segoe UI Semibold", "Segoe UI"),
             ("Segoe UI Variable Display Semib", "Segoe UI Semibold", "Segoe UI"))]
+        if winapi.LINUX:                                # the desktop's own, which Tk knows
+            self.families = [tkfont.nametofont("TkDefaultFont", r).actual("family")] * 3
         # beside the program, not beside the data: that can be elsewhere
         ico = os.path.join(getattr(sys, "_MEIPASS", "") or os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "headroom.ico")
-        if os.path.exists(ico):
+        if winapi.LINUX:
+            self.icons = [tk.PhotoImage(master=r, data=raw) for raw in desktop.icons(ico)]
+            if self.icons:
+                r.iconphoto(True, *self.icons)
+        elif os.path.exists(ico):
             r.iconbitmap(default=ico)
         self.head = View(r, self, self.draw_head)
         self.head.configure(height=self.px(self._head_h))
@@ -262,6 +290,8 @@ class App:
         self.bar = Bar(self.body, self, self.body)
         self._keys()
         r.protocol("WM_DELETE_WINDOW", self.quit)
+        if winapi.LINUX:
+            self.dress()                                # there, showing the window already draws it
         r.deiconify()
         r.update_idletasks()
         self.dress()
@@ -279,6 +309,7 @@ class App:
             self.faults.add(what)
             self.oops = "Something went wrong here. Details are in %s." % os.path.join(self.folder, "error.log")
             try:
+                os.makedirs(self.folder, exist_ok=True)
                 with open(os.path.join(self.folder, "error.log"), "a", encoding="utf-8") as f:
                     f.write(time.strftime("%Y-%m-%d %H:%M:%S\n") + "".join(traceback.format_exception(*error)) + "\n")
             except OSError:
@@ -327,7 +358,7 @@ class App:
     def font(self, size, bold=False):
         if (size, bold) not in self.fonts:
             family = self.families[(2 if size >= 20 else 1) if bold else 0]
-            self.fonts[size, bold] = tkfont.Font(family=family, size=-self.px(size), weight="bold" if bold and family == "Segoe UI" else "normal")
+            self.fonts[size, bold] = tkfont.Font(family=family, size=-self.px(size), weight="bold" if bold and (family == "Segoe UI" or winapi.LINUX) else "normal")
         return self.fonts[size, bold]
 
     def wide(self, s, size=14, bold=False):
@@ -336,7 +367,9 @@ class App:
     def dress(self):
         """Puts on the light or dark colours, title bar included. Returns whether they changed."""
         dark = self.config.d["theme"] == "dark"
-        if self.config.d["theme"] == "windows":
+        if self.config.d["theme"] == "windows" and winapi.LINUX:
+            dark = desktop.dark()
+        elif self.config.d["theme"] == "windows":
             try:
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
                     dark = not winreg.QueryValueEx(k, "AppsUseLightTheme")[0]
@@ -348,6 +381,8 @@ class App:
         self.colors = colors
         self.root.configure(bg=colors["ground"])
         self.bar.set(*self.bar.ends)
+        if winapi.LINUX:
+            return True                                 # there, the title bar is the desktop's
         ref = lambda c: int(c[5:7] + c[3:5] + c[1:3], 16)
         try:
             w = C.c_void_p(int(self.root.wm_frame(), 16))
@@ -388,15 +423,26 @@ class App:
                 if 560 <= w <= max(560, vw + 32) and 440 <= h <= max(440, vh + 32) and vx - 64 <= x <= vx + vw - 120 and vy - 16 <= y <= vy + vh - 80:
                     r.geometry(geo)
                     if self.config.d.get("max"):
-                        r.state("zoomed")
+                        self._maximize()
                     return
         r.geometry(default)
         if self.config.d.get("max"):
-            r.state("zoomed")
+            self._maximize()
+
+    def _maximize(self):
+        if winapi.LINUX:
+            self.root.attributes("-zoomed", True)
+        else:
+            self.root.state("zoomed")
 
     def _keys(self):
         r, names = self.root, [p[0] for p in PAGES]
         r.bind_all("<MouseWheel>", lambda e: self._scroll(int(-e.delta / 40)))
+        if winapi.LINUX:                                # the X server has the wheel as two buttons, and a name of its own for Shift and Tab
+            for button, n in (("<Button-4>", -3), ("<Button-5>", 3)):
+                r.bind_all(button, lambda e, n=n: self._scroll(n))
+            r.bind("<ISO_Left_Tab>", lambda e: self._focus(-1))
+            r.bind("<Control-ISO_Left_Tab>", lambda e: self.show(names[names.index(self.page) - 1]))
         for key, n in (("<Up>", -2), ("<Down>", 2), ("<Prior>", -12), ("<Next>", 12)):
             r.bind(key, lambda e, n=n: self._scroll(n))
         for i, p in enumerate(names):
@@ -521,13 +567,17 @@ class App:
         if self.root.state() == "iconic":
             return True
         g = (view.get("sample") or {}).get("game")
-        if not g or not g.get("covers"):
+        if winapi.LINUX or not g or not g.get("covers"):            # there, nobody tells whether the game covers it
             return False
         fg, _ = winapi.foreground()
         return bool(fg) and winapi.window_monitor(fg)[0] == winapi.window_monitor(int(self.root.wm_frame(), 16))[0]
 
     def tick(self):
         try:
+            if self.lock and self.lock.called():        # Headroom was started again: show the window that's there
+                self.root.deiconify()
+                self.root.lift()
+                self.root.focus_force()
             v = self.tracker.view
             if v["mode"] != self.shown_mode:            # a game opened or closed
                 ended = self.shown_mode == "game" and self.tracker.finished != self.known_report
@@ -635,6 +685,12 @@ class App:
             y += step
         return y
 
+    def idle_bars(self, c, x, y, width, idle):
+        y = self.bars(c, x, y, width, "In use now", rules.room(idle))
+        if winapi.LINUX and idle and idle[-1].get("asleep"):
+            y = c.text(x, y, "Nothing uses the graphics card, so Headroom leaves it alone and it can go to sleep.", self.ui["sm"], "soft", width=width) + 14
+        return y
+
     def specs(self, c, x, y, width, title, rows):
         """Quiet read-only key/value summary for the right rail on large screens."""
         rows = [(a, b) for a, b in rows if b]
@@ -644,6 +700,8 @@ class App:
         fs, sm = m["body"], m["sm"]
         y = c.text(x, y, title, fs, bold=True) + 12
         lw = min(132, round(width * 0.34))
+        if winapi.LINUX:                                # its names are longer
+            lw = max(lw, min(round(width * 0.55), round(max(self.wide(name, sm) for name, _ in rows)) + 14))
         for name, value in rows:
             c.text(x, y, name, sm, "soft")
             y = c.text(x + lw, y, value, sm, "ink", width=width - lw) + (10 if fs >= 16 else 8)
@@ -654,6 +712,8 @@ class App:
         rows = []
         if facts.get("gpu_name"):
             g = facts["gpu_name"]
+            if winapi.LINUX and (sample or {}).get("asleep"):
+                g += " · not in use"
             if facts.get("gpu_max_w"):
                 g += " · up to %.0f W" % facts["gpu_max_w"]
             rows.append(("Graphics", g))
@@ -800,7 +860,8 @@ class App:
         v = self.tracker.view
         s = v["sample"] or {}
         name_cap = min(420, max(220, round(w * 0.24)))
-        said = [self.fit(s["game"]["name"], name_cap, m["sm"]), report.clock(v["played"])] if v["mode"] == "game" else ["No game open"]
+        said = [self.fit(s["game"]["name"], name_cap, m["sm"]), report.clock(v["played"])] if v["mode"] == "game" else [
+            "Early version for Linux" if winapi.LINUX else "No game open"]
         mode_str = "G-Helper in %s" % s["mode"] if s.get("mode") else ""
         if mode_str:
             said.append(mode_str)
@@ -853,9 +914,9 @@ class App:
         facts = v.get("facts") or {}
         checks = "load, heat, power and G-Helper" if facts.get("ghelper") else "load, heat and power"
         wait_msg = "Sample %d of 5 · checking %s." % (k["seconds"], checks) if k.get("seconds") else "This takes a few seconds."
-        said = {"wait": wait_msg, "bad": "Then leave this window open (you can minimize it) and start your game.",
-                "warn": "Leave this window open (you can minimize it) and start your game."}
-        subtitle = said.get(k["level"], "Leave this window open (you can minimize it) and start your game.")
+        start = "eave this window open (you can minimize it) and start your game.%s" % (
+            " Headroom finds games from Steam by itself; any other needs one click under Programs." if winapi.LINUX else "")
+        subtitle = {"wait": wait_msg, "bad": "Then l" + start}.get(k["level"], "L" + start)
         if w >= 1320:
             rail_w, gap = m["rail"], m["gap"]
             main_w = w - rail_w - gap
@@ -871,7 +932,7 @@ class App:
             else:
                 note = "Nothing is in the way right now." if k["level"] == "ok" else "Headroom is taking its first readings."
                 end = c.text(edge, end, note, m["body"], "soft", width=main_w)
-            ry = self.bars(c, rail_x, y, rail_w, "In use now", rules.room(idle))
+            ry = self.idle_bars(c, rail_x, y, rail_w, idle)
             sys_rows = self.system_rows(facts, v.get("sample"))
             if sys_rows:
                 ry += 18
@@ -894,7 +955,7 @@ class App:
             c.rule(edge, edge + left, end)
             end = self.findings(c, end, left, shown, look.WORD, links=True)
         at = (edge + left + gap, y, bar_w) if side else (edge, end + 12, w)
-        bottom = max(end, self.bars(c, *at, "In use now", rules.room(idle)))
+        bottom = max(end, self.idle_bars(c, *at, idle))
         sys_rows = self.system_rows(facts, v.get("sample"))
         if sys_rows:
             bottom += 22
@@ -914,7 +975,7 @@ class App:
         same = next((i for i, s in enumerate(reversed(ss)) if s.get("code") != code), len(ss))
         if fps:
             fps_txt = "%.0f fps" % fps
-        elif last_g.get("fg") and not last_g.get("covers"):
+        elif last_g.get("fg") and not last_g.get("covers") and not winapi.LINUX:
             fps_txt = "Frame rate unavailable in a window — use Fullscreen or Borderless"
         else:
             fps_txt = "The frame rate can't be read"
@@ -1168,7 +1229,8 @@ class App:
                 if len(run) > 1:
                     c.create_line([(px(left) + x, px(t) - pad + y) for x, y in run], fill=color, width=width, dash=tuple(map(round, dash or ())))
         if not every:
-            c.text(left + 14, t + 12, "This can't be read on this PC." if self.metric else "The frame rate can't be read. It can be only while the game fills the screen.",
+            c.text(left + 14, t + 12, "This can't be read on this PC." if self.metric else "The frame rate can't be read. It can be only while the game %s." % (
+                "draws through the X server, as most do" if winapi.LINUX else "fills the screen"),
                    fs, "soft", width=right - left - 28)
 
         bar_y0 = b + bar_gap
@@ -1256,7 +1318,11 @@ class App:
         side_rail = w >= 1360
         rail_w, gap = (m["rail"], m["gap"]) if side_rail else (0, 0)
         tw = w - rail_w - gap if side_rail else w
-        intro = ("Following %s. Click a heading to sort · everything else that runs is listed below it." % self.fit(g["name"], 360, fs) if g else
+        intro = ("Following %s and everything that belongs to it. Click a heading to sort. What each program uses of the graphics card "
+                 "can't be read on Linux yet." % self.fit(g["name"], 360, fs) if g and winapi.LINUX else
+                 "Click a heading to sort · point at a program and choose “This is my game” if Headroom missed it. "
+                 "Some games go by an odd name here, such as GameThread." if winapi.LINUX else
+                 "Following %s. Click a heading to sort · everything else that runs is listed below it." % self.fit(g["name"], 360, fs) if g else
                  "Click a heading to sort · point at a program and choose “This is my game” if Headroom missed it.")
         ly = c.text(edge, y, intro, fs, "soft", width=tw) + (18 if fs >= 15 else 16)
         each = 148 if side_rail and m["tier"] == "large" else 132 if side_rail else 118 if tw >= 800 else 104
@@ -1288,7 +1354,7 @@ class App:
             act = None
             if game:
                 act = "Click again: this deletes the %s recorded" % report.length(v["played"]) if self.sure else "This is not a game", self.deny
-            elif name.lower() not in rules.SYSTEM:
+            elif name.lower() not in rules.SYSTEM and (not winapi.LINUX or steam.choosable(name)):
                 act = "This is my game", lambda n=name: self.choose(n)
             hot = c.hit(edge, ly, edge + tw, ly + row_h, "app " + name, None, act and act[1])
             hot = hot or c.hot == "pick " + name or self.focused == "app " + name
@@ -1325,6 +1391,8 @@ class App:
                    ("Other apps CPU", "%.0f%%" % bg_cpu),
                    ("Other apps GPU", "%.0f%%" % bg_gpu),
                    ("Other apps memory", rules.gb(bg_ram))]
+        if winapi.LINUX:
+            del bg_rows[2]
         known = [(n, "is a game") for n in self.config.d["always"]] + [(n, "is not a game") for n in self.config.d["never"]]
         if side_rail:
             rail_x = edge + tw + gap
@@ -1469,14 +1537,14 @@ class App:
                 ("gpu_w", "Card power", lambda s: "–" if s.get("gpu_w") is None else "%.0f W" % s["gpu_w"]),
                 ("cpu_c", "Processor", lambda s: "–" if s.get("cpu_c") is None else "%.0f °C" % s["cpu_c"]),
                 ("gpu_c", "Card", lambda s: "–" if s.get("gpu_c") is None else "%.0f °C" % s["gpu_c"]),
-                ("", "Mode", lambda s: self.fit(", ".join(x["name"] for x in s.get("modes") or ()), mode_cap, fs) if s.get("modes") else "–"),
+                ("", "Mode", lambda s: self.fit(mode_of(s), mode_cap, fs)),
                 ("played", "Played", lambda s: report.length(s["seconds"])),
                 ("started", "Started", lambda s: report.day(s["start"]))] if w >= 1500 else [
                 ("fps_low", "5% low", lambda s: "–" if s.get("fps_low") is None else "%.0f fps" % s["fps_low"]),
                 ("fps", "Frame rate", lambda s: "–" if s["fps"] is None else "%.0f fps" % s["fps"]),
                 ("cpu_c", "Processor", lambda s: "–" if s.get("cpu_c") is None else "%.0f °C" % s["cpu_c"]),
                 ("gpu_c", "Card", lambda s: "–" if s.get("gpu_c") is None else "%.0f °C" % s["gpu_c"]),
-                ("", "Mode", lambda s: self.fit(", ".join(x["name"] for x in s.get("modes") or ()), mode_cap, fs) if s.get("modes") else "–"),
+                ("", "Mode", lambda s: self.fit(mode_of(s), mode_cap, fs)),
                 ("played", "Played", lambda s: report.length(s["seconds"])),
                 ("started", "Started", lambda s: report.day(s["start"]))] if w >= 1180 else [
                 ("fps", "Frame rate", lambda s: "–" if s["fps"] is None else "%.0f fps" % s["fps"]),
@@ -1574,10 +1642,12 @@ class App:
         self.rows = session.sessions(self.records)      # an old report has just been made anew
 
     def _start(self, path, what):
+        def failed(why):
+            self.oops = "%s could not be opened: %s" % (what, why)
         try:
-            os.startfile(path)
+            desktop.open_path(path, failed) if winapi.LINUX else os.startfile(path)
         except OSError as e:
-            self.oops = "%s could not be opened: %s" % (what, e.strerror or e)
+            failed(e.strerror or e)
 
     def draw_settings(self, c, y, w, h):
         m, edge = self.ui, self.edge
@@ -1594,50 +1664,21 @@ class App:
 
         ly = section(y, "Colors")
         x = at - 13
-        for key, text in (("windows", "Same as Windows"), ("light", "Light"), ("dark", "Dark")):
+        for key, text in (("windows", "Same as the desktop" if winapi.LINUX else "Same as Windows"), ("light", "Light"), ("dark", "Dark")):
             on, width = self.config.d["theme"] == key, self.wide(text, fs)
             if c.hit(x, ly - 6, x + width + 26, ly + fs + 12, "theme " + key, lambda k=key: self._theme(k)) or on:
                 c.box(x, ly - 6, x + width + 26, ly + fs + 12, "track" if on else "hover")
             c.text(x + 13, ly, text, fs, "ink" if on else "soft")
             x += width + 30
         ly += fs + 38
-        c.rule(edge, edge + lw, ly)
-        ly = section(ly + 24, "Your corrections")
-        known = [(n, "is a game") for n in self.config.d["always"]] + [(n, "is not a game") for n in self.config.d["never"]]
-        forget_w = self.wide("Forget", fs) + 12
-        forget_x = min(edge + lw - forget_w, at + (420 if side_rail else 344))
-        for n, what in known:
-            text = self.fit(n, max(80, forget_x - at - 18 - self.wide(what, fs)), fs)
-            c.text(at, ly, text, fs)
-            c.text(at + self.wide(text, fs) + 6, ly, what, fs, "soft")
-            if c.hit(forget_x - 4, ly - 5, forget_x + forget_w, ly + fs + 11, "forget " + n, lambda n=n: self._forget(n)):
-                c.text(forget_x, ly, "Forget", fs)
-            else:
-                c.text(forget_x, ly, "Forget", fs, "soft")
-            ly += fs + 20
-        if not known:
-            ly = c.text(at, ly, "Headroom finds games by itself. If you correct it under Programs, that is kept here.", fs, "soft", width=min(680, edge + lw - at)) + 6
-            self.link(c, at, ly, "Go to Programs", lambda: self.show("programs"), size=fs, key="goto programs")
-            ly += fs + 16
-        ly += 10
-        c.rule(edge, edge + lw, ly)
-        ly = section(ly + 24, "Records")
-        ly = c.text(at, ly, self.records, fs, "soft", width=edge + lw - at) + 6
-        if self.records_info is None:
-            self.records_info = self._scan_records()
-        rc, rb = self.records_info
-        if rc:
-            size_txt = "%.1f MB" % (rb / 1e6) if rb >= 1e6 else "%.0f KB" % max(1, rb / 1e3)
-            ly = c.text(at, ly, "%d report%s · %s" % (rc, "" if rc == 1 else "s", size_txt), sm, "soft", width=edge + lw - at) + 6
-        self.link(c, at, ly, "Open the folder", lambda: self._start(self.records, "The folder"), size=fs)
-        copy_lbl = "Copied" if time.monotonic() - self.copied_at < 2.0 else "Copy path"
-        self.link(c, at + self.wide("Open the folder", fs) + 26, ly, copy_lbl, self._copy_records, size=fs, key="copy path")
-        ly += fs + 34
+        ly = self.corrected(c, at, ly, lw, side_rail, section)
+        ly = self.kept(c, at, ly, lw, section)
         s = self.tracker.view["sample"]
         facts = self.tracker.view.get("facts") or {}
         sys_rows = self.system_rows(facts, s)
         about = "Headroom v%s only reads: it changes no setting, touches no game and sends nothing anywhere." % __version__ + (
-            " It now uses %.1f%% of the processor itself." % (100 * s["own_cpu"] / s["cores"]) if s else "")
+            " It now uses %.1f%% of the processor itself." % (100 * s["own_cpu"] / s["cores"]) if s else "") + (
+            " This early version for Linux finds only games from Steam by itself; any other has to be chosen once." if winapi.LINUX else "")
         if not side_rail:
             c.rule(edge, edge + lw, ly)
             ly = section(ly + 24, "About")
@@ -1665,6 +1706,48 @@ class App:
         bottom = max(ly, ry)
         c.vrule(edge + lw + gap // 2, y, bottom)
         return bottom + 8
+
+    def corrected(self, c, at, ly, lw, side_rail, section):
+        """The part of Settings about what the user has told Headroom of programs."""
+        edge, fs = self.edge, self.ui["body"]
+        c.rule(edge, edge + lw, ly)
+        ly = section(ly + 24, "Your corrections")
+        known = [(n, "is a game") for n in self.config.d["always"]] + [(n, "is not a game") for n in self.config.d["never"]]
+        forget_w = self.wide("Forget", fs) + 12
+        forget_x = min(edge + lw - forget_w, at + (420 if side_rail else 344))
+        for n, what in known:
+            text = self.fit(n, max(80, forget_x - at - 18 - self.wide(what, fs)), fs)
+            c.text(at, ly, text, fs)
+            c.text(at + self.wide(text, fs) + 6, ly, what, fs, "soft")
+            if c.hit(forget_x - 4, ly - 5, forget_x + forget_w, ly + fs + 11, "forget " + n, lambda n=n: self._forget(n)):
+                c.text(forget_x, ly, "Forget", fs)
+            else:
+                c.text(forget_x, ly, "Forget", fs, "soft")
+            ly += fs + 20
+        if not known:
+            ly = c.text(at, ly, "Headroom finds games from Steam by itself. If you choose another game or correct Headroom under Programs, that is kept here." if winapi.LINUX else
+                        "Headroom finds games by itself. If you correct it under Programs, that is kept here.", fs, "soft", width=min(680, edge + lw - at)) + 6
+            self.link(c, at, ly, "Go to Programs", lambda: self.show("programs"), size=fs, key="goto programs")
+            ly += fs + 16
+        return ly + 10
+
+    def kept(self, c, at, ly, lw, section):
+        """The part of Settings about the games' records."""
+        edge, fs, sm = self.edge, self.ui["body"], self.ui["sm"]
+        c.rule(edge, edge + lw, ly)
+        ly = section(ly + 24, "Records")
+        ly = c.text(at, ly, self.records, fs, "soft", width=edge + lw - at) + 6
+        if self.records_info is None:
+            self.records_info = self._scan_records()
+        rc, rb = self.records_info
+        if rc:
+            size_txt = "%.1f MB" % (rb / 1e6) if rb >= 1e6 else "%.0f KB" % max(1, rb / 1e3)
+            ly = c.text(at, ly, "%d report%s · %s" % (rc, "" if rc == 1 else "s", size_txt), sm, "soft", width=edge + lw - at) + 6
+        self.link(c, at, ly, "Open the folder", lambda: self._start(self.records, "The folder"), size=fs)
+        copy_lbl = "Copied" if time.monotonic() - self.copied_at < 2.0 else "Copy path"
+        self.link(c, at + self.wide("Open the folder", fs) + 26, ly, copy_lbl, self._copy_records, size=fs, key="copy path")
+        ly += fs + 34
+        return ly
 
     def contact(self, c, x, y):
         sm = self.ui["sm"]
@@ -1705,7 +1788,7 @@ class App:
         cw = (w - gap) / 2 if two else w
         ends = [y, y]
         for i, (title, rows) in enumerate(self.shared):
-            side = i // 2 if two else 0
+            side = min(1, i // 2) if two else 0            # on Linux, there are five
             ends[side] = self.specs(c, edge + side * (cw + gap), ends[side], cw, title, rows) + 18
         return max(ends)
 
@@ -1741,12 +1824,15 @@ class App:
         elif g:
             self.sure = None
             self.tracker.set_discard(g["pid"])
-            self.oops = self.config.mark(g["exe"], False)
+            # on Linux, many games call themselves the same, so it's the name from Steam's library that counts
+            self.oops = self.config.mark(g["name"] if winapi.LINUX else g["exe"], False)
             self._tell_finder()
 
     def choose(self, name):
         self.tracker.set_discard(None)
-        said = self.config.mark(name, True)
+        denied = self.loop.sampler.finder.denied.get(name.lower()) if winapi.LINUX and self.loop and self.loop.sampler else None
+        name = denied or name                           # what belongs to a game from Steam brings that game back
+        said = self.config.mark(name, None if denied else True)
         self._tell_finder(name.lower())
         self.show("now")
         self.oops = said
@@ -1764,7 +1850,7 @@ class App:
         try:
             if self.loop:
                 try:
-                    st = self.root.state()
+                    st = "zoomed" if winapi.LINUX and self.root.attributes("-zoomed") else self.root.state()
                     if st == "zoomed":
                         self.config.d["max"] = True
                     elif st == "normal":

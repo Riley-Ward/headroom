@@ -18,10 +18,19 @@ NEAR = 90                                               # seconds before the gam
 STILL = 300                                             # seconds a check holds for a game that restarts itself
 
 
+def _steam(x):
+    return {"steam": x["steam"]} if x.get("steam") else {}
+
+
 def slim(s):
     """The sample without apps that hardly do anything."""
     apps = [a for a in s["apps"] if any(a[k] >= v for k, v in KEEP_APPS.items())]
     return dict(s, apps=apps)
+
+
+def who(game):
+    """What tells a game from others: its program, or on Linux Steam's number for it, as names of programs are cut short there."""
+    return game.get("steam") or game.get("exe")
 
 
 class Tracker:
@@ -36,7 +45,7 @@ class Tracker:
         self.base, self.started, self.played, self.missing, self.mode = {}, 0, 0, 0, None
         self.limits, self.pre, self.closed, self.wall, self.facts = [], None, None, 0, None
         self.checked = 0                                # when the check before the game was made
-        self.last = None                                # program of the last game that closed
+        self.last = None                                # the last game that closed, as `who` tells it
         self.finished = None                            # path of the newest finished record
         self.discard = None                             # process id of a "game" the user says is none
         self.last_active = None                         # last non-quiet verdict, kept visible while Alt-Tabbed
@@ -137,10 +146,10 @@ class Tracker:
         # Only what was measured shortly before the game appeared counts as "before", and nothing from
         # when the game was already running but not recognised yet: it would be blamed for itself.
         mine = games.stem(self.game["exe"])
-        before = [x for x in self.idle if s["t"] - x["t"] < NEAR and not any(a["name"] == mine for a in x["apps"])]
+        before = [x for x in self.idle if s["t"] - x["t"] < NEAR and not x.get("starting") and not any(a["name"] == mine for a in x["apps"])]
         if len(before) >= 5:
             self.pre, self.checked = rules.precheck(before, facts), s["t"]
-        elif self.last != self.game["exe"] or self.closed is None or not 0 <= s["t"] - self.closed < NEAR \
+        elif self.last != who(self.game) or self.closed is None or not 0 <= s["t"] - self.closed < NEAR \
                 or not 0 <= s["t"] - self.checked < STILL:
             self.pre = None                             # else the game restarted itself: the last check still holds
         self.idle.clear()
@@ -157,7 +166,7 @@ class Tracker:
             self.file = None
             self.problem = "This game can't be recorded: %s" % (e.strerror or e)
         self._write({"head": 1, "game": self.game["name"], "exe": self.game["exe"], "start": self.started,
-                     "facts": facts, "pre": self.pre})
+                     "facts": facts, "pre": self.pre, **_steam(self.game)})
 
     def close(self):
         """Ends the record of the current game, if there is one."""
@@ -169,7 +178,7 @@ class Tracker:
             return None
         self._shut()
         path, game, self.game, self.missing, self.last_active = self.path, self.game, None, 0, None
-        self.closed, self.last = self.wall, game["exe"]
+        self.closed, self.last = self.wall, who(game)
         self.recent.clear()
         try:
             if game["pid"] == self.discard:
@@ -300,7 +309,8 @@ def sessions(folder):
     return out
 
 
-GENERIC = {"game", "java", "javaw", "client", "launcher", "main", "app", "application", "player", "start", "nw"}      # names that say nothing of the game
+GENERIC = {"game", "java", "javaw", "client", "launcher", "main", "app", "application", "player", "start", "nw",
+           "gamethread", "main thread", "mainthread", "main_thread", "renderthread"}                # names that say nothing of the game
 
 
 def _passed_over(error):
@@ -310,9 +320,9 @@ def _passed_over(error):
 def last_time(folder, s):
     """The part of a report that compares the game `s` with the last time it was played; "" if there is nothing to compare."""
     from . import since
-    if not s["fps_range"] or s["game"].lower() in GENERIC:
+    if not s["fps_range"] or s["game"].lower() in GENERIC and not s.get("steam"):
         return ""
-    before = lambda x: (x["game"], x.get("exe")) == (s["game"], s["exe"]) and isinstance(x["start"], (int, float)) and x["start"] < s["start"]
+    before = lambda x: (x["game"], who(x)) == (s["game"], who(s)) and isinstance(x["start"], (int, float)) and x["start"] < s["start"]
     for x in sorted(filter(before, sessions(folder)), key=lambda x: -x["start"]):       # the files are named by the clock on the wall, which can be set back
         try:
             x = _with_range(x)
@@ -403,7 +413,7 @@ def summarize(head, ss):
     fps = sorted(rules.vals(play, "fps", True))
     boost, ac = rules.vals(play, "boost"), rules.vals(play, "ac")
     return {
-        "game": head["game"], "exe": head["exe"], "start": head["start"], "seconds": played(ss),
+        "game": head["game"], "exe": head["exe"], **_steam(head), "start": head["start"], "seconds": played(ss),
         "judged": len(judged), "facts": facts(ss), "pre": head["pre"], "limits": limits, "also": also,
         "fps": rules.median(fps) if fps else None, "fps_low": fps[int(0.05 * len(fps))] if fps else None,
         "gpu_c": max(rules.vals(judged, "gpu_c"), default=None), "cpu_c": max(rules.vals(judged, "cpu_c"), default=None),

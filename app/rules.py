@@ -6,6 +6,7 @@ Causes that look alike are checked in a fixed order: a capped game and a
 CPU-limited one both leave the graphics card idle, so the cap is ruled out first.
 """
 import re
+import sys
 from statistics import median
 
 WINDOW = 10             # seconds a verdict looks back on
@@ -42,6 +43,7 @@ KNOWN = {
 }
 SYSTEM = {"system", "dwm", "memory compression", "registry", "csrss", "audiodg", "svchost", "explorer",
           "secure system", "wmiprvse"}
+SAVING = "Best power efficiency", "Low power", "Quiet"   # power modes that aren't made for games: Windows' own, and laptops' on Linux
 
 
 # ---------------------------------------------------------------- helpers
@@ -344,6 +346,10 @@ def limiter(ss, facts, base=None, soon=False):
     # A laptop's own chip also passes the picture on to the screen, which can outweigh the card in a menu, but not tenfold
     if gpu is not None and sum(1 for s in w if s["game"]["igpu"] > max(30, 10 * s["game"]["gpu"])) >= 0.8 * len(w):
         return "wrong_gpu", "high"
+    # On Linux, nobody tells which chip a program uses, but a card that sleeps doesn't draw the frames that come, see Sampler._elsewhere
+    elsewhere = list(filter(None, (s["game"].get("elsewhere") for s in w)))
+    if len(elsewhere) >= 0.8 * len(w):
+        return "wrong_gpu", "high" if "surely" in elsewhere else "medium"
     if not w[-1]["ac"]:
         return "battery", "high"
     if steady(s["held"].get("brake", 0) for s in w) >= 0.05:
@@ -374,7 +380,14 @@ def limiter(ss, facts, base=None, soon=False):
 
     thread, cpu = med(w, "thread", 0, True), med(w, "cpu", 0)
     if gpu is None:
-        return ("cpu_heat", "high") if cpu_slowed(w) else ("waiting", "low")
+        if cpu_slowed(w):
+            return "cpu_heat", "high"
+        if not facts.get("linux"):
+            return "waiting", "low"
+        if not w[-1].get("asleep"):
+            return "unread", "low"
+        # Headroom leaves the card alone. If frames come, it will soon show whether the card sleeps
+        return "reading" if (w[-1]["game"]["fps"] or 0) >= 20 else "waiting", "low"
     if resting(w[-REST:], facts):
         return "cap", "high"
     cap = find_cap(cont, facts)
@@ -431,7 +444,8 @@ def limiter(ss, facts, base=None, soon=False):
 
 def detour(ss):
     """Whether the card draws the game, but the processor's graphics put it on the screen. On battery that's how it should be."""
-    return all(s["game"].get("via") and s["ac"] and s["game"]["gpu"] > max(10, s["game"]["igpu"]) for s in ss)
+    load = lambda g: g["gpu"] if g.get("on_card") is None else g["on_card"]      # on Linux, only the whole card's is known
+    return all(s["game"].get("via") and s["ac"] and load(s["game"]) > max(10, s["game"]["igpu"]) for s in ss)
 
 
 def contributors(ss, facts, base=None, code=None):
@@ -480,16 +494,16 @@ def contributors(ss, facts, base=None, code=None):
         out.append("dpc")
     if med(w, "disk", 0) >= 80 and steady(vals(w, "disk_ms")) >= 15:
         out.append("disk")
-    if w[-1]["saver"] or (facts.get("power_mode") == "Best power efficiency" and not slow):
+    if w[-1]["saver"] or (facts.get("power_mode") in SAVING and not slow):
         out.append("power_mode")
-    if code in ("cpu_thread", "cpu_full", "bg_cpu", "waiting") and not slow and boost_off(w):
+    if code in ("cpu_thread", "cpu_full", "bg_cpu", "waiting", "unread") and not slow and boost_off(w):
         out.insert(0, "boost_off")                      # costs nothing while the graphics card is the limit
     return out
 
 
 # How much each limit matters: ok = as good as it gets, info = normal, warn = worth fixing, bad = fix this;
 # wait = no verdict.
-LEVEL = {"none": "ok", "away": "ok", "reading": "ok", "waiting": "wait", "cap": "ok", "gpu_full": "ok",
+LEVEL = {"none": "ok", "away": "ok", "reading": "ok", "waiting": "wait", "unread": "wait", "cap": "ok", "gpu_full": "ok",
          "gpu_power": "info", "gpu_clock": "warn", "gpu_held": "warn", "cpu_thread": "info", "cpu_full": "warn", "bg_cpu": "warn",
          "bg_gpu": "warn", "gpu_heat": "bad", "cpu_heat": "bad", "gpu_brake": "bad", "battery": "bad",
          "wrong_gpu": "bad", "vram": "bad", "paging": "bad", "charger": "bad", "refresh": "warn", "detour": "info",
@@ -504,7 +518,7 @@ NAME = {"gpu_off": "Graphics card switched off", "cpu_power": "Processor at its 
         "gpu_clock": "Graphics card's clock is limited", "gpu_held": "Laptop holding the graphics card back", "gpu_full": "Graphics card fully used",
         "bg_gpu": "Other apps on the graphics card", "bg_cpu": "Other apps on the processor",
         "cpu_full": "Processor full", "cpu_thread": "One processor core full",
-        "waiting": "Graphics card waiting, cause unclear", "away": "Game not in front",
+        "waiting": "Graphics card waiting, cause unclear", "unread": "Graphics card can't be read", "away": "Game not in front",
         "starting": "Starting up", "reading": "Reading", "none": "No game",
         "charger": "Charger too weak", "refresh": "Screen below its top refresh rate",
         "detour": "Screen runs through the built-in graphics",
@@ -532,7 +546,8 @@ SAY = {"gpu_off": ("The graphics card is switched off", "The graphics card was s
        "bg_cpu": ("Other apps use the processor", "Other apps used the processor"),
        "cpu_full": ("The processor holds the game back", "The processor held the game back"),
        "cpu_thread": ("One processor core holds the game back", "One processor core held the game back"),
-       "waiting": ("No clear limit right now", "No clear limit")}
+       "waiting": ("No clear limit right now", "No clear limit"),
+       "unread": ("The graphics card can't be read", "The graphics card couldn't be read")}
 
 
 def part(code):
@@ -582,7 +597,7 @@ def room(ss):
 def explain(code, ss, facts, base=None, now=None):
     """{code, level, title, detail, advice} in plain words, with the numbers of these samples."""
     base = base or {}
-    ss = ss or []
+    ss = seen = ss or []
     ten = facts.get("windows") == 10                    # some names and paths are other ones than in Windows 11
     n = lambda key, game=False, d=0: med(ss, key, d, game) or 0
     has = lambda key: bool(vals(ss, key))               # what can't be read must not show as 0
@@ -710,13 +725,13 @@ def explain(code, ss, facts, base=None, now=None):
     elif code == "bg_cpu":
         detail = "Other apps use %s of the processor while you play: %s." % (
             pct_cpu(ss)(others(ss, "cpu")), listing(top_apps(ss, "cpu", 0.2), pct_cpu(ss)) or "many small ones")
-        advice = _close_cpu(ss)
+        advice = _close_cpu(ss, facts)
     elif code == "cpu_full":
         detail = "All processor cores are busy (%.0f%%), and the graphics card waits for them (%.0f%% busy)." % (n("cpu"), n("gpu"))
-        advice = "Lower settings that load the processor: crowds, view distance, physics, ray tracing. In-game %s can help, but adds a little input delay." % _more_frames(facts) + _faster_mode(ss, mode) + _second_stick(facts)
+        advice = "Lower settings that load the processor: crowds, view distance, physics, ray tracing. In-game %s can help, but adds a little input delay." % _more_frames(facts) + _faster_mode(ss, mode, facts) + _second_stick(facts)
     elif code == "cpu_thread":
         detail = "The game relies mostly on one processor core (%.0f%%), so other cores can sit idle while the graphics card waits (%.0f%% busy). More cores would not help." % (100 * n("thread", True), n("gpu"))
-        advice = "Lower view distance, crowds, shadows, or physics. Lower resolution or texture quality won't help here. In-game %s can, but adds a little input delay." % _more_frames(facts) + _faster_mode(ss, mode) + _second_stick(facts)
+        advice = "Lower view distance, crowds, shadows, or physics. Lower resolution or texture quality won't help here. In-game %s can, but adds a little input delay." % _more_frames(facts) + _faster_mode(ss, mode, facts) + _second_stick(facts)
         if not vals(ss, "fps", True):
             detail += " The frame rate can't be read here, and a frame cap can look the same."
         if boost_off(ss):
@@ -783,12 +798,18 @@ def explain(code, ss, facts, base=None, now=None):
         elif mode and mode["power_mode"] == "Best power efficiency":    # G-Helper would set it back
             advice = "G-Helper sets this with its mode %s. Choose %s there while you play." % (
                 mode["name"], other_modes(ss, facts, lambda m: m["power_mode"] != "Best power efficiency") or "another mode")
+    if facts.get("linux"):
+        from . import rules_linux                       # it builds on this file
+        detail, advice = rules_linux.words(code, detail, advice, seen, facts)
     return {"code": code, "level": level, "title": title, "detail": detail.strip(), "advice": advice.strip()}
 
 
-def _faster_mode(ss, mode):
+def _faster_mode(ss, mode, facts):
     """Only G-Helper tells the processor's power limit. Without it a quiet mode looks just like a full processor.
     A faster mode would only empty a draining battery sooner, and a PC without a battery may have no such modes."""
+    if facts.get("linux"):
+        from . import rules_linux
+        return rules_linux.faster_mode(ss, facts)
     if mode or not vals(ss, "batt") or mean(vals(ss, "batt_w")) <= -3:
         return ""
     return " A quiet performance mode can also hold the processor back, so try the fastest one in the laptop's own app."
@@ -806,6 +827,8 @@ def _second_stick(facts):
 
 
 def _fans(mode, facts):
+    if facts.get("linux"):
+        return "let the fans run faster if your laptop has a setting for that"
     if not mode:
         return "use the laptop's strongest fan mode"
     # Turbo has stronger fans, unless the user gave it or the mode in use a curve of their own (an older record doesn't say).
@@ -824,6 +847,9 @@ def busy_cpu_threshold(facts):
 
 def _more_watts(ss, facts, mode, lim):
     """How to give the graphics card more power, without naming a mode that would change nothing."""
+    if facts.get("linux"):
+        from . import rules_linux
+        return rules_linux.more_watts(ss, facts, lim)
     watts, boost = med(ss, "cpu_w", 0) or 0, vals(ss, "boost")
     busy_w = busy_cpu_threshold(facts)
     if not mode:
@@ -863,8 +889,11 @@ def _vram_apps(ss):
     return "Other apps also hold video memory: %s." % listing(rows, gb) if rows else ""
 
 
-def _close_cpu(ss):
+def _close_cpu(ss, facts):
     names = [n.lower() for n, _ in top_apps(ss, "cpu", 0.2)]
+    if facts.get("linux"):
+        from . import rules_linux
+        return rules_linux.close_cpu(names)
     if names and names[0] in ("tiworker", "trustedinstaller", "mousocoreworker", "msmpeng"):       # the busiest one
         return "Windows is updating or scanning: let it finish, or play later. Close the other apps you don't need."
     if names and all(n in SYSTEM for n in names):
@@ -889,7 +918,7 @@ def precheck(ss, facts):
     one = top_apps(w, "cpu", 0, 1)
     if cpu >= 10 or (one and one[0][1] >= 0.8):
         add("bad" if cpu >= 25 else "warn", "Processor already %.0f%% busy" % cpu,
-            "Most of it: %s." % apps if apps else "Spread over many small programs.", _close_cpu(w))
+            "Most of it: %s." % apps if apps else "Spread over many small programs.", _close_cpu(w, facts))
     else:
         add("ok", "Processor is free", "%.0f%% busy." % cpu)
 
@@ -899,8 +928,11 @@ def precheck(ss, facts):
         g, draws = mean(gpu), med(w, "gpu_w")
         apps = listing(top_apps(w, "gpu", 1), lambda v: "%.0f%%" % v)
         if g >= 10:
+            linux = facts.get("linux")                  # nobody tells there which program it is
             add("bad" if g >= 30 else "warn", "Graphics card already %.0f%% busy" % g,
-                ("Used by: %s." % apps if apps else "No single app stands out.") + (" It draws %.0f W." % draws if draws is not None else ""),
+                ("Used by: %s." % apps if apps else "Which program it is can't be read on Linux yet." if linux else "No single app stands out.") +
+                (" It draws %.0f W." % draws if draws is not None else ""),
+                "If your game is already running, choose it under Programs. Else close programs that draw a lot, or pause video and animated wallpapers." if linux else
                 "Close these, or pause video and animated wallpapers.")
         else:
             add("ok", "Graphics card is free", "%.0f%% busy%s." % (g, ", %.0f W" % draws if draws is not None else ""))
@@ -912,6 +944,10 @@ def precheck(ss, facts):
                     "Close browsers and other apps with large windows.")
             else:
                 add("ok", "Video memory is free", "%s of %s in use." % (gb(used), gb(total)))
+    unread = facts.get("linux") and not gpu and not w[-1].get("asleep")
+    if unread:
+        from . import rules_linux
+        add("info", "Graphics card not checked", *rules_linux.unread(facts, "this check leaves it out"))
 
     free, ram = med(w, "ram_free"), w[-1]["ram_total"]
     if free < 0.25 * ram:
@@ -944,7 +980,7 @@ def precheck(ss, facts):
     elif len(now) >= 5 and mean(vals(now, "batt_w")) <= -3:
         add("bad", "Charger too weak", "The battery drains although a charger is connected.",
             "Use the laptop's original charger rather than USB-C.")
-    if last["saver"] or (facts.get("power_mode") == "Best power efficiency" and not slow):
+    if last["saver"] or (facts.get("power_mode") in SAVING and not slow):
         told("power_mode")
     lim, top = med(now, "gpu_lim"), facts.get("gpu_max_w")
     if last["ac"] and lim and top and lim <= 0.75 * top and not slow:
@@ -955,7 +991,7 @@ def precheck(ss, facts):
         add("warn", "Already hot", "%s, before the game has started." % (text[0].upper() + text[1:]),
             "Let it cool for a few minutes and check the vents.")
     if cpu_slowed(w[-WINDOW:]):
-        add("bad", "Processor is being slowed down", "Windows reports throttling right now.", "Let the laptop cool down first.")
+        add("bad", "Processor is being slowed down", "%s reports throttling right now." % ("Linux" if facts.get("linux") else "Windows"), "Let the laptop cool down first.")
     hz = facts.get("refresh")
     if hz and hz[2] < 0.9 * hz[3]:
         told("refresh")
@@ -978,5 +1014,10 @@ def precheck(ss, facts):
     elif warn:
         level, title = "warn", "Almost ready: %d thing%s to look at" % (warn, "" if warn == 1 else "s")
     else:
-        level, title = "ok", "Ready to play"
+        level, title = "ok", "Ready to play, apart from the graphics card" if unread else "Ready to play"
     return {"level": level, "title": title, "items": items, "seconds": len(w)}
+
+
+if sys.platform.startswith("linux"):                    # the programs that run there, which have other names
+    from . import rules_linux
+    KNOWN, SYSTEM = {**KNOWN, **rules_linux.KNOWN}, SYSTEM | rules_linux.SYSTEM

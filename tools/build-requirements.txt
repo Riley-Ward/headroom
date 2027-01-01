@@ -1,7 +1,8 @@
 # What builds the download, at exact versions, so that a changed package can't get into it unnoticed.
-# To update: change the versions, and take the hash of each wheel from its page on pypi.org.
+# To update: change the versions, and take the hash of each wheel from its page on pypi.org. PyInstaller has one for Windows (win_amd64) and one for Linux (manylinux2014_x86_64).
 pyinstaller==6.22.3 \
-    --hash=sha256:500bd58c7bf7e584a8435adccbd763a0b918d5c12b08d74ff50fd79b2915458b
+    --hash=sha256:500bd58c7bf7e584a8435adccbd763a0b918d5c12b08d74ff50fd79b2915458b \
+    --hash=sha256:451a4ae14b719365bf1a2f0a99dae7b3463060061c3a394c70d5264cfb439528
 altgraph==0.17.5 \
     --hash=sha256:f3a22400bce1b0c701683820ac4f3b159cd301acab067c51c653e06961600597
 packaging==26.4 \

@@ -316,7 +316,7 @@ class Sticks(unittest.TestCase):
     def test_this_pc(self):
         found, slots = sticks.read_layout()
         if not found:
-            self.skipTest("Windows returned no SMBIOS memory table here")
+            self.skipTest("the system tells nothing about its memory here")
         self.assertEqual(found, sticks.read())
         for stick in found:
             self.assertEqual(set(stick.keys()), {"gb", "soldered", "type", "rated", "runs", "width"})
