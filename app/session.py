@@ -1,8 +1,10 @@
 """Follows the PC from "no game" to "playing" and back, and keeps each game's record."""
+import contextlib
 import gzip
 import json
 import os
 import re
+import shutil
 import threading
 import time
 import zlib
@@ -158,7 +160,12 @@ class Tracker:
             return
         name = re.sub(r"[^\w\- ]+", "", self.game["name"]).strip()[:40] or "game"
         stamp = time.strftime("%Y-%m-%d_%H%M%S", time.localtime(self.started))
-        self.path = os.path.join(self.folder, "%s_%s.jsonl" % (stamp, name.replace(" ", "-")))
+        stem = first = os.path.join(self.folder, "%s_%s" % (stamp, name.replace(" ", "-")))
+        n = 1
+        while any(os.path.exists(stem + ext) for ext in (".jsonl", ".jsonl.gz", ".json", ".html")):       # the clock can show the same second twice
+            n += 1
+            stem = "%s_%d" % (first, n)
+        self.path = stem + ".jsonl"
         try:
             os.makedirs(self.folder, exist_ok=True)
             self.file = open(self.path, "w", encoding="utf-8", buffering=1)
@@ -223,19 +230,21 @@ DAMAGED = OSError, EOFError, zlib.error, ValueError, KeyError, TypeError, Attrib
 
 
 def finish(path):
-    """Turns a plain record into summary, report and compressed data. None if it was too short to keep."""
+    """Turns a plain record into summary, report and compressed data. None if it was too short to keep, or its first line is damaged."""
     from . import report
     head, ss = load(path)
-    if not head or not ss or played(ss) < SHORT:
+    if not ss or played(ss) < SHORT:
         os.remove(path)
+        return None
+    if not head:                                        # no report without the game's name and settings, but its seconds aren't ours to delete
         return None
     stem = path[:-len(".jsonl")]
     summary = summarize(head, ss)
     page = report.html(summary, ss, last_time(os.path.dirname(path), summary))
     with open(stem + ".html", "w", encoding="utf-8", errors="replace") as f:       # Windows allows half a character in a name
         f.write(page)
-    with gzip.open(stem + ".jsonl.gz", "wt", encoding="utf-8") as z, open(path, encoding="utf-8") as f:
-        z.write(f.read())
+    with gzip.open(stem + ".jsonl.gz", "wb") as z, open(path, "rb") as f:       # as it is: what a crash left at its end may be no text
+        shutil.copyfileobj(f, z)
     with open(stem + ".json", "w", encoding="utf-8") as f:
         json.dump(summary, f)
     os.remove(path)
@@ -250,7 +259,7 @@ def current(s):
         with open(path, encoding="utf-8") as f:
             if report.MARK in f.read(600):
                 return path
-    except OSError:
+    except (OSError, UnicodeDecodeError):               # the second: it's damaged
         pass
     stem = os.path.splitext(path)[0]
     try:
@@ -263,7 +272,7 @@ def current(s):
             os.replace(name + ".new", name)
     except DAMAGED:
         for name in (stem + ".json.new", path + ".new"):
-            if os.path.exists(name):
+            with contextlib.suppress(OSError):
                 os.remove(name)                         # the old report is still better than none
     return path
 
@@ -322,7 +331,9 @@ def last_time(folder, s):
     from . import since
     if not s["fps_range"] or s["game"].lower() in GENERIC and not s.get("steam"):
         return ""
-    before = lambda x: (x["game"], who(x)) == (s["game"], who(s)) and isinstance(x["start"], (int, float)) and x["start"] < s["start"]
+    # Steam's number is enough, as the name that goes with it can change, or be unreadable once
+    same = lambda x: x.get("steam") == s["steam"] if s.get("steam") else (x["game"], who(x)) == (s["game"], who(s))
+    before = lambda x: same(x) and isinstance(x["start"], (int, float)) and x["start"] < s["start"]
     for x in sorted(filter(before, sessions(folder)), key=lambda x: -x["start"]):       # the files are named by the clock on the wall, which can be set back
         try:
             x = _with_range(x)
@@ -442,15 +453,28 @@ def moved(ss):
     return [min(minutes[cut], usual), max(minutes[-1 - cut], usual)]
 
 
+def with_boost(ss):
+    """[(sample, whether processor boost was on)]. Where that couldn't be read, it was as before in the same G-Helper mode, or as it turns out to be.
+    None if it's never known."""
+    known = lambda s: s.get("boost") is not None
+    last = {s.get("mode"): bool(s["boost"]) for s in reversed(ss) if known(s)}
+    out = []
+    for s in ss:
+        if known(s):
+            last[s.get("mode")] = bool(s["boost"])
+        out.append((s, last.get(s.get("mode"))))
+    return out
+
+
 def by_mode(ss):
     """What the game did in each G-Helper mode, in the order of use; empty without G-Helper.
     A mode in which the user switched processor boost on or off counts as two. All of a mode's numbers are of the same seconds."""
-    parts, on = {}, lambda s: bool(s["boost"]) if s.get("boost") is not None else None
-    many = Counter((s.get("mode"), on(s)) for s in ss)                      # a few seconds are only the change itself
+    parts, ss = {}, with_boost(ss)
+    many = Counter((s.get("mode"), on) for s, on in ss)                     # a few seconds are only the change itself
     both = {m for m, _ in many if min(many[m, True], many[m, False]) >= 10}
-    for s in ss:
+    for s, on in ss:
         if s.get("mode"):
-            name = s["mode"] + (", boost %s" % ("on" if on(s) else "off") if s["mode"] in both else "")
+            name = s["mode"] + (", boost %s" % ("on" if on else "off") if s["mode"] in both else "")
             parts.setdefault(name, []).append(s)        # its own name stays with it as well: see `since`
     out = []
     for name, p in parts.items():

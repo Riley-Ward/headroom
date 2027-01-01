@@ -140,6 +140,8 @@ class Reports(Folder):
         self.assertIn("Headroom saw nothing that was set differently.", self.rows(page)[0])
         self.assertIsNone(self.rows(self.play(3, game=dict(STEAM, steam="77")))[0])
         self.assertEqual([s["steam"] for s in session.sessions(self.dir)], ["77", "1245620", "1245620"])
+        for day, name in ((10, "ELDEN RING: The New Title"), (11, "GameThread"), (12, STEAM["name"])):      # renamed in the shop, or its name couldn't be read
+            self.assertIn("Headroom saw nothing that was set differently.", self.rows(self.play(day, game=dict(STEAM, name=name)))[0], name)
         for day, number, there in ((4, "990", False), (5, "991", False), (6, "990", True)):         # added to Steam from elsewhere, so there's no better name
             page = self.play(day, game={"exe": "main", "name": "main", "steam": number})
             self.assertEqual(self.rows(page)[0] is not None, there, number)
@@ -177,6 +179,16 @@ class Reports(Folder):
     def test_windows_keeps_its_name_for_the_power_mode(self):
         a, b = ({"facts": {"power_mode": m}, "battery": 0, "boost": 1, "modes": [], "play": 400} for m in ("Balanced", "Best performance"))
         self.assertEqual(since.changes(a, b), [("Windows power mode", "Balanced", "Best performance", "Windows' power mode was Balanced last time and Best performance this time")])
+
+    def test_from_one_system_to_the_other(self):
+        """The same laptop with both, and the same folder."""
+        windows = {"power_mode": "Best performance", "gpu_name": "RTX 5070 Laptop GPU", "gpu_driver": "576.02"}
+        linux = on(power_mode="Performance", gpu_name="GeForce RTX 5070 Max-Q / Mobile", gpu_driver="")
+        one = lambda facts: {"facts": facts, "battery": 0, "boost": 1, "modes": [], "play": 400}
+        for a, b, modes in ((windows, linux, ("Best performance", "Performance")), (linux, windows, ("Performance", "Best performance"))):
+            rows = {r[0]: r[1:3] for r in since.changes(one(a), one(b))}
+            self.assertEqual(rows["Power mode"], modes)
+            self.assertFalse({"Windows power mode", "Graphics card"} & rows.keys(), rows)
 
     def test_from_the_launcher_to_the_game(self):
         """The check from before the launcher still holds for the game, though that is another program."""

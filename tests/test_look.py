@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import types
 import unittest
 from unittest import mock
 
@@ -85,10 +86,34 @@ class Report(unittest.TestCase):
         self.assertEqual(d["code"], "cpu_thread")
         self.assertNotIn("boost_off", [c for c in d["also"] if c in rules.contributors(run(20, 0, boost=0), FACTS, {}, "gpu")])
         blob = self.blob(page)
-        (low, fps, code, start), = blob["drops"]
-        point = [p for p in blob["points"] if p[0] <= low][-1]
-        self.assertEqual((point[1], point[9]), (fps, code))
+        (at, fps, code, start), = blob["drops"]
+        self.assertEqual((at, blob["points"][at][1], blob["points"][at][9]), (109, fps, code))
         self.assertEqual(blob["points"][start][9], code)
+
+    def test_a_drop_is_marked_where_it_is(self):
+        """Seconds aren't always whole ones, and a point of a long game covers several."""
+        for length, at, late in ((200, 100, 0), (200, 100, .3), (200, 100, .5), (200, 100, .6), (200, 100, .97), (1000, 100, 0), (1000, 100, .6), (1000, 101, .6)):
+            ss = run(length, 0, g=lambda i: {"fps": {at: 30, at + 1: 31}.get(i, 110)})
+            ss[20]["dt"] += late
+            s, page = self.play(ss)
+            blob = self.blob(page)
+            (k, fps, code, start), = blob["drops"]
+            self.assertEqual((k, blob["points"][k][1], fps), (at // blob["every"], 30, 30), (length, at, late))
+            self.assertEqual(re.search(r'<tr data-n="0"><td>([\d:]+)', page)[1], report.clock(start))       # the table and the chart tell the same time
+            if length == 200:
+                self.assertEqual(start, blob["points"][k][0])
+            shutil.rmtree(self.dir)
+            os.mkdir(self.dir)
+
+    def test_a_moment_elsewhere_changes_no_numbers(self):
+        """A point of a long game can be half of the game and half of the desktop."""
+        away = lambda i: i % 2 or i >= 900
+        s, page = self.play(run(1000, 0, gpu=lambda i: 5 if away(i) else 98, gpu_w=lambda i: 15.0 if away(i) else 125.0,
+                                g=lambda i: {"fg": False, "covers": False, "fps": 1} if away(i) else {"fps": 100}))
+        blob = self.blob(page)
+        self.assertEqual(blob["every"], 2)
+        self.assertEqual({tuple(p[1:4]) for p in blob["points"][50:450]}, {(100, 98, 125)})
+        self.assertEqual({tuple(p[1:4]) for p in blob["points"][450:]}, {(None, 5, 15)})         # with nothing of the game in it, a point has what there is
 
     def test_every_second_counts_in_a_long_game(self):
         s, page = self.play(run(1900, 0, g=lambda i: {"fps": 30 if i in (701, 702, 703) else 110}))
@@ -141,6 +166,33 @@ class Report(unittest.TestCase):
     def test_a_mode_passed_through_is_no_change(self):
         ss = run(60, 0, mode="Balanced") + run(4, 60, mode="Silent") + run(60, 64, mode="Turbo") + run(3, 124, mode="Silent") + run(30, 127, mode="Turbo")
         self.assertEqual(report.mode_changes({"start": ss[0]["t"]}, ss), [[0, "Balanced"], [64, "Turbo"]])
+        for seconds in (9, 10):                         # at the very end too, as the strip of the modes has it
+            end = ss + run(seconds, 157, mode="Silent")
+            names = [x[2] for x in report.mode_stretches({"start": ss[0]["t"], "modes": []}, end)]
+            self.assertEqual([m for _, m in report.mode_changes({"start": ss[0]["t"]}, end)], names)
+            self.assertEqual(names, ["Balanced", "Turbo"] + ["Silent"] * (seconds > 9))
+
+    def test_a_difference_is_that_of_the_numbers_beside_it(self):
+        mode = lambda **k: dict({"name": "A", "seconds": 100, "cpu_top": None, "cpu_w": None, "cpu_c": None, "gpu_lim": None, "gpu_w": None}, **k)
+        for a, b, said in ((dict(cpu_w=40.4, cpu_c=70.4, cpu_top=2750), dict(cpu_w=45.6, cpu_c=74.6, cpu_top=3040),
+                            "ran the fastest core 0.2 GHz faster (3.0 vs 2.8 GHz), drew 6 W more on the processor (46 vs 40 W), and reached 5 °C hotter (75 vs 70 °C)"),
+                           (dict(gpu_lim=100.4), dict(gpu_lim=105.6), "raised the card's allowed limit by 6 W (106 vs 100 W)"),
+                           (dict(gpu_w=105.6), dict(gpu_w=100.4), "drew 6 W less on the card (100 vs 106 W)")):
+            self.assertEqual(report.mode_notes([mode(**a), mode(name="B", **b)]), "Compared with A, B %s." % said)
+
+    def test_a_mode_named_like_a_part_of_one(self):
+        own = [dict(MODES[0], name="Quiet, boost off", gpu_w=60)]
+        s, _ = self.play(run(60, 0, mode="Quiet, boost off") + run(60, 60, mode="Turbo"), facts=dict(FACTS, ghelper=own))
+        self.assertIn("60 W card", report.mode_breakdown(s)[0]["cfg"])
+
+    def test_boost_that_could_not_be_read_is_not_off(self):
+        """It's still what it was before, or what it turns out to be."""
+        s, page = self.play(run(90, 0, mode="Balanced", boost=lambda i: 2 if i >= 40 and i % 5 else None) + run(40, 90, mode="Balanced", boost=lambda i: 0 if i % 5 else None),
+                            facts=dict(FACTS, ghelper=MODES))
+        self.assertEqual([(m["name"], m["seconds"]) for m in s["modes"]], [("Balanced, boost on", 61), ("Balanced, boost off", 39)])
+        self.assertTrue(all(m["cfg"] for m in report.mode_breakdown(s)))                          # both have the settings of the one mode
+        _, raw = session.load(s["report"][:-5] + ".jsonl.gz")
+        self.assertEqual(report.mode_stretches(s, raw), [[0, 91, "Balanced, boost on"], [91, 130, "Balanced, boost off"]])
 
     def test_mode_breakdown_stretches_and_notes(self):
         ss = (run(90, 0, mode="Balanced", boost=0, cpu_top=2700, cpu_w=20.0, gpu_w=75.0, gpu_lim=125.0, gpu=48,
@@ -200,6 +252,40 @@ class Report(unittest.TestCase):
             json.dump(old, f)
         self.assertEqual(read(session.current(s)), page)
         self.assertIn("room", session.sessions(self.dir)[0]["limits"][0])
+
+    def test_a_damaged_report_is_made_anew(self):
+        s, page = self.play(run(120, 0))
+        with open(s["report"], "r+b") as f:
+            f.write(b"\xff\xfe")
+        self.assertEqual(read(session.current(s)), page)
+
+    def test_what_is_in_use_stops_no_report(self):
+        """Another program can hold on to a file, such as one that looks for viruses."""
+        s, _ = self.play(run(120, 0))
+        with open(s["report"], "w", encoding="utf-8") as f:
+            f.write("old")
+        busy = PermissionError(13, "in use")
+        with mock.patch.object(session.os, "replace", side_effect=busy), mock.patch.object(session.os, "remove", side_effect=busy):
+            self.assertEqual(read(session.current(s)), "old")
+
+    def test_deleting_can_be_tried_again(self):
+        """As long as anything of a report is left, it stays in the list."""
+        real = os.remove
+        for busy in (".html", ".jsonl.gz", ".json"):
+            s, _ = self.play(run(120, 0))
+            app = types.SimpleNamespace(sure_report=s["report"], oops="", records=self.dir, _scan_records=lambda: None, fresh=None)
+
+            def remove(path):
+                if path.endswith(busy):
+                    raise PermissionError(13, "in use")
+                real(path)
+            with mock.patch.object(ui.os, "remove", remove):
+                ui.App._delete_report(app, s)
+            self.assertIn("in use", app.oops)
+            self.assertEqual(len(app.rows), 1, busy)
+            app.sure_report = s["report"]
+            ui.App._delete_report(app, app.rows[0])
+            self.assertEqual((os.listdir(self.dir), app.rows), ([], []))
 
     def test_a_full_disk_spares_the_old_report(self):
         s, _ = self.play(run(120, 0))
