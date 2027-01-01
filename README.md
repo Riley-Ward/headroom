@@ -26,7 +26,9 @@ Since Headroom never goes online, it can't tell you about updates by itself, but
 
 ### On Linux
 
-The Linux version is still an early one, so there are [some differences](#what-is-different-on-linux), but it finds the limit in the same way and makes the same kind of report. Download `Headroom-linux-x64.tar.gz` from the [latest release](https://github.com/Riley-Ward/headroom/releases/latest), and then run these two commands in the folder that you downloaded it to:
+The Linux version is still an early one, so there are [some differences](#what-is-different-on-linux), but it finds the limit in the same way and makes the same kind of report. Its download will come with the next release (0.1.4 only has the one for Windows), so until then you'd have to [run the source](#running-the-source) instead.
+
+Once it's there, download `Headroom-linux-x64.tar.gz` from the [latest release](https://github.com/Riley-Ward/headroom/releases/latest), and then run these two commands in the folder that you downloaded it to:
 
 ```bash
 tar xf Headroom-linux-x64.tar.gz
