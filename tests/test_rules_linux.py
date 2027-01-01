@@ -152,15 +152,15 @@ class Wording(unittest.TestCase):
             self.assertIn("(in the game's settings), and look for a limit in MangoHud, Gamescope or the launch options in Steam, if you use them; for a better picture", says)
 
     def test_a_cap_after_a_few_seconds(self):
-        """Only while playing on Linux, and only an even rate at a known cap."""
+        """Only while playing, and only an even rate at a known cap."""
         facts, even = on(refresh=(2560, 1600, 60, 165)), lambda i: {"fps": 60 + (-1) ** i * .1, "thread": .83}
         says = lambda n, g=even, soon=True, **kw: rules.limiter(played(n=n, gpu=62, g=g, **kw), facts, soon=soon)
         self.assertEqual([says(n) for n in (5, 6, 14)], [("reading", "low"), ("cap", "medium"), ("cap", "medium")])
         self.assertEqual(says(20), ("cap", "high"))
-        self.assertEqual([says(n, soon=False)[0] for n in (6, 14, 15)], ["cpu_thread", "cpu_thread", "cap"])        # as on Windows
+        self.assertEqual([says(n, soon=False)[0] for n in (6, 14, 15)], ["cpu_thread", "cpu_thread", "cap"])        # as a report judges
         late = lambda first, rate=60: lambda i: {"fps": rate if i >= first else None, "thread": .83}
         self.assertEqual([says(8, late(k))[0] for k in (8, 7, 5, 4)], ["cpu_thread", "reading", "reading", "cap"])  # without any frame rate, nothing is worth waiting for
-        self.assertEqual([says(9, late(k, 83))[0] for k in (4, 3)], ["reading", "cpu_thread"])                      # even, but at no known cap
+        self.assertEqual([says(9, late(k, 83))[0] for k in (5, 4)], ["reading", "cpu_thread"])                      # even, but at no known cap
         self.assertEqual(says(8, lambda i: {"fps": 60, "thread": .95}), ("reading", "low"))                         # a nearly full core may be the reason as well
         self.assertEqual(says(8, lambda i: {"fps": 97 + i * 7 % 23, "thread": .95}), ("cpu_thread", "high"))
         self.assertEqual(rules.limiter(played(n=8, gpu=98, g=even), facts, soon=True)[0], "gpu_full")

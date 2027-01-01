@@ -329,7 +329,7 @@ def cpu_slowed(ss):
 
 def limiter(ss, facts, base=None, soon=False):
     """(code, confidence) for the latest seconds of play. `base` is the game's early state.
-    `soon`: a few even seconds already point to a cap. Only Linux has that so far, and only for seconds that really followed each other."""
+    `soon`: a few even seconds already point to a cap. Only for seconds that really followed each other."""
     base = base or {}
     if not ss or not ss[-1].get("game"):
         return "none", "high"
@@ -389,11 +389,12 @@ def limiter(ss, facts, base=None, soon=False):
         if cap and (cap[2] or not full):
             return "cap", "high" if cap[1] and not full else "medium"
         # Each look at another window starts the seconds in front anew. Until there are enough, the processor would get the blame
-        if soon:
+        rates = len(vals(cont[-CAP_WINDOW:], "fps", True))
+        if soon and 0 < rates < 15:
             early = find_cap(cont, facts, 4)
-            if early and early[2]:
-                return ("reading", "low") if full else ("cap", "medium")
-            if 0 < len(vals(cont, "fps", True)) < 6:    # the frame rate has only just come, and one hitch says nothing
+            if early and early[1] and (early[2] or not full):           # with more seconds, it would be a cap
+                return ("cap", "medium") if early[2] and not full else ("reading", "low")
+            if rates < 5:                               # the frame rate has only just come, and one hitch says nothing
                 return "reading", "low"
         # a game that runs freely can look like this by chance, so there must be clearly room to spare
         if gpu < 80 and not full and thread < 0.85 and cpu < 75 and not speed_capped(w) and edge_cap(cont, facts):

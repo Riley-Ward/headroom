@@ -97,7 +97,7 @@ class Tracker:
             if len(self.limits) == 60:                  # what the laptop allowed when the game was fresh
                 self.base["gpu_lim"] = sorted(self.limits)[30]
         ss = list(self.recent)
-        code, conf = rules.limiter(ss, facts, self.base, soon=bool(facts.get("linux")))
+        code, conf = rules.limiter(ss, facts, self.base, soon=True)
         if played < rules.SETTLE and code not in ("away", "wrong_gpu", "battery"):
             code, conf = "starting", "low"
         also = [] if code in QUIET else rules.contributors(ss, facts, self.base, code)
@@ -107,8 +107,7 @@ class Tracker:
         if code == "cap":
             seen = ss[-rules.REST:] if rules.resting(ss[-rules.REST:], facts) else \
                 ss[-rules.CAP_WINDOW if rules.find_cap(ss, facts) else -rules.EDGE_WINDOW:]
-            if facts.get("linux"):                      # a cap can show there soon after the game came back, and not as it was before
-                seen = rules.in_front(seen, len(seen))
+            seen = rules.in_front(seen, len(seen))      # a cap can show soon after the game came back, and not as it was before
         main = rules.explain(code, seen, facts, self.base, w)
         also_ex = [rules.explain(c, w, facts, self.base) for c in also]
         if code not in QUIET:
@@ -397,10 +396,10 @@ def summarize(head, ss):
         f, b = facts(run), base(run)
         v = [x for x in rules.vals(run, "fps", True) if x > 0]
         slower = bool(v) and min(v) < 0.75 * rules.median(v)            # coming from a menu is faster than the menu, not slower
-        if rules.resting(run, f, 0.8 if slower else 0.6) or sum(s["code"] == "cap" for s in run) > len(run) / 2:
+        if rules.resting(run, f, 0.8 if slower else 0.6):
             return "cap"
-        if len(run) >= 15:
-            return rules.limiter(run[-20:], f, b)[0]
+        if len(run) >= 15:                              # before that, a recorded "cap" still tells of the time before the drop
+            return "cap" if sum(s["code"] == "cap" for s in run) > len(run) / 2 else rules.limiter(run[-20:], f, b)[0]
         busy = (rules.med(run, "gpu") or 0) >= 80 or rules.med(run, "thread", 0, True) >= 0.8
         if len(run) >= 5 and not busy:                  # a short cutscene: only a flat, well-known rate with room to spare
             long = (run * 3)[:15]

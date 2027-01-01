@@ -124,6 +124,38 @@ class Limiter(unittest.TestCase):
         self.assertEqual(rules.limiter(run(gpu=62, g=flat(137, 0.5, thread=0.5)), FACTS), ("cap", "medium"))   # a cap without a known name
         self.assertIn("just under", rules.cap_name(141, 144))
 
+    # the first seconds of a real game at 60 fps. Windows counts whole frames, so a steady rate is never quite even, and the first second in front has none
+    STEADY = [None, 59.8, 58.8, 60.3, 60.0, 59.2, 61.1, 59.6, 60.2, 59.2, 60.3, 60.1, 59.3, 61.2, 60.3, 59.2, 60.3, 59.9, 60.4, 59.2]
+
+    def test_a_cap_after_a_few_seconds(self):
+        """Each look at another window starts the seconds in front anew. Until a cap was sure, the processor got the blame."""
+        facts = dict(FACTS, refresh=(2560, 1600, 60, 165))
+        def says(n, rate=lambda i: self.STEADY[i], soon=True, gpu=62, thread=0.83):
+            away = run(20, g={"fg": False, "fps": None})
+            return rules.limiter(away + run(n, 120, gpu=gpu, g=lambda i: {"fps": rate(i), "thread": thread}), facts, soon=soon)
+        self.assertEqual([says(n, soon=False)[0] for n in range(6, 17)], ["cpu_thread"] * 10 + ["cap"])
+        self.assertEqual([says(n) for n in (5, 6, 16)], [("reading", "low"), ("cap", "medium"), ("cap", "high")])
+        self.assertEqual({says(n)[0] for n in range(7, 16)}, {"cap", "reading"})                         # not always even enough to say so, but never the processor
+        even, uneven = lambda i: 60 + (-1) ** i * 0.1 if i else None, lambda i: 57 + i * 7 % 11 if i else None
+        self.assertEqual({says(n, even) for n in range(6, 16)}, {("cap", "medium")})
+        self.assertEqual({says(n, uneven) for n in range(6, 16)}, {("cpu_thread", "medium")})            # around 60 by chance, and told as soon as before
+        self.assertEqual({says(n, lambda i: 83 if i else None) for n in range(6, 16)}, {("cpu_thread", "medium")})      # even, but at no known cap
+        self.assertEqual(says(8, even, thread=0.95), ("reading", "low"))                                 # a nearly full core may be the reason as well
+        self.assertEqual(says(8, thread=0.95), ("cpu_thread", "high"))
+        self.assertEqual(says(8, even, gpu=98)[0], "gpu_full")
+        late = lambda first, rate: lambda i: rate(i) if i >= first else None
+        self.assertEqual([says(9, late(k, uneven))[0] for k in (9, 8, 5, 4)], ["cpu_thread", "reading", "reading", "cpu_thread"])   # without any rate, nothing is worth waiting for
+        self.assertEqual([says(9, late(k, even))[0] for k in (6, 5)], ["reading", "cap"])
+
+    def test_a_few_seconds_count_only_until_there_are_enough(self):
+        """With 15 frame rates, or in a game that stands still, all is judged as it always was."""
+        facts = dict(FACTS, refresh=(2560, 1600, 60, 165))
+        for _ in range(400):
+            thread, gpu, by, still = random.choice((.5, .7, .83, .95)), random.choice((40, 62, 88, 98)), random.choice((.1, .7, 1.4, 6)), random.randrange(12)
+            n = random.randrange(20, 40)
+            ss = run(n, gpu=gpu, g=lambda i: {"thread": thread, "fps": 0.0 if n - 1 - still <= i < n - 1 else 60 + random.uniform(-by, by)})
+            self.assertEqual(rules.limiter(ss, facts, soon=True), rules.limiter(ss, facts), (thread, gpu, by, still))
+
     # half a minute of a real game that was capped at 120: a sharp lower edge, and stray seconds above it
     JUMPY = [120.1, 119.7, 122.4, 140.8, 144.6, 128.2, 126.5, 123.7, 122.7, 120.1, 128.8, 139.4, 121.9, 123.5, 121.4,
              120.5, 119.5, 121.3, 119.4, 120.7, 120.2, 121.3, 121.7, 121.2, 120.1, 123.2, 123.5, 119.0, 119.4, 120.0]
