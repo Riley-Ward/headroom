@@ -972,9 +972,11 @@ def precheck(ss, facts):
     off = w[-1].get("eco") and not vals(w[-5:], "gpu")  # what was read before it was switched off says nothing now
     gpu = [] if off else vals(w, "gpu")
     if gpu:
-        g, draws = mean(gpu), med(w, "gpu_w")
+        g, draws, lim = mean(gpu), med(w, "gpu_w"), med(w, "gpu_lim")
+        # A card at rest runs so slowly that a large desktop alone looks like a lot. At a game's speed, that's hardly anything
+        rests = draws is not None and bool(lim) and draws < 0.25 * lim
         apps = listing(top_apps(w, "gpu", 1), lambda v: "%.0f%%" % v)
-        if g >= 10:
+        if g >= 10 and not rests:
             linux = facts.get("linux")                  # nobody tells there which program it is
             add("bad" if g >= 30 else "warn", "Graphics card already %.0f%% busy" % g,
                 ("Used by: %s." % apps if apps else "Which program it is can't be read on Linux yet." if linux else "No single app stands out.") +
@@ -982,7 +984,8 @@ def precheck(ss, facts):
                 "If your game is already running, choose it under Programs. Else close programs that draw a lot, or pause video and animated wallpapers." if linux else
                 "Close these, or pause video and animated wallpapers.")
         else:
-            add("ok", "Graphics card is free", "%.0f%% busy%s." % (g, ", %.0f W" % draws if draws is not None else ""))
+            add("ok", "Graphics card is free", "%.0f%% busy, but it only draws %.0f of %.0f W." % (g, draws, lim) if g >= 10 else
+                "%.0f%% busy%s." % (g, ", %.0f W" % draws if draws is not None else ""))
         used, total = med(w, "vram", 0), med(w, "vram_total", 0)
         if total:
             if used >= 0.25 * total or used >= 4e9:

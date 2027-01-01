@@ -420,10 +420,19 @@ class Precheck(unittest.TestCase):
         x = self.find("Processor already", cpu=31.0, apps=[app("HandBrake", cpu=4.2)])
         self.assertEqual(x["level"], "bad")
         self.assertIn("HandBrake 26%", x["detail"])
-        self.find("Graphics card already", gpu=35, apps=[app("wallpaper64", gpu=33)])
+        self.find("Graphics card already", gpu=35, gpu_w=45.0, apps=[app("wallpaper64", gpu=33)])
         self.find("video memory already", vram=6e9, apps=[app("brave", vram=2e9)])
         self.find("of memory free", ram_free=3e9, apps=[app("chrome", ram=9e9)])
         self.find("Drive", disk=70.0, disk_bps=1e8, apps=[app("steam", io=9e7)])
+
+    def test_a_card_at_rest_is_free(self):
+        """It runs so slowly that drawing the desktop alone took 37% of a real card, at 23 of 200 W. Both real PCs were told to fix that."""
+        says = lambda **kw: [(x["level"], x["title"], x["detail"]) for x in rules.precheck(run(30, game=False, **kw), FACTS)["items"] if x["title"].startswith("Graphics card")]
+        for load, watts, limit in ((37, 23.0, 200.0), (35, 29.0, 130.0)):
+            self.assertEqual(says(gpu=load, gpu_w=watts, gpu_lim=limit), [("ok", "Graphics card is free", "%d%% busy, but it only draws %.0f of %.0f W." % (load, watts, limit))])
+        self.assertEqual(says(gpu=3, gpu_w=24.0), [("ok", "Graphics card is free", "3% busy, 24 W.")])
+        for kw in (dict(gpu_w=62.0, gpu_lim=200.0), dict(gpu_w=None), dict(gpu_w=23.0, gpu_lim=None)):      # a program at work, or the watts can't tell
+            self.assertEqual([x[:2] for x in says(gpu=35, **kw)], [("bad", "Graphics card already 35% busy")], kw)
 
     def test_the_watts_show_the_limit_when_the_counter_does_not(self):
         ss = run(gpu=99, gpu_w=lambda i: 118 + i % 5, gpu_lim=124.5, gpu_mhz=1900, reasons=4)     # seconds of real play
