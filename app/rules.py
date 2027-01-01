@@ -580,12 +580,13 @@ SAY = {"gpu_off": ("The graphics card is switched off", "The graphics card was s
        "cpu_thread": ("One processor core holds the game back", "One processor core held the game back"),
        "waiting": ("No clear limit right now", "No clear limit"),
        "unread": ("The graphics card can't be read", "The graphics card couldn't be read")}
+BLIND = "One processor core or a frame cap holds the game back", "One processor core or a frame cap held the game back"       # without a frame rate
 ABOVE = "The game runs faster than your screen can show", "The game ran faster than your screen can show"
 
 
 def say(x, after=False):
     """The sentence for a finding of `explain`."""
-    return (ABOVE if x.get("plenty") else SAY.get(x["code"], (x["title"],) * 2))[after]
+    return (ABOVE if x.get("plenty") else BLIND if x.get("blind") else SAY.get(x["code"], (x["title"],) * 2))[after]
 
 
 def part(code):
@@ -642,7 +643,7 @@ def explain(code, ss, facts, base=None, now=None):
     watts, lim, top = n("gpu_w"), n("gpu_lim"), facts.get("gpu_max_w") or 0
     hz = (facts.get("refresh") or (0, 0, 0, 0))
     level, title, detail, advice = LEVEL.get(code, "info"), NAME.get(code, code), "", ""
-    mode = mode_now(ss, facts)
+    mode, blind = mode_now(ss, facts), False
     if code == "gpu_off":
         detail = "In G-Helper, GPU Mode is set to Eco, so the graphics card is off and games run on the processor's built-in graphics."
         advice = "In G-Helper, choose Standard under GPU Mode, then start the game again."
@@ -777,7 +778,10 @@ def explain(code, ss, facts, base=None, now=None):
         detail = "The game relies mostly on one processor core (%.0f%%), so other cores can sit idle while the graphics card waits (%.0f%% busy). More cores would not help." % (100 * n("thread", True), n("gpu"))
         advice = "Lower view distance, crowds, shadows, or physics. Lower resolution or texture quality won't help here. In-game %s can, but adds a little input delay." % _more_frames(facts) + _faster_mode(ss, mode, facts) + _second_stick(facts)
         if not vals(ss, "fps", True):
+            blind = True
             detail += " The frame rate can't be read here, and a frame cap can look the same."
+            advice = ("First see if a frame cap is on, such as V-Sync or a limit in the game's settings (some games also have a fixed one), "
+                      "since nothing is wrong then. If there is none, " + advice[0].lower() + advice[1:])
         if boost_off(ss):
             level = "warn"
             detail += " Processor boost is off, which makes that core slower than it could be."
@@ -850,7 +854,7 @@ def explain(code, ss, facts, base=None, now=None):
         level, enough = "ok", "At %.0f fps, the game draws far more frames than your screen can show (%d Hz). " % (n("fps", True), fastest(facts))
         detail = enough + detail
         advice = "Nothing needs changing. More frames would only shorten the input delay a little, while a frame cap would save power and heat."
-    return {"code": code, "level": level, "title": title, "detail": detail.strip(), "advice": advice.strip(), **({"plenty": enough} if enough else {})}
+    return {"code": code, "level": level, "title": title, "detail": detail.strip(), "advice": advice.strip(), **({"plenty": enough} if enough else {}), **({"blind": True} if blind else {})}
 
 
 def _faster_mode(ss, mode, facts):

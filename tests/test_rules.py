@@ -458,7 +458,16 @@ class Precheck(unittest.TestCase):
     def test_without_a_frame_rate_a_cap_is_possible(self):
         ss = run(gpu=40, g={"fps": None, "thread": 0.95})
         self.assertEqual(rules.limiter(ss, FACTS), ("cpu_thread", "medium"))
-        self.assertIn("frame cap can look the same", rules.explain("cpu_thread", ss, FACTS)["detail"])
+        for facts in (FACTS, dict(FACTS, linux="CachyOS", desktop="KDE")):
+            x = rules.explain("cpu_thread", ss, facts)
+            self.assertIn("frame cap can look the same", x["detail"])
+            self.assertEqual([rules.say(x), rules.say(x, True)], ["One processor core or a frame cap holds the game back", "One processor core or a frame cap held the game back"])
+            self.assertTrue(x["advice"].startswith("First see if a frame cap is on, such as V-Sync"), x["advice"])
+            self.assertIn("If there is none, lower view distance", x["advice"])
+        # with a frame rate, a cap would have shown
+        x = rules.explain("cpu_thread", run(gpu=40, g=lambda i: {"fps": 88 + i * 7 % 23, "thread": 0.95}), FACTS)
+        self.assertEqual(rules.say(x, True), "One processor core held the game back")
+        self.assertTrue(x["advice"].startswith("Lower view distance"), x["advice"])
 
     def test_data_that_never_touched_the_drive_names_nobody(self):
         # reading files kept in memory and talking to other programs counts as reading and writing too

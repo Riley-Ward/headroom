@@ -108,7 +108,7 @@ So far, the Linux version has only run next to real games on two PCs, both with 
 
 - Only games from Steam are found automatically. For any others, such as those from Lutris or Heroic, you have to click **This is my game** on the **Programs** page once.
 - AMD and Intel graphics can't be read yet. Headroom still shows the frame rate and the processor's readings with them, but it often can't tell what the limit is.
-- The frame rate comes from the X server, which counts the frames of the game's own window. Because of this, the game doesn't have to fill the screen, but games that draw on Wayland directly (most don't, including nearly everything that runs through Proton) have no frame rate.
+- The frame rate comes from the X server, which counts the frames of the game's own window. Because of this, the game doesn't have to fill the screen, but games that draw on Wayland directly have no frame rate, so Headroom can't tell a frame cap from a busy processor core with them. Most games don't do that, but some of those made for Linux do, and so do Windows games if Wayland is turned on for Proton.
 - The processor's temperature is from its own sensor, so it's more exact than on Windows. Its power usage usually isn't shown, as Linux normally only lets administrators see it.
 - `--check` and `--watch` don't work yet, and Headroom can't see settings that were made with programs like G-Helper.
 - It hasn't been tried in the Steam Deck's gaming mode.

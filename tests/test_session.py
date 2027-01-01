@@ -44,6 +44,16 @@ class Records(unittest.TestCase):
         self.assertNotIn("http://", page.replace("http://www.w3.org/2000/svg", ""))
         self.assertNotIn("https://", page)
 
+    def test_a_game_without_a_frame_rate(self):
+        """A frame cap can't be told from a full core then, and the report says so at the top."""
+        self.feed(run(120, 0, gpu=67, g={"thread": 0.92, "fps": None}))
+        self.feed(run(4, 120, game=False))
+        s, = session.sessions(self.dir)
+        self.assertEqual([x["code"] for x in s["limits"]], ["cpu_thread"])
+        page = read(s["report"])
+        self.assertIn("One processor core or a frame cap held the game back", page)
+        self.assertNotIn("One processor core held the game back", page)
+
     def test_short_play_leaves_nothing(self):
         self.feed(run(40, 0))
         self.feed(run(4, 40, game=False))
