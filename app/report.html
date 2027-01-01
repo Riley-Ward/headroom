@@ -288,9 +288,18 @@ body.fit { height: 100vh; min-height: 420px; display: flex; flex-direction: colu
 @media print {
   * { print-color-adjust: exact }
   nav, #at { display: none }
-  section { break-inside: avoid-page }
-  #tab-data { break-before: page; break-inside: auto }
+  /* a part can be longer than a page, so only what belongs closely together stays on one */
+  section { padding: 18px 0 20px }
+  .room, .limits-wrap, .details, .mode-split, .mode-budget, .mode-timeline, .check, #plot, tr { break-inside: avoid }
+  h3, #strip { break-after: avoid }
+  .note { break-before: avoid }
+  .scroll { overflow: visible }
+  #tab-data { break-before: page; padding-top: 0 }
+  .data table { font-size: 10px; line-height: 1.2 }
+  .data th { font-size: 9px; vertical-align: bottom }
+  .data th, .data td { padding: 2px 10px 2px 0 }
   .overview-grid, .modes-grid { display: block }
+  .limits-wrap, .room, .also, .no-check { margin-top: 24px }
   .overview-rail, .modes-rail { border-left: 0; padding-left: 0; margin-top: 24px }
   .overview-main, .modes-main { padding-right: 0 }
   svg { height: auto }
@@ -372,7 +381,7 @@ const METRICS = [
 const color = c => 'var(' + ({ cpu: CPU, gpu: CARD }[parts[c]] || '--mute') + ')';
 const has = m => m.lines.some(l => points.some(p => p[l[0]] != null));
 let shown = Math.max(0, METRICS.findIndex(has)), cursor = null;
-const holds = t => Math.max(0, points.findLastIndex(p => p[0] <= t)), dropAt = k => drops.find(d => holds(d[0]) === k);
+const holds = t => Math.max(0, points.findLastIndex(p => p[0] <= t)), dropAt = k => drops.find(d => d[0] === k);         /* a drop's first number is its point */
 const buttons = METRICS.map((m, i) => { const b = make('button', { type: 'button', onclick() { shown = i; draw() } }, make('em', { textContent: m.name }), make('div')); $('strip').append(b); return b });
 
 function read(k) {                                  /* the numbers at a moment, or the usual ones */
@@ -427,7 +436,7 @@ function draw() {
   }
   const lw = H >= 460 ? 2 : 1.75;
   m.lines.forEach(([i, , c]) => put(svg, 'path', { d: path(i), fill: 'none', stroke: `var(${c})`, 'stroke-width': lw, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
-  if (!shown) drops.map(d => points[holds(d[0])]).filter(p => p[1] != null).forEach(p => put(svg, 'circle', { cx: X(p[0]), cy: Y(p[1]), r: 5, fill: 'var(--ground)', stroke: 'var(--ink)', 'stroke-width': 2 }));
+  if (!shown) drops.map(d => points[d[0]]).filter(p => p[1] != null).forEach(p => put(svg, 'circle', { cx: X(p[0]), cy: Y(p[1]), r: 5, fill: 'var(--ground)', stroke: 'var(--ink)', 'stroke-width': 2 }));
   /* what limited the frame rate, on the same time axis */
   put(svg, 'rect', { x: L, y: B + 18, width: R - L, height: barH, fill: 'var(--track)' });
   for (let a = 0, k = 1; k <= points.length; k++) if (k === points.length || points[k][9] !== points[a][9]) {
@@ -439,7 +448,7 @@ function draw() {
   const dots = m.lines.map(([, , c]) => put(svg, 'circle', { r: 4.5, fill: `var(${c})`, stroke: 'var(--ground)', 'stroke-width': 2, visibility: 'hidden' }));
   const point = k => {
     cursor = k; read(k); line.setAttribute('visibility', k == null ? 'hidden' : 'visible');
-    document.querySelectorAll('.drops tbody tr').forEach(r => r.classList.toggle('on', k != null && holds(drops[r.dataset.n][0]) === k));
+    document.querySelectorAll('.drops tbody tr').forEach(r => r.classList.toggle('on', k != null && drops[r.dataset.n][0] === k));
     if (k != null) { line.setAttribute('x1', X(points[k][0])); line.setAttribute('x2', X(points[k][0])) }
     dots.forEach((d, n) => { const v = k == null ? null : points[k][m.lines[n][0]]; d.setAttribute('visibility', v == null ? 'hidden' : 'visible'); if (v != null) { d.setAttribute('cx', X(points[k][0])); d.setAttribute('cy', Y(v)) } });
   };
@@ -450,7 +459,7 @@ function draw() {
 }
 const nearest = t => { let b = 0; points.forEach((p, i) => { if (Math.abs(p[0] - t) < Math.abs(points[b][0] - t)) b = i }); return b };
 document.querySelectorAll('.drops tbody tr').forEach(r => {
-  const go = () => { shown = 0; cursor = holds(drops[r.dataset.n][0]); draw(); $('strip').scrollIntoView({ block: 'nearest' }) };
+  const go = () => { shown = 0; cursor = drops[r.dataset.n][0]; draw(); $('strip').scrollIntoView({ block: 'nearest' }) };
   r.tabIndex = 0; r.addEventListener('click', go); r.addEventListener('keydown', e => { if (e.key === 'Enter') go() });
 });
 document.querySelectorAll('.mseg').forEach(b => {

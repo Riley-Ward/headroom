@@ -1,7 +1,12 @@
 """Tests for side-by-side HTML comparison of two saved reports."""
+import os
+import shutil
+import tempfile
+import types
 import unittest
+from unittest import mock
 
-from app import compare
+from app import compare, ui
 from tests.fake import FACTS
 
 
@@ -17,6 +22,34 @@ def summary(game="Overwatch", start=1798600000, fps=160.0, fps_low=120.0, gpu_w=
         "dips": [],
         "modes": [{"name": mode, "seconds": 270, "fps": fps, "gpu_w": gpu_w, "cpu_w": cpu_w, "cpu_top": 2700, "gpu_lim": gpu_lim, "cpu_c": cpu_c, "code": code}],
     }
+
+
+class Saving(unittest.TestCase):
+    """The window's part: it writes the page and opens it."""
+
+    def setUp(self):
+        self.dir = os.path.join(tempfile.mkdtemp(), "comparisons")
+        self.addCleanup(shutil.rmtree, os.path.dirname(self.dir))
+
+    def compare(self, **b):
+        rows = [dict(summary(), report="a"), dict(summary(start=1798700000, **b), report="b")]
+        app = types.SimpleNamespace(picked=["a", "b"], rows=rows, comparisons=self.dir, oops="", compare_mode=True, opened=[])
+        app._start = lambda path, what: app.opened.append(path)
+        ui.App._run_compare(app)
+        return app
+
+    def test_half_a_character_in_a_name(self):
+        app = self.compare(game="Half\ud83d")
+        self.assertEqual((app.oops, [os.path.join(self.dir, n) for n in os.listdir(self.dir)]), ("", app.opened))
+        with open(app.opened[0], encoding="utf-8") as f:
+            self.assertTrue(f.read().rstrip().endswith("</html>"))
+
+    def test_a_full_disk_leaves_nothing_half_written(self):
+        full = OSError(28, "No space left on device")
+        with mock.patch.object(ui.os, "replace", side_effect=full):
+            app = self.compare()
+        self.assertIn("No space left", app.oops)
+        self.assertEqual((os.listdir(self.dir), app.opened, app.compare_mode), ([], [], True))
 
 
 class Compare(unittest.TestCase):

@@ -54,10 +54,11 @@ def changes(a, b):
     def add(row, was, now, name=None, text="%s was %s last time and %s this time", own=True, cap=_cap):
         out.append((row, cap(was), cap(now), text % (name or row[0].lower() + row[1:], was, now) if own else ""))
 
+    linux = fa.get("linux") or fb.get("linux")
     for key, row, name in (("gpu_name", "Graphics card", "the graphics card"), ("cpu_name", "Processor", "the processor"),
                            ("gpu_driver", "Graphics driver", "the graphics driver"), ("linux", "System", "the system"),
                            ("display_card", "Screen driven by", "the chip that drives the screen")):
-        if key == "gpu_name" and fb.get("linux") and not (fa.get("gpu_driver") and fb.get("gpu_driver")):
+        if key == "gpu_name" and linux and not (fa.get("gpu_driver") and fb.get("gpu_driver")):
             continue                                    # a card that slept through a game has another name: the one in the system's list of hardware
         if fa.get(key) and fb.get(key) and fa[key] != fb[key]:
             add(row, fa[key], fb[key], name)
@@ -79,7 +80,7 @@ def changes(a, b):
         add("Processor boost", _on(a["boost"]), _on(b["boost"]), own=not follows)
     main = lambda modes: max(modes, key=lambda n: modes[n][1])
     if fa.get("power_mode") and fb.get("power_mode") and fa["power_mode"] != fb["power_mode"] and (not moved or main(ma) == main(mb)):
-        add(*("Power mode", fa["power_mode"], fb["power_mode"], "the power mode") if fb.get("linux") else
+        add(*("Power mode", fa["power_mode"], fb["power_mode"], "the power mode") if linux else
             ("Windows power mode", fa["power_mode"], fb["power_mode"], "Windows' power mode"))
     for n in mb:                                        # modes of both games, whose own settings may have been changed
         pa, pb = (next((m for m in f.get("ghelper") or () if m.get("n", m["name"]) == n), None) for f in (fa, fb))

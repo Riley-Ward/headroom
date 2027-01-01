@@ -8,7 +8,7 @@ from collections import Counter
 
 from . import look, rules
 
-MARK = '<meta name="generator" content="Headroom report 6">'     # a report without it is made anew when opened
+MARK = '<meta name="generator" content="Headroom report 7">'     # a report without it is made anew when opened
 ENOUGH = 30             # judged seconds below which a report draws no conclusion
 WINDOWS = {                                             # what a report says of the readings, as the game's own system took them
     "unread": "It can be only while the game fills the screen.",
@@ -77,9 +77,11 @@ def buckets(summary, ss, most=600):
         b = ss[i:i + size]
         dips_in = dip_codes(b)
         code = Counter(dips_in).most_common(1)[0][0] if dips_in else Counter(map(during, b)).most_common(1)[0][0]
-        fps = rules.vals([s for s in b if s["code"] != "away"], "fps", True)
+        here = [s for s in b if s["code"] != "away"]
+        fps, start = rules.vals(here, "fps", True), b[0]["t"]
+        b = here or b                                   # a moment on the desktop says nothing about the game
         r = lambda v: None if v is None else round(v)
-        out.append([round(b[0]["t"] - summary["start"]), r(min(fps)) if fps else None, r(rules.med(b, "gpu")),
+        out.append([round(start - summary["start"]), r(min(fps)) if fps else None, r(rules.med(b, "gpu")),
                     r(rules.med(b, "gpu_w")), r(rules.med(b, "gpu_lim")), r(rules.med(b, "gpu_c")),
                     r(rules.med(b, "cpu_c")), r(rules.med(b, "cpu_w")), r(rules.med(b, "cpu")), "" if code in QUIET else code])
     return out, size
@@ -96,6 +98,8 @@ def mode_changes(summary, ss):
                     if out[-1][1] == s["mode"]:
                         continue
                 out.append([round(s["t"] - summary["start"]), s["mode"]])
+    if len(out) > 1 and ss[-1]["t"] + ss[-1]["dt"] - summary["start"] - out[-1][0] < 10:
+        out.pop()
     return out
 
 
@@ -173,20 +177,21 @@ def together(limits):
 
 def mode_stretches(summary, ss):
     """[[start_sec, end_sec, label], …]; short (<10 s) transient switches are folded into neighbors."""
+    from .session import with_boost
     start = summary["start"]
     with_mode = [x for x in ss if x.get("mode")]
     if not with_mode:
         return []
     split = {m["name"] for m in summary["modes"]}       # the same names as in the table
 
-    def label_of(x):
-        name = "%s, boost %s" % (x["mode"], "on" if x.get("boost") else "off")
+    def label_of(x, on):
+        name = "%s, boost %s" % (x["mode"], "on" if on else "off")
         return name if name in split else x["mode"]
     out = []
-    for x in with_mode:
+    for x, on in with_boost(with_mode):
         t0 = max(0.0, x["t"] - start)
         t1 = max(t0, t0 + (x.get("dt") or 1.0))
-        name = label_of(x)
+        name = label_of(x, on)
         if not out or out[-1][2] != name:
             if len(out) > 1 and out[-1][1] - out[-1][0] < 10:
                 out.pop()
@@ -221,7 +226,7 @@ def _cfg_text(cfg):
 def mode_breakdown(s):
     """The summary's G-Helper modes, with what limited each and how it is set up."""
     cfg_map = {c["name"]: c for c in (s.get("facts") or {}).get("ghelper") or ()}
-    return [dict(m, cfg=_cfg_text(cfg_map.get(m["name"].split(", boost ", 1)[0])), limits=together(
+    return [dict(m, cfg=_cfg_text(cfg_map.get(m["mode"])), limits=together(
         [{"code": c, "title": rules.NAME.get(c, c), "share": n / m["seconds"], "seconds": n, "detail": "", "advice": ""} for c, n in m["codes"]]))
         for m in s.get("modes") or ()]
 
@@ -233,21 +238,22 @@ def mode_notes(detail):
     top2 = sorted(range(len(detail)), key=lambda i: -detail[i]["seconds"])[:2]
     i0, i1 = min(top2), max(top2)
     a, b = detail[i0], detail[i1]
+    less = lambda y, x, d=0: round(y, d) - round(x, d)  # of the numbers as they're shown, so that it adds up for the reader
     parts = []
     if a.get("cpu_top") and b.get("cpu_top") and abs(b["cpu_top"] - a["cpu_top"]) >= 250:
-        d = (b["cpu_top"] - a["cpu_top"]) / 1000
+        d = less(b["cpu_top"] / 1000, a["cpu_top"] / 1000, 1)
         parts.append("ran the fastest core %.1f GHz %s (%.1f vs %.1f GHz)" % (abs(d), "faster" if d > 0 else "slower", b["cpu_top"] / 1000, a["cpu_top"] / 1000))
     if a.get("cpu_w") is not None and b.get("cpu_w") is not None and abs(b["cpu_w"] - a["cpu_w"]) >= 5:
-        d = b["cpu_w"] - a["cpu_w"]
+        d = less(b["cpu_w"], a["cpu_w"])
         parts.append("drew %.0f W %s on the processor (%.0f vs %.0f W)" % (abs(d), "more" if d > 0 else "less", b["cpu_w"], a["cpu_w"]))
     if a.get("cpu_c") is not None and b.get("cpu_c") is not None and abs(b["cpu_c"] - a["cpu_c"]) >= 4:
-        d = b["cpu_c"] - a["cpu_c"]
+        d = less(b["cpu_c"], a["cpu_c"])
         parts.append("reached %.0f °C %s (%.0f vs %.0f °C)" % (abs(d), "hotter" if d > 0 else "cooler", b["cpu_c"], a["cpu_c"]))
     if a.get("gpu_lim") and b.get("gpu_lim") and abs(b["gpu_lim"] - a["gpu_lim"]) >= 5:
-        d = b["gpu_lim"] - a["gpu_lim"]
+        d = less(b["gpu_lim"], a["gpu_lim"])
         parts.append("%s the card's allowed limit by %.0f W (%.0f vs %.0f W)" % ("raised" if d > 0 else "lowered", abs(d), b["gpu_lim"], a["gpu_lim"]))
     elif a.get("gpu_w") is not None and b.get("gpu_w") is not None and abs(b["gpu_w"] - a["gpu_w"]) >= 5:
-        d = b["gpu_w"] - a["gpu_w"]
+        d = less(b["gpu_w"], a["gpu_w"])
         parts.append("drew %.0f W %s on the card (%.0f vs %.0f W)" % (abs(d), "more" if d > 0 else "less", b["gpu_w"], a["gpu_w"]))
     if not parts:
         return ""
@@ -285,7 +291,7 @@ def html(s, ss, last=""):
     also_names = lambda d: "; ".join([rules.NAME.get(d["code"], d["code"])] + [rules.NAME.get(c, c) for c in d["also"]]
                                      + (["busy app: " + rules.label(d["app"])] if d["app"] else []))
     drops = "".join('<tr data-n="%d"><td>%s<td class="num">%.0f fps<td class="num">%.0f fps<td class="num">%d s<td>%s' % (
-        i, clock(d["t"] - start), d["fps"], d["usual"], d["seconds"], esc(also_names(d))) for i, d in enumerate(s["dips"]))
+        i, clock(round(d["t"] - start)), d["fps"], d["usual"], d["seconds"], esc(also_names(d))) for i, d in enumerate(s["dips"]))
     note = "Stretches at a steady cap, such as menus at 60 fps, are left out." + (
         " Each point of the chart covers %d seconds and shows the lowest frame rate in them." % size if size > 1 else "")
     drops = ('<h3>Biggest drops</h3><div class="scroll"><table class="drops"><thead><tr><th>At<th class="num">Fell to<th class="num">Usual<th class="num">Lasted'
@@ -414,7 +420,7 @@ def html(s, ss, last=""):
         "limits": limits, "last": last, "also": also, "details": session_details(s, facts, used), "key": key, "drops": drops, "modes": modes, "before": before, "table": table,
         "every": "Each row covers %d seconds and shows the lowest frame rate in them." % size if size > 1 else "One row per second.",
         "blob": json.dumps({"points": points, "names": {c: rules.NAME.get(c, c) for c in codes}, "parts": {c: rules.part(c) for c in codes},
-                            "modes": mode_changes(s, ss), "drops": [[round(d["low"] - start, 1), round(d["fps"]), d["code"], round(d["t"] - start)] for d in s["dips"]],
+                            "modes": mode_changes(s, ss), "drops": [[sum(x["t"] < d["low"] for x in ss) // size, round(d["fps"]), d["code"], round(d["t"] - start)] for d in s["dips"]],
                             "every": size,
                             "usual": [None, s["fps"]] + [s["usual"][k] for k in ("gpu", "gpu_w", "gpu_lim", "gpu_c", "cpu_c", "cpu_w", "cpu")]}).replace("<", "\\u003c"),      # nothing in it can end or upset the script
     }

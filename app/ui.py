@@ -1,4 +1,5 @@
 """The window. Each page is drawn on one canvas, anew whenever something changes, so there are no widgets to keep in step."""
+import contextlib
 import ctypes as C
 import json
 import os
@@ -1447,9 +1448,12 @@ class App:
         out = os.path.join(self.comparisons, "compare_%s.html" % time.strftime("%Y-%m-%d_%H%M%S"))
         try:
             os.makedirs(self.comparisons, exist_ok=True)
-            with open(out, "w", encoding="utf-8") as f:
+            with open(out + ".new", "w", encoding="utf-8", errors="replace") as f:         # Windows allows half a character in a name
                 f.write(compare.html(a, b))
+            os.replace(out + ".new", out)
         except OSError as e:
+            with contextlib.suppress(OSError):
+                os.remove(out + ".new")
             self.oops = "The comparison could not be saved: %s" % (e.strerror or e)
             return
         self.compare_mode, self.picked = False, []
@@ -1464,7 +1468,7 @@ class App:
         self.sure_report = None
         stem = os.path.splitext(path)[0]
         try:
-            for ext in (".html", ".json", ".jsonl.gz"):
+            for ext in (".html", ".jsonl.gz", ".json"):        # the last one keeps it in the list, to try again if a file is in use
                 p = stem + ext
                 if os.path.exists(p):
                     os.remove(p)

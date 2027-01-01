@@ -1,4 +1,4 @@
-import json, os, random, shutil, tempfile, unittest
+import gzip, json, os, random, shutil, tempfile, unittest
 from unittest import mock
 from tests.fake import FACTS, app, run, sample
 from app import ghelper, rules, session, ui
@@ -311,6 +311,52 @@ class Records(unittest.TestCase):
         self.t.file.close()
         session.recover(self.dir)
         self.assertEqual(len(session.sessions(self.dir)), 1)
+
+    def test_bytes_that_are_no_text_cost_no_report(self):
+        """As a power cut can leave them at the end of a record."""
+        self.play()
+        self.t.file.close()
+        with open(self.t.path, "ab") as f:
+            f.write(b'\xff\xfe{"half')
+        with open(self.t.path, "rb") as f:
+            raw = f.read()
+        session.recover(self.dir)
+        s, = session.sessions(self.dir)
+        self.assertEqual(sorted(os.path.splitext(f)[1] for f in os.listdir(self.dir)), [".gz", ".html", ".json"])
+        with gzip.open(s["report"][:-5] + ".jsonl.gz") as f:
+            self.assertEqual(f.read(), raw)                               # byte by byte what was written during the game
+
+    def test_a_damaged_first_line_deletes_nothing(self):
+        """The game's name and settings are in it, but all of its seconds come after it."""
+        for seconds, kept in ((120, 1), (40, 0)):
+            self.feed(run(seconds, 0))
+            self.t._shut()
+            with open(self.t.path, "rb") as f:
+                raw = f.read()[40:]
+            with open(self.t.path, "wb") as f:
+                f.write(raw)
+            self.t.game = None
+            self.assertIsNone(session.finish(self.t.path))
+            session.recover(self.dir)
+            self.assertEqual(len(os.listdir(self.dir)), kept, seconds)    # one that would have been too short anyway is no loss
+            if kept:
+                with open(self.t.path, "rb") as f:
+                    self.assertEqual(f.read(), raw)
+                os.remove(self.t.path)
+
+    def test_the_same_second_twice(self):
+        """In autumn, the clock shows one hour twice."""
+        for fps in (100, 50, 75):
+            self.feed(run(90, 0, g={"fps": fps}) + run(4, 90, game=False))
+        found = session.sessions(self.dir)
+        self.assertEqual(sorted(s["fps"] for s in found), [50, 75, 100])
+        self.assertEqual(sorted(os.path.basename(s["report"]).split("_", 2)[2] for s in found), ["Test-Game.html", "Test-Game_2.html", "Test-Game_3.html"])
+        for s in found:
+            os.remove(s["report"])
+            os.remove(s["report"][:-5] + ".json")
+        self.feed(run(5, 0))                                              # what is left of a report counts as well
+        self.assertTrue(self.t.path.endswith("Test-Game_4.jsonl"), self.t.path)
+        self.t.close()
 
     def test_damaged_files_stop_nothing(self):
         def put(name, text):
