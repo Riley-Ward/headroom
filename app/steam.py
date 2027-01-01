@@ -14,12 +14,12 @@ TOOLS = {
     "reaper", "steam-launch-wr", "srt-bwrap", "pv-bwrap", "bwrap", "pv-adverb", "pressure-vessel", "steam-runtime-l", "steam-runtime-s",
     "sh", "bash", "env", "python3", "python", "proton", "umu-run", "gamescope", "gamescope-wl", "gamescopereaper", "gamemoderun", "mangohud", "mangoapp",
     "game-performanc", "wine", "wine64", "wine-preloader", "wine64-preloade", "wineserver", "wineserver64", "wineboot.exe", "winedevice.exe",
-    "services.exe", "plugplay.exe", "svchost.exe", "explorer.exe", "rpcss.exe", "tabtip.exe", "conhost.exe", "start.exe", "cmd.exe", "winemenubuilde",
+    "services.exe", "plugplay.exe", "svchost.exe", "explorer.exe", "rpcss.exe", "tabtip.exe", "conhost.exe", "start.exe", "cmd.exe", "winemenubuilder",
     "xalia.exe", "steam.exe", "iscriptevaluato", "gameoverlayui", "steamwebhelper", "fossilize_repla", "lutris-wrapper", "lutris-wrapper:", "legendary", "gogdl", "nile",
 }
 # What Wine runs for all Windows programs together. It's below Steam's `reaper` as well, but with other launchers it can be anywhere.
 WINE = {"wineserver", "wineserver64", "wineboot.exe", "winedevice.exe", "services.exe", "plugplay.exe", "svchost.exe", "explorer.exe", "rpcss.exe", "tabtip.exe",
-        "conhost.exe", "winemenubuilde", "xalia.exe"}
+        "conhost.exe", "winemenubuilder", "xalia.exe"}
 NOT_GAMES = {"250820"}                                  # SteamVR
 LETTERS = 15                                            # of a program's name; the kernel tells no more
 KNOWN = TOOLS | {x[:LETTERS] for n in games.NOT_GAMES for x in (n, n + ".exe")}
@@ -59,7 +59,7 @@ def app_name(number):
     for d in libraries:
         name = _value(linux.files.read("%s/steamapps/appmanifest_%s.acf" % (d, number)), "name")
         if name:
-            return re.sub("[\u00ae\u2122]", "", name[0]).strip()
+            return linux._tidy(re.sub("[\u00ae\u2122]", "", name[0]), 200)
     return ""
 
 
@@ -151,7 +151,7 @@ class Finder:
             top, way = p, {p.pid}                       # up through what only starts it, to have what runs beside it as well
             while True:
                 q = procs.get(top.parent)
-                if not q or q.pid < 2 or q.pid in way or q.name != p.name and q.name.lower() not in TOOLS:
+                if not q or q.pid < 2 or q.pid in way or q.typed or q.name != p.name and q.name.lower() not in TOOLS:       # a terminal's shell starts all sorts of things
                     break
                 top = q
                 way.add(q.pid)
@@ -203,7 +203,7 @@ class Finder:
         which, ready, self.family, self.number, self.name = best[0], best[1], set(best[2]), best[3], best[4]
         rank = lambda q: (word(q.name) in always, q.private)                # the user's word counts more than the size
         p, old = max(ready, key=rank), next((q for q in ready if key(q) == self.current), None)
-        if old and rank(p)[0] == rank(old)[0] and p.private < 2 * old.private:
+        if old and rank(p)[0] == rank(old)[0] and p.private < 2 * old.private and p.pid != fg_pid:
             p = old
         if not old or p is old:
             self.larger = None

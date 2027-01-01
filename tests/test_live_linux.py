@@ -628,7 +628,13 @@ class Download(unittest.TestCase):
             self.assertTrue(json.load(f)["version"])
         p = subprocess.run([program, "--watch"], env=dict(QUIET, **env), capture_output=True, text=True, timeout=60)
         self.assertEqual((p.returncode, p.stdout), (1, ""))
-        self.assertIn("./headroom, or the same with --probe", p.stderr)
+        self.assertIn("\n  %s --probe" % program, p.stderr)
+        p = subprocess.run([program, "--help"], env=dict(QUIET, **env), capture_output=True, text=True, timeout=60)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIn(program, p.stdout)
+        p = subprocess.run([program], env=dict(QUIET, **env, DISPLAY=""), capture_output=True, text=True, timeout=60)       # no desktop at all
+        self.assertEqual((p.returncode, p.stdout), (1, ""))
+        self.assertIn("Headroom needs a desktop for its window", p.stderr)
 
     def test_a_link_opens_with_the_systems_own_libraries(self):
         """Else the browser would load Headroom's, which can be too old for it."""

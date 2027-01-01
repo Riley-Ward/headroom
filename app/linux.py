@@ -84,10 +84,11 @@ def system(name, kind="CDLL", **how):
 # ---------------------------------------------------------------- processes
 
 class Proc:
-    __slots__ = ("pid", "name", "cpu100ns", "created", "private", "io", "threads", "parent")
+    __slots__ = ("pid", "name", "cpu100ns", "created", "private", "io", "threads", "parent", "typed")
 
-    def __init__(self, pid, name, cpu, created, private, io, threads, parent=0):
+    def __init__(self, pid, name, cpu, created, private, io, threads, parent=0, typed=False):
         self.pid, self.name, self.cpu100ns, self.parent = pid, name, cpu, parent
+        self.typed = typed                              # the first program of a terminal: the shell that the user types into
         self.created, self.private, self.io, self.threads = created, private, io, threads
 
 
@@ -111,19 +112,21 @@ def processes(threads_of=None):
         try:
             pid, (name, f) = int(n), _stat(said)
             parent, flags, cpu, created, private = int(f[1]), int(f[6]), int(f[11]) + int(f[12]), int(f[19]), int(f[21]) * PAGE
+            typed = f[3] == n and f[4] != "0"           # it leads its session, and that has a terminal
             if private >= _BIG:                         # without what it shares with others
                 m = (files.read("/proc/%s/statm" % n) or "").split()
-                private = (int(m[1]) - int(m[2])) * PAGE if len(m) > 2 else private
+                private = max(0, int(m[1]) - int(m[2])) * PAGE if len(m) > 2 else private
         except (IndexError, ValueError):
             continue
         threads = {}
         if pid == threads_of:
             for t in files.names("/proc/%s/task" % n):
                 f = _stat(files.read("/proc/%s/task/%s/stat" % (n, t)) or "")[1]
-                if len(f) > 12:
+                if len(f) > 12 and (t + f[11] + f[12]).isdigit():
                     threads[int(t)] = (int(f[11]) + int(f[12])) * TICK
         # how much a program reads and writes isn't open to everyone, so it stays 0
-        out[pid] = Proc(pid, "Linux kernel" if flags & _KERNEL else name, cpu * TICK, created, private, 0, threads if pid == threads_of else None, parent)
+        name = "Linux kernel" if flags & _KERNEL else name if name.isprintable() else _tidy(name)
+        out[pid] = Proc(pid, name, cpu * TICK, created, private, 0, threads if pid == threads_of else None, parent, typed)
     return out
 
 
@@ -179,8 +182,9 @@ class Counters:
             wanted = {"coretemp": ("Package id 0",), "k10temp": ("Tdie", "Tctl"), "zenpower": ("Tdie", "Tctl")}.get(files.read(h + "/name"), ())
             labels = {files.read(p): p for p in files.find(h + "/temp*_label")} if wanted else {}
             for w in wanted:
-                if w in labels:
-                    return labels[w].replace("_label", "_input")
+                at = labels.get(w, "").replace("_label", "_input")
+                if at and _num(at) is not None:
+                    return at
         return None
 
     def _whole(self, name):
@@ -198,7 +202,7 @@ class Counters:
                 n = [int(x) for x in f[3:13]]
                 disks[f[2]] = n[0] + n[4], n[2] + n[6], n[3] + n[7], n[9]
         vm = dict(line.split(None, 1) for line in (files.read("/proc/vmstat") or "").split("\n") if " " in line)
-        return {"t": time.monotonic(), "cpu": _cpu_line(), "disks": disks, "energy": _nums(z + "/energy_uj" for z in self.meters),
+        return {"t": time.monotonic(), "cpu": _cpu_line(), "disks": disks, "energy": {z: v for z in self.meters for v in _nums([z + "/energy_uj"])},
                 "slowed": {p: v for p in self.slowed for v in _nums([p])},
                 # memory that was pushed out and is needed again: programs' own, and files'
                 "pages": sum(int(vm.get(k, 0)) for k in ("pswpin", "workingset_refault_file"))}
@@ -228,7 +232,7 @@ class Counters:
             out["pages_in"] = [("_Total", max(0, b["pages"] - a["pages"]) / dt)]
             if max((v - a["slowed"].get(p, v) for p, v in b["slowed"].items()), default=0) >= self.HOT * 1000 * dt:
                 out["zone_reason"] = [("Processor", 1)]                             # Windows' number for heat
-            watts = [(y - x) / 1000 / dt for x, y in zip(a["energy"], b["energy"])]
+            watts = [(y - a["energy"][z]) / 1000 / dt for z, y in b["energy"].items()] if a["energy"].keys() == b["energy"].keys() else []
             if watts and min(watts) >= 0:               # below 0: a meter has started again from the beginning
                 out["energy"] = [("RAPL_Package%d_PKG" % i, w) for i, w in enumerate(watts)]
         self.c.update(dict.fromkeys(k for k, v in out.items() if v))
@@ -399,7 +403,7 @@ class FrameCounter(screens.Frames):
 # ---------------------------------------------------------------- power, memory, settings
 
 def power():
-    out, plugs, amount, cells = {"ac": True, "batt": None, "saver": False, "batt_w": 0.0}, [], [], []
+    out, plugs, amount, cells = {"ac": True, "batt": None, "saver": False, "batt_w": None}, [], [], []
     for s in files.find("/sys/class/power_supply/*"):
         if files.read(s + "/scope") == "Device":        # a mouse or a headset
             continue
@@ -411,7 +415,7 @@ def power():
             amount += _nums([s + "/capacity"])
             volt, amp, watt = (_num(s + "/" + k) for k in ("voltage_now", "current_now", "power_now"))
             w = abs(watt) / 1e6 if watt is not None else abs(volt * amp) / 1e12 if volt is not None and amp is not None else 0.0
-            out["batt_w"] += {"Discharging": -w, "Charging": w}.get(doing, 0.0)         # below 0: draining
+            out["batt_w"] = (out["batt_w"] or 0.0) + {"Discharging": -w, "Charging": w}.get(doing, 0.0)     # below 0: draining
     # A USB-C port with nothing in it counts as a charger that isn't plugged in, and desktop PCs have such ports too
     if cells:
         out["ac"] = any(plugs) or ("Charging" in cells if plugs else "Discharging" not in cells)
@@ -482,7 +486,7 @@ def memory_sticks():
         if s.get("PRESENT") == "0":
             continue
         kind, form = s.get("TYPE", ""), s.get("FORM_FACTOR", "")
-        if kind in _NO_MEMORY or not s.get("SIZE", "").isdigit():
+        if kind in _NO_MEMORY or not s.get("SIZE", "").isdigit() or not int(s["SIZE"]):
             sure = False
             continue
         number = lambda k: int(s[k]) if s.get(k, "").isdigit() and int(s[k]) else None

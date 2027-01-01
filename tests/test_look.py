@@ -235,6 +235,32 @@ class Report(unittest.TestCase):
         self.assertEqual(read(session.current(s)), "old")
 
 
+class Links(unittest.TestCase):
+    """What a finding in the window leads to."""
+    FOUND = {"bg_cpu": "cpu", "bg_gpu": "gpu", "vram": "vram", "vram_tight": "vram", "disk": "io"}
+    BEFORE = {"Processor already 40% busy": "cpu", "Graphics card already 20% busy": "gpu", "5.0 GB of video memory already taken": "vram", "Drive 80% busy": "io"}
+
+    def leads(self, **item):
+        self.at = []
+        jump = ui.App._finding_jump(mock.Mock(_open_programs=self.at.append), item)
+        if jump:
+            jump[1]()
+        return self.at[0] if self.at else None
+
+    def test_every_finding_about_programs(self):
+        with mock.patch.object(ui.winapi, "LINUX", False), mock.patch.object(ui, "COLUMNS", tuple((k, k) for k in ("cpu", "gpu", "vram", "ram", "io"))):
+            self.assertEqual({c: self.leads(code=c) for c in self.FOUND}, self.FOUND)
+            self.assertEqual({t: self.leads(title=t) for t in self.BEFORE}, self.BEFORE)
+            self.assertIsNone(self.leads(code="gpu_heat", title="Graphics card too hot"))
+
+    def test_where_less_is_known_of_each_program(self):
+        """Linux doesn't tell who uses the card, its memory or the drives. A link that then sorts by the processor would blame the wrong ones."""
+        with mock.patch.object(ui.winapi, "LINUX", True), mock.patch.object(ui, "COLUMNS", (("cpu", "Processor"), ("ram", "Memory"))):
+            self.assertEqual({c: self.leads(code=c) for c in self.FOUND}, {"bg_cpu": "cpu", "bg_gpu": None, "vram": None, "vram_tight": None, "disk": None})
+            # before a game, the busy card may be a game that isn't recognized yet, which the user can choose there
+            self.assertEqual(list(self.leads(title=t) for t in self.BEFORE), ["cpu", "cpu", None, None])
+
+
 class Window(unittest.TestCase):
     def test_smooth_picture(self):
         w, data = ink.picture(43, 10, "#102030", [("#e0763a", 4, None, [(0, 5), (40, 5)]), ("#ffffff", 1, None, [(3, 3)])])

@@ -12,6 +12,7 @@ import struct
 import time
 
 PATIENCE = 2                                            # seconds until an answer counts as missing
+LONGEST = 1 << 20                                       # bytes of an answer; those that Headroom asks for have a few thousand at most
 
 
 def _connect(path):
@@ -63,7 +64,10 @@ class X:
     def _next(self):
         m = self._take(32)
         if m[0] == 1 or m[0] & 0x7F == 35:              # answers and the newer kind of event can be longer
-            m += self._take(4 * struct.unpack_from("<I", m, 4)[0])
+            long = 4 * struct.unpack_from("<I", m, 4)[0]
+            if long > LONGEST:
+                raise OSError("the X server's answer makes no sense")
+            m += self._take(long)
         return m
 
     def tell(self, op, extra, body=b""):
@@ -159,18 +163,23 @@ class X:
         return ""
 
 
-def cookies(raw, number):
-    """(name, secret) for this display from the file that X programs prove themselves with. Never shown or kept."""
+LOCAL, ANY = 256, 65535                                 # kinds of keys: for a computer by its name, and for every one. Others are for an address in the network
+
+
+def cookies(raw, number, host):
+    """(name, secret) for this display of this computer, from the file that X programs prove themselves with. Never shown or kept.
+    The file can have the keys of other computers too, which this one's X server must not get to see."""
     out, at = [], 0
     try:
         while at < len(raw):
+            kind, = struct.unpack_from(">H", raw, at)
             at += 2
             parts = []
             for _ in range(4):
                 long, = struct.unpack_from(">H", raw, at)
                 parts.append(raw[at + 2:at + 2 + long])
                 at += 2 + long
-            if parts[1] in (b"", number) and parts[2] == b"MIT-MAGIC-COOKIE-1":
+            if (kind == ANY or kind == LOCAL and parts[0] == host) and parts[1] in (b"", number) and parts[2] == b"MIT-MAGIC-COOKIE-1":
                 out.append((parts[2], parts[3]))
     except struct.error:
         pass
@@ -184,7 +193,7 @@ def x_server():
         raise OSError("no X server on this computer")
     try:
         with open(os.environ.get("XAUTHORITY") or os.path.expanduser("~/.Xauthority"), "rb") as f:
-            known = cookies(f.read(1 << 16), m[1].encode())
+            known = cookies(f.read(1 << 16), m[1].encode(), os.fsencode(socket.gethostname()))
     except OSError:
         known = []
     for auth in known + [(b"", b"")]:
@@ -217,6 +226,7 @@ class Frames:
         self._forget()
 
     def _forget(self):
+        self.window = None                                          # the one that is followed
         self.kept, self.total, self.sure = {}, 0, False             # window: [the number it's watched by, its frames, those at the last count or None, the last one's time]
         self.at = time.monotonic()                                  # the moment that the last count is about
         self.owners, self.asked = set(), None
@@ -267,9 +277,10 @@ class Frames:
                     self.kept[w] = [x.watch(w), 0, None, 0.0]
         if window or self.kept:
             self._with(look, None)
+        self.window = window
 
     def count(self, device=None):
-        """The frames of the followed window so far, or None if they aren't known (yet)."""
+        """The frames of the followed window so far, or None if they aren't known (yet), as when the game has just made its window anew."""
         since, self.at = self.at, time.monotonic()
         now = self.at
 
@@ -278,11 +289,13 @@ class Frames:
                 if w in self.kept:
                     self.kept[w][1] += 1
                     self.kept[w][3] = t
-            grown, last = max(((n - before, t) for _, n, before, t in self.kept.values() if before is not None), default=(None, 0))
+            grown, last, which = max(((n - before, t, w) for w, (_, n, before, t) in self.kept.items() if before is not None), default=(None, 0, None))
             new = max((n for _, n, before, _ in self.kept.values() if before is None), default=0)
             for k in self.kept.values():
                 k[2] = k[1]
             if grown is None or new > grown:            # watched for less than the whole time, so there may have been more
+                return None
+            if which not in x.tree(self.window):        # it has closed in between, so these aren't the frames of the whole time either
                 return None
             # From frame to frame, a steady 60 stays 60, and isn't 59 or 61. But if no frame has come for longer than usual since the last one, the clock is right
             if grown and 0 <= now - last <= 2 * (last - since) / grown:

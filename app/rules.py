@@ -655,8 +655,8 @@ def explain(code, ss, facts, base=None, now=None):
             advice = "G-Helper's mode %s sets this limit; 87 °C is the highest it allows (Fans + Power, GPU, Temperature Target). Or: %s" % (
                 mode["name"], advice[0].lower() + advice[1:])
     elif code in ("cpu_heat", "cpu_slowed"):
-        seen = ["sensor at %.0f °C" % n("cpu_c")] * bool(n("cpu_c")) + ["processor using %.0f W" % n("cpu_w")] * bool(n("cpu_w"))
-        detail = "Windows reports that it is slowing the processor because of heat%s." % (" (%s)" % ", ".join(seen) if seen else "")
+        read = ["sensor at %.0f °C" % n("cpu_c")] * bool(n("cpu_c")) + ["processor using %.0f W" % n("cpu_w")] * bool(n("cpu_w"))
+        detail = "Windows reports that it is slowing the processor because of heat%s." % (" (%s)" % ", ".join(read) if read else "")
         advice = "Lift the laptop, clear the vents, %s, and close other heavy apps." % _fans(mode, facts)
     elif code == "vram":
         detail = "The game needs more video memory than there is (%s of %s in use), so textures move through slower memory. This causes stutter." % (

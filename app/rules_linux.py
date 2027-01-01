@@ -2,6 +2,8 @@
 
 As in `rules`, these are pure functions over samples and facts, so all of it is tested on any system.
 """
+import re
+
 FAST = "Performance", "Maximum power"                   # the laptop's power modes with nothing to gain above them
 DISPLAYS = "System Settings > Display & Monitor", "Settings > Displays", "your desktop's display settings"           # in KDE, GNOME, and others
 KNOWN = {                                               # names have 15 letters at most
@@ -24,13 +26,18 @@ def _where(facts, kde, gnome, other):
     return kde if "kde" in desktop else gnome if "gnome" in desktop else other
 
 
-def faster(facts):
+def _laptop(ss):
+    """A PC without a battery has no charger and no battery icon either."""
+    return not ss or bool(vals(ss, "batt"))
+
+
+def faster(facts, laptop=True):
     """How to choose the fastest power mode, as the middle of a sentence, or "" if it's on already."""
     if facts.get("power_mode") in FAST:
         return ""
-    key = facts.get("mode_key")
+    key, other = facts.get("mode_key"), "in your desktop's power settings"
     return "choose Performance %s%s" % (
-        _where(facts, "under the battery icon in the system tray", "in Settings > Power", "in your desktop's power settings"),
+        _where(facts, "under the battery icon in the system tray" if laptop else other, "in Settings > Power", other),
         ", or press %s until it's on" % key if key else "")
 
 
@@ -68,17 +75,28 @@ def close_cpu(names):
     return "Close the ones you don't need before you play."
 
 
+OLDER = re.compile(r"\bGTX\b|\bRTX 20[678]0\b")       # NVIDIA's cards from before Dynamic Boost; the RTX 2050 is a later one
+
+
+def _faster_card(facts, laptop):
+    """The same as a whole sentence, for a card that could do with more power."""
+    how = faster(facts, laptop)
+    return how and how[0].upper() + how[1:] + (", with the original charger." if laptop else ".")
+
+
 def more_watts(ss, facts, lim):
     """How to give the graphics card more power."""
-    how, service = faster(facts), facts.get("gpu_vendor") == 0x10DE and facts.get("dynamic_boost") is False and vals(ss, "batt")
-    said = how and how[0].upper() + how[1:] + ", with the original charger."
+    laptop = _laptop(ss)
+    said = _faster_card(facts, laptop)
+    service = laptop and facts.get("gpu_vendor") == 0x10DE and facts.get("dynamic_boost") is False and not OLDER.search(facts.get("gpu_name") or "")
     if service:                                         # Windows' driver does this by itself
         return said + " " * bool(said) + "NVIDIA's Dynamic Boost can raise the limit%s (RTX 30 and newer), but its service isn't " % (" too" if said else "") + (
             "set up on this system. NVIDIA's driver manual explains how, under \"Dynamic Boost on Linux\"." if facts.get("boost_service") is False else
             "running. To start it for good: sudo systemctl enable --now nvidia-powerd")
     return said + _one_game(ss, facts) if said else (
         "The laptop is already in its fastest usual power mode (%s), so the laptop itself is holding the card at %.0f W. "
-        "Heat, a busy processor or a weak charger can cause this." % (facts["power_mode"], lim))
+        "Heat, a busy processor or a weak charger can cause this." if laptop else
+        "This PC is already in its fastest usual power mode (%s), so the card holds itself at %.0f W. Heat can cause this.") % (facts["power_mode"], lim)
 
 
 def unread(facts, so):
@@ -96,8 +114,9 @@ OFFLOAD = "__NV_PRIME_RENDER_OFFLOAD", "1", "__GLX_VENDOR_LIBRARY_NAME", "nvidia
 def words(code, detail, advice, ss, facts):
     """(detail, advice) for Linux. What isn't named here is the same on both systems."""
     n = lambda key, d=0: med(ss, key, d) or 0
+    laptop = _laptop(ss)
     if code == "boost_off":
-        advice = ("A power-saving mode can switch boost off, so %s first." % faster(facts) if facts.get("power_mode") in SAVING else
+        advice = ("A power-saving mode can switch boost off, so first %s." % faster(facts, laptop) if facts.get("power_mode") in SAVING else
                   "The BIOS or a program that saves power (such as TuneD, TLP or auto-cpufreq) may have switched it off. Look there for \"boost\" or \"turbo\".")
     elif code == "wrong_gpu":
         nvidia = facts.get("gpu_vendor") == 0x10DE
@@ -126,7 +145,7 @@ def words(code, detail, advice, ss, facts):
             "; for a better picture", ", and look for a limit in %s, if you use them; for a better picture" % (
                 "MangoHud or Gamescope" if _elsewhere(ss) else "MangoHud, Gamescope or the launch options in Steam"), 1)
         _, _, now, most = facts.get("refresh") or (0, 0, 0, 0)
-        if most > now and "your screen's" in detail:    # the screen itself is the cap, and it can do more
+        if most > now and ("your screen's" in detail or "just under %d Hz" % now in detail):        # the screen itself is the cap, and it can do more
             advice = advice.replace("Nothing is wrong. For more frames, raise", "Your screen can do %d Hz at this resolution, so choose that first (%s). If the frame rate doesn't "
                                     "follow, raise" % (most, _where(facts, *DISPLAYS)), 1)
         fps = vals(ss, "fps", True)
@@ -135,15 +154,15 @@ def words(code, detail, advice, ss, facts):
             advice = advice.replace(menus, "%s, and some, %s at all" % (menus, games), 1) if menus in advice else advice.replace(
                 "raise the graphics settings.", "raise the graphics settings. Some games, %s, whatever you set." % games, 1)
     elif code == "gpu_power" and not n("gpu_lim"):
-        how = faster(facts)
-        advice = (how[0].upper() + how[1:] + ", with the original charger. " if how else "") + "Lower graphics settings%s help." % (" also" if how else "")
+        how = _faster_card(facts, laptop)
+        advice = (how + " " if how else "") + "Lower graphics settings%s help." % (" also" if how else "")
     elif code == "gpu_full":
         detail = detail.replace(" without admin drivers", "", 1)
     elif code == "bg_gpu":
         advice = advice.replace("This is Windows drawing the desktop along with the game.", "This is the desktop, which is drawn along with the game.", 1)
     elif code == "refresh":
         advice = _where(facts, *DISPLAYS)[0].upper() + _where(facts, *DISPLAYS)[1:] + ": choose the higher refresh rate."
-    elif code == "detour" and vals(ss, "batt"):
+    elif code == "detour" and laptop:
         advice = ("See if the laptop's BIOS can connect the screen straight to the graphics card (often called discrete graphics or a MUX switch). "
                   "This uses more battery, so switch back afterwards. An external screen may only need another port.")
     elif code == "ram_low" and n("commit") >= 95:
@@ -152,11 +171,11 @@ def words(code, detail, advice, ss, facts):
         limit, rated = n("cpu_limit", 100), n("cpu_base")
         detail = "Linux's settings let the %s run at no more than %.0f%% of its rated speed%s." % (
             chip(facts) or "processor", limit, " (%.1f GHz)" % (rated / 1000) if rated else "")
-        how = faster(facts)
+        how = faster(facts, laptop)
         advice = how[0].upper() + how[1:] + "." if how else "A program that saves power (such as TuneD, TLP or auto-cpufreq) may have set this limit."
     elif code == "dpc":
         advice = "Drivers come with the system on Linux, so install its updates; try without USB devices you don't need."
     elif code == "power_mode":
-        detail = "The laptop is set to save power (power mode: %s)." % facts.get("power_mode")
-        advice = "While you play, %s." % faster(facts) + _one_game(ss, facts)
+        detail = "%s is set to save power (power mode: %s)." % ("The laptop" if laptop else "This PC", facts.get("power_mode"))
+        advice = "While you play, %s." % faster(facts, laptop) + _one_game(ss, facts)
     return detail, advice

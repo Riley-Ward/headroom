@@ -764,8 +764,10 @@ class App:
 
     def _finding_jump(self, item):
         code, title = item.get("code", ""), (item.get("title") or "").lower()
-        if code == "bg_cpu" or title.startswith("processor already"):
-            return "See programs", lambda: self._open_programs("cpu")
+        if code == "bg_cpu" or title.startswith("processor already" if not winapi.LINUX else ("processor already", "graphics card already")):
+            return "See programs", lambda: self._open_programs("cpu")       # a busy card there may be a game to choose, whoever is the first in the list
+        if winapi.LINUX:
+            return None                                 # which program uses the card, its memory or the drives isn't known there
         if code == "bg_gpu" or title.startswith("graphics card already"):
             return "See programs", lambda: self._open_programs("gpu")
         if code in ("vram", "vram_tight") or "video memory already" in title:

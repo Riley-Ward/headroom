@@ -22,7 +22,7 @@ body:
     id: right
     attributes:
       label: Do the numbers look right?
-      description: If you're able to, compare them to Task Manager or your graphics card's own app. Did Headroom find the right card, and are the power, temperature, and clock close?
+      description: If you're able to, compare them to Task Manager or your graphics card's own app (or to something like `nvidia-smi` or MangoHud on Linux). Did Headroom find the right card, and are the power, temperature, and clock close?
   - type: checkboxes
     id: public
     attributes:

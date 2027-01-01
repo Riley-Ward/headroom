@@ -138,7 +138,23 @@ class Wording(unittest.TestCase):
             self.assertRegex(missing, r"its service isn't set up on this system\. NVIDIA's driver manual explains how, under \"Dynamic Boost on Linux\"\.$")
         self.assertIn("already in its fastest usual power mode (Performance), so the laptop itself is holding the card at 80 W", says(power_mode="Performance"))
         self.assertNotIn("nvidia-powerd", says(dynamic_boost=False, gpu_vendor=0x1002))
+        for name, has in (("NVIDIA GeForce RTX 2060", False), ("NVIDIA GeForce RTX 2080 Super with Max-Q Design", False), ("NVIDIA GeForce GTX 1660 Ti", False), ("NVIDIA GeForce RTX 2050", True),
+                          ("NVIDIA GeForce RTX 3060 Laptop GPU", True), ("NVIDIA RTX 2000 Ada Generation Laptop GPU", True), ("TU116M [GeForce GTX 1660 Ti Mobile]", False), ("", True)):
+            self.assertEqual("nvidia-powerd" in says(dynamic_boost=False, gpu_name=name), has, name)        # cards that can't do it aren't told to start it
         self.assertNotIn("nvidia-powerd", says(played(held={"power": 1.0}, gpu_w=79.0, gpu_lim=80.0, batt=None), dynamic_boost=False))      # only laptops have it
+
+    def test_a_pc_without_a_battery(self):
+        """It has no charger, and no battery icon."""
+        for desktop, mode, lim in itertools.product(("KDE", "GNOME", "COSMIC"), ("Balanced", "Low power", "Performance"), (80.0, None)):
+            ss = played(batt=None, batt_w=None, held={"power": 1.0}, gpu_w=lim and 79.0, gpu_lim=lim, boost=0, cpu_limit=60)
+            for code in ("gpu_power", "low_budget", "boost_off", "cpu_capped", "power_mode", "cpu_thread"):
+                x = rules.explain(code, ss, on(desktop=desktop, power_mode=mode, dynamic_boost=False), {"gpu_lim": 130})
+                self.sound(x, code, desktop, mode, lim)
+                self.assertNotRegex(x["advice"], r"battery|charger|[Ll]aptop (is|itself)", (code, desktop, mode))
+                if code == "power_mode":
+                    self.assertTrue(x["detail"].startswith("This PC is set to save power"), x["detail"])
+        self.assertIn("so first choose Performance under the battery icon in the system tray, or press Fn+Q until it's on.",
+                      rules.explain("boost_off", played(boost=0), on(power_mode="Low power"))["advice"])
 
     def test_a_processor_that_holds_the_game_back(self):
         ss = played(gpu=62, g={"thread": .97, "fps": None})
@@ -162,7 +178,7 @@ class Wording(unittest.TestCase):
     def test_boost_is_off(self):
         ss = played(gpu=60, boost=0, cpu_base=2100.0, cpu_top=2100.0)
         says = lambda mode: rules.explain("boost_off", ss, on(power_mode=mode))["advice"]
-        self.assertRegex(says("Low power"), "^A power-saving mode can switch boost off, so choose Performance")
+        self.assertRegex(says("Low power"), "^A power-saving mode can switch boost off, so first choose Performance")
         self.assertIn("TuneD", says("Performance"))
 
     def test_a_game_from_elsewhere(self):
@@ -209,6 +225,9 @@ class Wording(unittest.TestCase):
         self.assertTrue(says(game(60), 165).endswith("raise the graphics settings. %s Your screen can show up to 165." % fixed))
         self.assertTrue(says(game(60), 60, 60).startswith("Nothing is wrong. "))
         self.assertIn(fixed, says(game(60), 60, 60))
+        for fps in (58, 59, 60):                        # 59 is where Reflex stops, just under the screen's rate: that's still the screen
+            self.assertRegex(says(game(fps), 60), r"^Your screen can do 165 Hz at this resolution, so choose that first")
+        self.assertNotIn("165 Hz at this", says(game(30), 60))
         menu = says(game(60, gpu=20, g=lambda i: {"fps": 60.0, "thread": .2}), 165)
         self.assertIn(" Many games cap their menus and loading screens, and some, such as Elden Ring, never go above 60 fps at all. Your screen", menu)
         self.assertNotIn(fixed, menu)
