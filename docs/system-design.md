@@ -8,7 +8,7 @@ Headroom is a local Windows desktop app that helps a player answer what is limit
 flowchart LR
     PLAYER["Player"] -->|"Starts Headroom and can identify the game"| HEADROOM["Headroom"]
     WINDOWS["Windows and GPU drivers"] -->|"System load, display counters, power and temperatures"| HEADROOM
-    GHELPER["G-Helper, when installed"] -->|"Power mode and settings"| HEADROOM
+    GHELPER["G-Helper, when running"] -->|"Power mode and settings"| HEADROOM
     HEADROOM -->|"Live findings and suggested changes"| PLAYER
     HEADROOM -->|"Reports and recorded samples"| DISK["Local files"]
     DISK -->|"Open report"| BROWSER["Browser"]
@@ -22,7 +22,7 @@ Windows provides process and window information about the game. Headroom reads s
 flowchart TD
     START["headroom.pyw"] -->|"Starts desktop app"| UI["ui.py · Tkinter window"]
     UI -->|"Starts sampler thread"| LOOP["sampler.py · Loop and Sampler"]
-    SOURCES["Windows, GPU drivers, memory layout, G-Helper"] -->|"Readings and settings"| LOOP
+    SOURCES["Windows, GPU drivers, memory layout, running G-Helper"] -->|"Readings and settings"| LOOP
     LOOP -->|"Window, process and GPU activity"| FINDER["games.py · Finder"]
     FINDER -->|"Detected game, if any"| LOOP
     LOOP -->|"Sample and hardware facts through App._sink"| TRACKER["session.py · Tracker"]
@@ -64,6 +64,7 @@ During warm-up, most diagnoses wait for roughly 30 seconds of readings. Away fro
 ```text
 data/
 ├── config.json                  App preferences and game detection overrides
+├── error.log                    Diagnostic details if something goes wrong
 ├── sessions/
 │   ├── <session>.jsonl          In-progress recording
 │   ├── <session>.jsonl.gz       Compressed samples for a completed session
