@@ -145,11 +145,11 @@ def every_page(state, widths):
 
 
 def press(key):
-    x = next((x for x in a.body.hits if x[4] == key), None)
+    view, x = next(((v, x) for v in (a.head, a.body) for x in v.hits if x[4] == key), (None, None))
     if not x:
-        return faults.append(("nothing to click", key, [x[4] for x in a.body.hits]))
+        return faults.append(("nothing to click", key, [x[4] for x in a.head.hits + a.body.hits]))
     for what in ("<Motion>", "<Button-1>"):
-        a.body.event_generate(what, x=int((x[0] + x[2]) / 2), y=int((x[1] + x[3]) / 2 - a.body.canvasy(0)))
+        view.event_generate(what, x=int((x[0] + x[2]) / 2), y=int((x[1] + x[3]) / 2 - view.canvasy(0)))
         settle()
 
 
