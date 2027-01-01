@@ -122,6 +122,12 @@ class Reports(Folder):
                 for part in ("title", "detail", "advice"):
                     self.assertIsNone(FOREIGN.search(x[part]), x[part])
 
+    def test_a_short_drop_is_no_cap(self):
+        """Two seconds at 30 fps are a drop. Only with many seconds, or right after the game came back to the front, do even frames point to a cap."""
+        self.play(seconds=200, gpu=62, g=lambda i: {"fps": 30.0 if i in (150, 151) else 90 + 7 * i % 23, "thread": .83})
+        s, = session.sessions(self.dir)
+        self.assertEqual([(d["seconds"], d["fps"], d["code"]) for d in s["dips"]], [(2, 30.0, "cpu_thread")])
+
     def test_a_game_without_a_frame_rate(self):
         said = self.sound(self.play(g=lambda i: {"thread": .97, "fps": None}))
         self.assertIn("Drops can't be shown, because the frame rate could not be read. It can be only for a game that draws through the X server, as most do.", said)

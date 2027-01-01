@@ -97,7 +97,7 @@ class Tracker:
             if len(self.limits) == 60:                  # what the laptop allowed when the game was fresh
                 self.base["gpu_lim"] = sorted(self.limits)[30]
         ss = list(self.recent)
-        code, conf = rules.limiter(ss, facts, self.base)
+        code, conf = rules.limiter(ss, facts, self.base, soon=bool(facts.get("linux")))
         if played < rules.SETTLE and code not in ("away", "wrong_gpu", "battery"):
             code, conf = "starting", "low"
         also = [] if code in QUIET else rules.contributors(ss, facts, self.base, code)
@@ -107,6 +107,8 @@ class Tracker:
         if code == "cap":
             seen = ss[-rules.REST:] if rules.resting(ss[-rules.REST:], facts) else \
                 ss[-rules.CAP_WINDOW if rules.find_cap(ss, facts) else -rules.EDGE_WINDOW:]
+            if facts.get("linux"):                      # a cap can show there soon after the game came back, and not as it was before
+                seen = rules.in_front(seen, len(seen))
         main = rules.explain(code, seen, facts, self.base, w)
         also_ex = [rules.explain(c, w, facts, self.base) for c in also]
         if code not in QUIET:

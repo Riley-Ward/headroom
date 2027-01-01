@@ -613,6 +613,27 @@ class Verdict(unittest.TestCase):
         self.assertEqual({x["code"] for x in self.views[-25:]}, {"cap"})
         self.assertEqual(v["conf"], "medium")
 
+    def test_a_cap_shows_soon_after_each_look_elsewhere(self):
+        """As with the first real game: 60 fps at a 60 Hz screen, and a few looks at Headroom's own window. Each time, the processor was blamed until the cap was sure."""
+        def looks(t, files, desk):
+            desk.front = OTHER if t >= 40 and t % 40 < 15 else GAME
+        hitch = lambda t: 57 if t % 12 == 7 else 60
+        self.play(seconds=210, fps=hitch, thread=.83, each=looks)
+        codes = [v["code"] for v in self.views]
+        self.assertEqual(set(codes), {"starting", "away", "reading", "cap"})
+        self.assertGreater(codes.count("cap"), 75)                              # of the 100 seconds in front; each time, a few pass until something can be said
+        self.play(seconds=210, fps=hitch, thread=.95, each=looks)               # a core that is nearly full may be the reason, so it waits until it's sure
+        self.assertEqual(set(v["code"] for v in self.views), {"starting", "away", "reading", "cap"})
+        self.play(seconds=210, fps=lambda t: 57 + t * 7 % 11, thread=.83, each=looks)
+        self.assertEqual(set(v["code"] for v in self.views), {"starting", "away", "reading", "cpu_thread"})     # around 60 by chance isn't a cap
+
+    def test_a_cap_after_a_look_elsewhere_is_told_with_its_own_rate(self):
+        def looks(t, files, desk):
+            desk.front = OTHER if 50 <= t < 55 else GAME
+        v = self.play(seconds=67, fps=lambda t: 60 if t >= 55 else 97 + t * 7 % 23, thread=.83, hz=165, each=looks)
+        self.assertEqual((v["code"], v["conf"]), ("cap", "medium"))
+        self.assertIn("sits at 60 fps (a 60 fps cap)", v["main"]["detail"])
+
     def test_a_card_at_its_limit(self):
         class Full(Card):
             load, watts, limit = 98, 79000, 80000
