@@ -229,10 +229,10 @@ def cap_name(fps, hz):
     return None
 
 
-def find_cap(ss, facts):
+def find_cap(ss, facts, least=15):
     """(fps, name or None, sure) when the frame rate is flat; `sure` when it is very flat and at a known cap."""
     v = [f for f in vals(ss[-CAP_WINDOW:], "fps", True) if f > 0]
-    if len(v) < 15:
+    if len(v) < least:
         return None
     m = median(v)
     if m < 20:
@@ -325,8 +325,9 @@ def cpu_slowed(ss):
     return sum(1 for s in ss if s["zone_reason"] & 1 or s["zone_passive"] < 100) >= 3
 
 
-def limiter(ss, facts, base=None):
-    """(code, confidence) for the latest seconds of play. `base` is the game's early state."""
+def limiter(ss, facts, base=None, soon=False):
+    """(code, confidence) for the latest seconds of play. `base` is the game's early state.
+    `soon`: a few even seconds already point to a cap. Only for seconds that really followed each other."""
     base = base or {}
     if not ss or not ss[-1].get("game"):
         return "none", "high"
@@ -382,6 +383,14 @@ def limiter(ss, facts, base=None):
         full = cpu >= 88 or thread >= 0.9 or cpu_slowed(w) or bool(cpu_at_limit(w))
         if cap and (cap[2] or not full):
             return "cap", "high" if cap[1] and not full else "medium"
+        # Each look at another window starts the seconds in front anew. Until there are enough, the processor would get the blame
+        rates = len(vals(cont[-CAP_WINDOW:], "fps", True))
+        if soon and 0 < rates < 15:
+            early = find_cap(cont, facts, 4)
+            if early and early[1] and (early[2] or not full):           # with more seconds, it would be a cap
+                return ("cap", "medium") if early[2] and not full else ("reading", "low")
+            if rates < 5:                               # the frame rate has only just come, and one hitch says nothing
+                return "reading", "low"
         # a game that runs freely can look like this by chance, so there must be clearly room to spare
         if gpu < 80 and not full and thread < 0.85 and cpu < 75 and not speed_capped(w) and edge_cap(cont, facts):
             return "cap", "medium"
