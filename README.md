@@ -163,6 +163,16 @@ Headroom will then show you the entire report, which includes your laptop's mode
 
 ## Working on the code
 
+If you'd like to know how Headroom works, or want to change something about it, start with [Reading the code](docs/reading-the-code.md). It lists every file, follows one second through the program, explains the short names that the code is full of, and says where to look for the most likely changes. There's also a [system design](docs/system-design.md) with diagrams.
+
+```text
+headroom.pyw   Starts Headroom
+app/           The program itself
+tests/         The tests
+tools/         Takes pictures of the window, and builds the downloads
+docs/          The two guides above, and the release notes
+```
+
 Headroom only uses what comes with Python 3.13, so nothing else needs to be installed.
 
 ```powershell
@@ -170,24 +180,12 @@ python headroom.pyw --check 15                # the check before a game, as text
 python headroom.pyw --watch 60                # follow an open game, as text
 python headroom.pyw --probe [file] [--json]   # the hardware report
 python headroom.pyw --version
-python -m unittest                            # all the tests, about a minute
+python -m unittest                            # all the tests, about two minutes
 ```
 
-Some of the tests compare Headroom's readings to those of Windows' own tools, so one processor core will be kept busy for a few seconds while they run. Any windows that the tests open are on a hidden desktop, so you shouldn't notice them.
+On Linux, the command is `python3`, and `--check` and `--watch` don't work there yet.
 
-| File | What it does |
-|---|---|
-| `app/winapi.py`, `app/vendors.py`, `app/sticks.py` | Read Windows, NVIDIA, Intel, AMD, and the memory sticks |
-| `app/ghelper.py` | Reads G-Helper's settings |
-| `app/sampler.py` | Takes one reading of everything per second |
-| `app/games.py` | Works out which program is the game |
-| `app/rules.py` | Decides what the limit is, and what to say about it |
-| `app/session.py` | Records a game and sums it up |
-| `app/report.py`, `app/report.html`, `app/since.py`, `app/compare.py` | Write the reports and comparisons |
-| `app/probe.py` | The hardware report |
-| `app/ui.py`, `app/ink.py`, `app/look.py` | The window, its chart, and its colors |
-| `app/linux.py`, `app/screens.py`, `app/steam.py`, `app/desktop.py` | The same on Linux: its readings, the frame rate, the running game, and what the window needs there |
-| `app/rules_linux.py` | What to say on Linux instead, such as where a setting is |
+Some of the tests compare Headroom's readings to those of Windows' own tools, so one processor core will be kept busy for a few seconds while they run. Any windows that the tests open are on a hidden desktop, so you shouldn't notice them.
 
 If you're curious about how Headroom comes to its conclusions, `app/rules.py` is the best place to start. Within that file, you can find the criteria for each diagnosis the app gives.
 

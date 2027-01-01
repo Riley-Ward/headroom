@@ -41,6 +41,7 @@ jobs:
             tests.test_sticks `
             tests.test_probe `
             tests.test_compare `
+            tests.test_docs `
             tests.test_since `
             tests.test_windows10 `
             tests.test_look.Room `
@@ -82,7 +83,7 @@ jobs:
           python-version: "3.13"
 
       - name: Run unit tests
-        run: python -m unittest tests.test_linux tests.test_headroom_look tests.test_rules tests.test_rules_linux tests.test_records_linux tests.test_screens tests.test_session tests.test_since tests.test_compare tests.test_sticks
+        run: python -m unittest tests.test_linux tests.test_docs tests.test_headroom_look tests.test_rules tests.test_rules_linux tests.test_records_linux tests.test_screens tests.test_session tests.test_since tests.test_compare tests.test_sticks
 
       - name: Try the hardware report
         run: python headroom.pyw --probe

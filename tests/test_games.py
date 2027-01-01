@@ -1,3 +1,4 @@
+"""Finding the game among made-up programs, and the places in which the launchers keep theirs."""
 import os
 import tempfile
 import unittest
