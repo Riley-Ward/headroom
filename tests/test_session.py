@@ -222,6 +222,53 @@ class Records(unittest.TestCase):
         self.assertIn("menus", v["main"]["advice"])
         self.t.close()
 
+    def turns(self, *parts, rounds=10):
+        """A game that goes through the same stretches again and again: (seconds, frame rate, load of the card, of the busiest thread)."""
+        ss = []
+        for _ in range(rounds):
+            for n, fps, gpu, thread in parts:
+                near = .3 if gpu < 50 else fps * .04        # only a cap is as even as that
+                ss += run(n, len(ss), gpu=gpu, g=lambda i: {"fps": fps + random.uniform(-near, near), "thread": thread})
+        return ss
+
+    PLAY, MENU, SLOW = (140, 95, .7), (60, 15, .2), (65, 60, 1.0)
+
+    def slow_at(self, ss, at, n=10, slow=SLOW):
+        fps, gpu, thread = slow
+        ss[at:at + n] = run(n, at, gpu=gpu, g=lambda i: {"fps": fps + random.uniform(-2, 2), "thread": thread})
+        return ss
+
+    def test_drops_are_found_however_long_the_menus_are(self):
+        """The usual frame rate used to be the menu's as soon as that took half of the time, and next to it, no drop was one."""
+        for menu, play in ((15, 30), (30, 30), (45, 30), (60, 30), (200, 100)):
+            with self.subTest(menu=menu, play=play):
+                rounds = 900 // (menu + play)
+                ss = self.turns((menu, *self.MENU), (play, *self.PLAY), rounds=rounds)
+                self.feed(self.slow_at(ss, rounds // 2 * (menu + play) + menu + 10))
+                s = self.only_report()
+                self.assertEqual([(d["seconds"], d["code"]) for d in s["dips"]], [(10, "cpu_thread")])
+                self.assertAlmostEqual(s["dips"][0]["usual"], 140, delta=4)
+                self.assertAlmostEqual(s["fps"], 140, delta=4)                  # and the menus aren't counted as play
+                self.assertAlmostEqual(s["play"], rounds * play, delta=15 if menu < 200 else 75)      # the middle of the first long one has too little play around it
+
+    def test_a_calm_game_is_not_taken_for_a_menu(self):
+        """At its cap and with hardly any load, a game looks just like a menu. What's left must be a good part of the time to be the real game."""
+        calm = (60, 30, .4)
+        ss = self.turns((90, *calm), (8, 700, 97, .9))                          # loading screens without a cap
+        self.feed(self.slow_at(ss, 440, slow=(30, 30, 1.0)))
+        s = self.only_report()
+        self.assertEqual([(d["seconds"], d["code"]) for d in s["dips"]], [(10, "cpu_thread")])
+        self.assertAlmostEqual(s["fps"], 60, delta=1)
+        self.assertGreater(s["play"], 800)
+        ss = self.turns((60, *calm), (40, 46, 97, .7))                          # what's left is slower than the calm part: that stays the usual rate
+        self.feed(self.slow_at(ss, 430, slow=(31, 60, 1.0)))
+        s = self.only_report()
+        self.assertEqual([(d["seconds"], d["code"]) for d in s["dips"]], [(10, "cpu_thread")])
+        self.assertAlmostEqual(s["dips"][0]["usual"], 60, delta=1)
+        self.feed(self.turns((500, *calm), (500, *self.PLAY), rounds=1))        # its cap was taken off halfway
+        self.assertEqual(self.only_report()["dips"], [])
+        self.t.close()
+
     def test_settings_that_come_back_count_together(self):
         for i, x in enumerate(run(400, 0)):
             hz, mode = (60, "Balanced" if i // 100 != 1 else "Best performance") if i < 300 else (360, "Balanced")

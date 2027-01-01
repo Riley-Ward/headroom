@@ -423,7 +423,7 @@ def summarize(head, ss):
                 return "cap"
         return rules.limiter((run * 5)[:10], f, b)[0]   # too few for a cap to be seen in them
 
-    drops, menus = dips(judged, judge)
+    drops, menus = dips(judged, judge, lambda part: rules.resting(part, facts(part)))
     play = [s for s in judged if id(s) not in menus]
     fps = sorted(rules.vals(play, "fps", True))
     boost, ac = rules.vals(play, "boost"), rules.vals(play, "ac")
@@ -490,19 +490,24 @@ def by_mode(ss):
     return out
 
 
-def dips(ss, judge):
+def dips(ss, judge, calm):
     """(up to five moments when the frame rate fell well below its usual level, and what was going on;
     ids of the samples in menus and other capped stretches, which are no drops).
 
     `judge` names the limit for a few samples. The recorded verdict looks back over ten seconds, so
-    during a short drop it still tells of the time before.
+    during a short drop it still tells of the time before. `calm` says if they look like a menu.
     """
     near, step = 300, 10                                # five minutes each way, or a long drop becomes the usual
+    rest = {id(s) for i in range(0, len(ss), 5) if calm(ss[i:i + 5]) for s in ss[i:i + 5]}
     out, run, menus, gap = [], [], set(), False
     level = []
     for i in range(0, len(ss), step):
-        around = rules.vals(ss[max(0, i - near):i + near], "fps", True)
-        level.append(rules.median(around) if len(around) >= 20 else None)
+        part = ss[max(0, i - near):i + near]
+        around, busy = rules.vals(part, "fps", True), rules.vals([s for s in part if id(s) not in rest], "fps", True)
+        usual = rules.median(around) if len(around) >= 20 else None
+        if usual and len(busy) >= len(around) / 4:          # else the calm part is the game itself, and the rest only loading screens
+            usual = max(usual, rules.median(busy))              # long menus would hide the drops. A calm game's busy scenes don't lower it
+        level.append(usual)
 
     def flush():
         if len(run) >= 2:
