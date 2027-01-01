@@ -1,3 +1,4 @@
+"""Recording a game, from its first second to the finished report."""
 import gzip, json, os, random, shutil, tempfile, unittest
 from unittest import mock
 from tests.fake import FACTS, app, run, sample

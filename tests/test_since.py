@@ -1,3 +1,4 @@
+"""The part of a report called "Compared with last time"."""
 import copy, json, os, random, re, shutil, tempfile, unittest
 from unittest import mock
 from tests.fake import FACTS, run

@@ -1,4 +1,5 @@
-import random, unittest
+"""The diagnoses, the advice, and the check before a game, tried with made-up samples."""
+import inspect, random, re, unittest
 from tests.fake import FACTS, app, run, sample
 from tests.test_ghelper import MODES
 from app import rules
@@ -310,6 +311,11 @@ class Limiter(unittest.TestCase):
 
     def test_every_code_has_name_and_level(self):
         self.assertFalse(set(rules.LEVEL) - set(rules.NAME))
+        found = {f: set(re.findall(r'(?:return \(?|else \(?|append\(|insert\(0, )"(\w+)"', inspect.getsource(f))) - {"high", "medium", "low"} for f in (rules.limiter, rules.contributors)}
+        self.assertTrue(all(len(codes) > 15 for codes in found.values()), found)
+        for codes in found.values():
+            self.assertEqual(codes - set(rules.LEVEL), set())
+        self.assertEqual(found[rules.limiter] - set(rules.SAY), {"none", "away", "reading"})
         for k in rules.NAME:
             x = rules.explain(k, run(), FACTS)
             for part in (x["title"], x["detail"], x["advice"]):
