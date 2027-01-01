@@ -121,8 +121,8 @@ The Overwatch session I mentioned earlier also shows the tradeoff that comes wit
 
 There are a few limitations to keep in mind:
 
-- The frame rate is only an estimate. Since it's measured once a second, very short stutters won't show up, and the extra frames from DLSS or FSR Frame Generation are counted as well. The game also has to fill the screen (either fullscreen or borderless) for it to be measured at all.
-- The processor temperature is approximate, as it comes from a sensor on the motherboard rather than the processor itself. Reading the exact temperature would require a driver with admin rights, which I specifically wanted to avoid.
+- The frame rate is only an estimate. Since it's measured once a second, very short stutters won't show up, and the extra frames from DLSS or FSR Frame Generation are counted as well. On Windows, the game also has to fill the screen (either fullscreen or borderless) for it to be measured at all, whereas on Linux it can be in a window as well.
+- On Windows, the processor temperature is approximate, as it comes from a sensor on the motherboard rather than the processor itself. Reading the exact temperature would require a driver with admin rights, which I specifically wanted to avoid. Linux lets any program read the processor's own sensor, so the temperature is more exact there.
 - Many laptops don't report how hot the video memory gets. If that happens to be the reason a card is slowing down, Headroom has no way of seeing it.
 - If you update your graphics driver while Headroom is open, you should restart it afterwards, as it may miss some of the card's readings until then.
 - On battery, some of the graphics card's readings may be blank. This is intentional, as Headroom leaves the card alone when nothing is using it in order to let it sleep and save power.

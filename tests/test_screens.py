@@ -651,20 +651,105 @@ class Verdict(unittest.TestCase):
         self.assertEqual((v["code"], v["conf"], v["sample"]["game"]["fps"]), ("cpu_thread", "medium", None))
         self.assertIn("a frame cap can look the same", v["main"]["detail"])
 
+    def sleeper(self, load, others=lambda t: False, falls=5):
+        """(card, each) for a card that Linux puts to sleep some seconds after the last program has let go of it.
+        `load`: a function of the second. `others`: whether another program, or the game itself, has it open then."""
+        state = {"open": False, "since": 0, "load": 0}
+
+        class Sleeps(Card):
+            def __getattr__(self, name):
+                if name == "nvmlShutdown":
+                    return lambda: state.update(open=False) or 0
+                if name == "nvmlDeviceGetUtilizationRates":
+                    return lambda h, to: to.__setitem__(0, state["load"]) or 0
+                state["open"] = True
+                return super().__getattr__(name)
+
+        def each(t, files, desk):
+            state["load"] = load(t)
+            if state["open"] or state["load"] or others(t):
+                state["since"] = t
+            files[CARD + "/power/runtime_status"] = "suspended" if t - state["since"] >= falls else "active"
+        return dict(card=Sleeps, each=each, files={CARD + "/power/control": "auto"}, hz=165)
+
+    def codes(self):
+        return [x.get("code") for x in self.views]
+
     def test_the_wrong_chip(self):
         def none():
             raise OSError
         class Idle(Card):
             load = 0
-        v = self.play(seconds=80, card=Idle, hz=165)
-        self.assertEqual((v["code"], v["conf"]), ("wrong_gpu", "high"))
+        v = self.play(seconds=80, **self.sleeper(lambda t: 0))
+        self.assertEqual((v["code"], v["conf"]), ("wrong_gpu", "high"))                         # the card is asleep, and the game shows frames
         self.assertIn("prime-run %command%", v["main"]["advice"])
-        self.assertTrue(all(x["code"] == "wrong_gpu" for x in self.views[-20:]))                # also while Headroom has let go of the card
+        self.assertIn("The game is running on", v["main"]["detail"])
+        self.assertEqual(self.codes()[-20:], ["wrong_gpu"] * 20)
+        self.assertNotIn("waiting", self.codes())                                               # nor while Headroom waits for it to fall asleep
+        v = self.play(seconds=80, card=Idle, hz=165)                                            # this one can't sleep, so a doubt is left
+        self.assertEqual((v["code"], v["conf"]), ("wrong_gpu", "medium"))
+        self.assertIn("prime-run %command%", v["main"]["advice"])
+        self.assertIn("probably", v["main"]["detail"])
+        self.assertEqual(self.codes()[-20:], ["wrong_gpu"] * 20)
         v = self.play(files={CARD + "/power/runtime_status": "suspended"}, card=none, hz=165)
-        self.assertEqual(v["code"], "wrong_gpu")
+        self.assertEqual((v["code"], v["conf"]), ("wrong_gpu", "high"))
         self.assertNotEqual(self.play(card=Idle, fps=0)["code"], "wrong_gpu")                   # loading: no frames, no load
         only = {p: None for p in LEGION if p.startswith(INSIDE)}
-        self.assertNotEqual(self.play(card=Idle, files=only)["code"], "wrong_gpu")              # there's no other one
+        self.assertNotEqual(self.play(seconds=80, card=Idle, files=only)["code"], "wrong_gpu")  # there's no other one
+
+    def test_an_idle_card_is_not_the_wrong_chip(self):
+        """The game draws on the card, but has next to nothing for it to do. The game has it open, so it never sleeps."""
+        free = lambda t: 97 + t * 7 % 23
+        calm = lambda when: lambda t: 60 if when(t) else free(t)
+        for name, seconds, load, fps in (
+                ("an intro at 0%", 90, lambda t: 0 if t < 30 else 55, calm(lambda t: t < 30)),
+                ("an intro at 1%", 90, lambda t: 1 if t < 30 else 55, calm(lambda t: t < 30)),
+                ("a light game at 1%", 200, lambda t: 1, 60),
+                ("a light game at 0 to 2%", 200, lambda t: (0, 1, 0, 0, 2, 0, 0, 0, 1)[t % 9], 60),
+                ("a menu at 0%", 130, lambda t: 0 if 50 <= t < 75 else 99, calm(lambda t: 50 <= t < 75)),
+                ("a long menu at 0%", 190, lambda t: 0 if 50 <= t < 150 else 99, calm(lambda t: 50 <= t < 150)),
+                ("a menu in a light game", 190, lambda t: 0 if 90 <= t < 150 else 3, 60)):
+            for can_sleep in (True, False):
+                with self.subTest(name, can_sleep=can_sleep):
+                    how = self.sleeper(load, others=lambda t: True)
+                    if not can_sleep:
+                        how["files"] = {}
+                    self.play(seconds=seconds, fps=fps, **how)
+                    self.assertNotIn("wrong_gpu", self.codes())
+                    self.assertNotIn(None, [x["sample"]["gpu"] for x in self.views])            # and it's read all the time
+
+    def test_another_program_does_not_hide_the_wrong_chip(self):
+        """What the card does for others says nothing about the game."""
+        v = self.play(seconds=110, **self.sleeper(lambda t: 40 if t == 20 else 0))
+        self.assertEqual((v["code"], v["conf"]), ("wrong_gpu", "high"))
+        v = self.play(seconds=200, **self.sleeper(lambda t: 30 if 15 <= t < 40 else 0))         # a longer time of work looks like the game's own
+        self.assertEqual((v["code"], v["conf"]), ("wrong_gpu", "high"))
+        self.assertNotIn("wrong_gpu", self.codes()[:150])
+        v = self.play(seconds=200, **self.sleeper(lambda t: 0, others=lambda t: True))          # it has the card open, as MangoHud does, so it stays awake
+        self.assertEqual((v["code"], v["conf"]), ("wrong_gpu", "medium"))
+        self.assertNotIn("wrong_gpu", self.codes()[:120])
+
+    def test_back_from_a_rest(self):
+        """An intro long enough for Headroom to let go of the card, which the game then uses."""
+        self.play(seconds=150, fps=lambda t: 60 if t < 50 else 97 + t * 7 % 23, **self.sleeper(lambda t: 0 if t < 50 else 55, others=lambda t: True))
+        self.assertNotIn("wrong_gpu", self.codes())
+        self.assertNotIn("waiting", self.codes())
+        self.assertEqual({x["sample"]["gpu"] for x in self.views[-60:]}, {55})
+
+    def test_graphics_that_can_not_be_read(self):
+        """AMD's and Intel's on Linux, or NVIDIA's without its driver."""
+        def none():
+            raise OSError
+        intel = {p: None for p in LEGION if p.startswith(CARD)}
+        amd = {CARD + "/vendor": "0x1002", CARD + "/mem_info_vram_total": str(8 * 2 ** 30), "/run/udev/data/+pci:0000:01:00.0": "E:ID_MODEL_FROM_DATABASE=Navi 33 [Radeon RX 7600M XT]"}
+        for files, who in ((intel, "can't read Intel graphics on Linux yet"), (amd, "can't read AMD graphics on Linux yet"), ({}, "NVIDIA's own driver")):
+            for fps in (60, lambda t: 97 + t * 7 % 23):
+                with self.subTest(who):
+                    v = self.play(card=none, files=files, fps=fps)
+                    self.assertEqual((v["code"], v["conf"], v["main"]["title"]), ("unread", "low", "Graphics card can't be read"))
+                    self.assertIn(who, v["main"]["detail"])
+                    self.assertNotIn("off", v["main"]["detail"].split())
+                    self.assertNotIn("waiting", self.codes())
 
     def test_a_loading_screen_is_not_the_wrong_chip(self):
         """The card has nothing to do for 15 seconds, so Headroom lets go of it, and then the game goes on."""

@@ -311,7 +311,7 @@ class Nvidia(nvml.Nvidia):
             self.busy = time.monotonic()
         return out
 
-    def _may_sleep(self):
+    def may_sleep(self):
         """Whether Linux lets it sleep at all. A card that has a screen of its own can't."""
         at = ["/sys/bus/pci/devices/" + place for place in self.mine]
         return all(files.read(d + "/power/control") == "auto" for d in at) and not any(
@@ -323,7 +323,7 @@ class Nvidia(nvml.Nvidia):
         if self.ok:
             if needed:                                  # with nothing to do for a while, as in a loading screen, but it can't sleep anyway
                 self.busy = now
-            if now - self.busy < self.IDLE or now < self.stay or not self._may_sleep():
+            if now - self.busy < self.IDLE or now < self.stay or not self.may_sleep():
                 return False
             self.close()
             self.resting, self.left = True, now

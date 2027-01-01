@@ -14,7 +14,7 @@ READINGS = ("ac", "gpu", "gpu_w", "gpu_lim", "gpu_c", "gpu_target", "gpu_mhz", "
 # what `capabilities` says on Linux instead
 ON_LINUX = {"Unavailable (no Energy Meter)": "Unavailable (no power meter that is open to users)", "Motherboard zone only": "The processor's own sensor",
             "Display counter (full screen only)": "The X server (the window in front)", "None (Windows power mode)": "None (the laptop's power mode)",
-            "PDH (load & VRAM only)": "Not on Linux yet", "Resting on battery; read once a program uses the card": "Asleep; read once a program uses the card"}
+            "Resting on battery; read once a program uses the card": "Asleep; read once a program uses the card"}
 
 
 def capabilities(facts, sample):
@@ -57,6 +57,8 @@ def capabilities(facts, sample):
     out.append(("Frame rate", "Display counter (full screen only)"))
     out.append(("Mode reader", "G-Helper" if facts.get("ghelper") else "None (Windows power mode)"))
     if facts.get("linux"):
+        if sample.get("gpu") is None and facts.get("gpu_vendor") in (0x1002, 0x8086):
+            out[0] = "GPU load", "Not on Linux yet (only NVIDIA)"
         out = [(k, ON_LINUX.get(v, v)) for k, v in out if (k, bool(sample.get("asleep"))) != ("GPU load", True)]
     return out
 

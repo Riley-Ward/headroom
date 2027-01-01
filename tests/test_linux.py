@@ -727,46 +727,77 @@ class Sleep(unittest.TestCase):
 
 
 class WhoDraws(unittest.TestCase):
-    """Whether the game in front draws on NVIDIA's card, told from the card's load and the game's frames."""
+    """Whether another chip draws the game in front, told from the card's sleep and load and the game's frames."""
 
     def setUp(self):
-        self.s, self.clock, self.asleep, self.let_go = object.__new__(sampler.Sampler), 1000, False, False
-        self.s.draws, self.s.nv, self.s.drawn, self.asked = (None, 0, None, 0), mock.Mock(spec=["rests", "sleeps"]), 2, []
+        self.s, self.clock, self.asleep, self.let_go, self.can = object.__new__(sampler.Sampler), 1000, False, False, True
+        self.s.draws, self.s.nv, self.s.drawn, self.asked = (None, 0, 0, 0), mock.Mock(spec=["rests", "sleeps", "may_sleep"]), 2, []
         self.s.nv.rests, self.s.nv.sleeps = lambda needed: self.asked.append(needed) or self.asleep or self.let_go, lambda: self.asleep
+        self.s.nv.may_sleep = lambda: self.can
         for p in (mock.patch.object(sampler, "winapi", linux), mock.patch("time.monotonic", lambda: self.clock)):
             p.start()
             self.addCleanup(p.stop)
 
     def second(self, load, fps, pid=7):
-        """(whether the card was said to be needed, what is said of its load)"""
+        """(whether the card was said to be needed, whether another chip draws the game)"""
         self.clock += 1
         away = self.s._asleep({}, {})
-        return self.asked[-1], self.s._on_card({"pid": pid, "fps": fps}, None if away else load, away)
+        return self.asked[-1], self.s._elsewhere({"pid": pid, "fps": fps}, None if away else load, away)
+
+    def many(self, n, *what):
+        return [self.second(*what) for _ in range(n)]
 
     def test_a_game_on_the_card(self):
-        self.assertEqual([self.second(*x) for x in ((0, None), (0, None), (40, 60), (1, 60), (0, 60), (0, None), (40, 60))],
-                         [(False, 0), (True, 0), (True, 40), (True, None), (True, None), (True, None), (True, 40)])     # a quiet moment isn't the other chip
+        self.assertEqual([self.second(*x) for x in ((0, None), (0, None), (40, 60), (1, 60), (0, 60), (0, None), (40, 60))], [(False, None)] + [(True, None)] * 6)
+        self.many(10, 40, 60)
         self.clock += 1000
-        self.assertEqual([self.second(0, None) for _ in range(20)], [(True, None)] * 20)         # however long it stands still
-        self.assertEqual([self.second(0, 60)[1] for _ in range(12)], [None] * 10 + [0] * 2)      # but frames all the time, and never any load: that was another program
-        self.assertEqual([self.second(*x)[1] for x in ((40, 60), (0, 60), (3, 60), (0, 60))], [40, None, 3, None])
-        self.assertEqual(self.second(0, 60, pid=8), (True, 0))  # another game may be elsewhere
-        self.assertEqual(self.second(0, 60, pid=8), (False, 0))
+        self.assertEqual(self.many(500, 0, None), [(True, None)] * 500)                 # however long it stands still
+        self.assertEqual(self.many(100, 0, 60), [(True, None)] * 100)                   # a menu
+        self.second(1, 60)
+        said = self.many(130, 0, 60)                                                    # frames all the time, and never any load: that was another program's
+        self.assertEqual([x for _, x in said], [None] * 119 + ["probably"] * 11)
+        self.assertEqual([x for x, _ in said], [True] * 110 + [False] * 20)             # in time for the card to be let go of then
+        self.can = False
+        self.assertEqual([self.second(1, 60)[1]] + [x for _, x in self.many(46, 0, 60)], [None] * 45 + ["probably"] * 2)       # and what it did before no longer counts
 
     def test_a_game_on_the_other_chip(self):
-        self.assertEqual([self.second(0, 60)[1] for _ in range(3)], [0] * 3)
+        said = self.many(45, 0, 60)
+        self.assertEqual(said, [(False, None)] + [(True, None)] * 34 + [(False, None)] * 10)
         self.let_go = True
-        self.assertEqual([self.second(0, 60) for _ in range(3)], [(False, 0)] * 3)
+        self.assertEqual(self.many(5, 0, 60), [(False, None)] * 5)                      # let go of, but is it asleep?
         self.asleep = True
-        self.assertEqual(self.second(0, 60), (False, 0))
+        self.assertEqual(self.second(0, 60), (False, "surely"))
+        self.assertEqual([self.second(0, fps)[1] for fps in (None, 0, 19, 20)], [None, None, None, "surely"])          # without frames, it's loading
+
+    def test_a_card_that_can_not_sleep(self):
+        self.can = False
+        self.assertEqual([x for _, x in self.many(50, 0, 60)], [None] * 44 + ["probably"] * 6)
+        self.assertEqual(self.second(0, 60, pid=8)[1], None)                            # another game may be elsewhere
+        self.assertEqual(self.second(3, 60, pid=8)[1], None)
+
+    def test_a_little_work_now_and_then(self):
+        """Another program's: it never lasts."""
+        self.can = False
+        for _ in range(10):
+            self.many(3, 30, 60)
+            self.many(10, 0, 60)
+        self.assertEqual([x for _, x in self.many(40, 0, 60)], [None] * 34 + ["probably"] * 6)
+
+    def test_a_card_that_another_program_keeps_awake(self):
+        self.assertEqual([x for _, x in self.many(130, 0, 60)], [None] * 119 + ["probably"] * 11)
+        self.let_go = True                                                              # from time to time, Headroom looks whether it can sleep now
+        self.assertEqual(self.many(30, 0, 60), [(False, "probably")] * 30)
 
     def test_a_game_of_which_nothing_is_known(self):
-        said = [self.second(5, 60)[0] for _ in range(200)]      # so little can be another program's
+        said = [x for x, _ in self.many(200, 0, None)]                                  # no frame rate, and no load
         self.assertEqual((said[1:sampler.Sampler.LOADS], said[-20:]), ([True] * (sampler.Sampler.LOADS - 1), [False] * 20))
         self.let_go = True
         self.assertEqual(self.second(0, 60), (False, None))     # nobody has looked since
         self.asleep = True
-        self.assertEqual(self.second(0, 60), (False, 0))        # what sleeps draws nothing
+        self.assertEqual(self.second(0, 60), (False, "surely"))         # what sleeps draws nothing
+
+    def test_a_very_light_game_is_not_let_go(self):
+        self.assertEqual({x for x, _ in [self.second((0, 0, 1)[n % 3], 60) for n in range(500)][1:]}, {True})
 
     def test_after_the_game(self):
         with on_linux(steam_game(1245620, "A Game", [(9100, "GameThread", 9000, 9000)])) as made, mock.patch.object(linux.C, "CDLL", lambda name: Library()):
@@ -778,7 +809,7 @@ class WhoDraws(unittest.TestCase):
                     for p in [p for p in made.files if p.startswith("/proc/9")]:
                         del made.files[p]
                 s.read()
-            self.assertEqual(s.draws, (None, 0, None, 0))
+            self.assertEqual(s.draws, (None, 0, 0, 0))
 
 
 class Report(unittest.TestCase):
@@ -999,6 +1030,14 @@ class SecurityPage(unittest.TestCase):
         with open(os.path.join(HERE, "SECURITY.md"), encoding="utf-8") as f:
             page = f.read()
         self.assertEqual({n for n in re.findall(r"\bnvml[A-Z]\w+", self.code) if "`%s`" % n not in page}, set())
+
+    def test_the_other_places(self):
+        """The second socket of the X server, and the folder that someone chose for the files of programs."""
+        self.assertIn('"\\0/tmp/.X11-unix/X"', self.code)
+        self.assertIn("abstract socket", self.page)
+        with open(os.path.join(HERE, "headroom.pyw"), encoding="utf-8") as f:
+            self.assertIn('"XDG_DATA_HOME"', f.read())
+        self.assertIn("`XDG_DATA_HOME`", self.page)
 
     def test_what_is_asked_of_the_x_server(self):
         names = {14: "GetGeometry", 15: "QueryTree", 16: "InternAtom", 17: "GetAtomName", 20: "GetProperty", 40: "TranslateCoordinates", 98: "QueryExtension",

@@ -80,6 +80,18 @@ def more_watts(ss, facts, lim):
         "Heat, a busy processor or a weak charger can cause this." % (facts["power_mode"], lim))
 
 
+def unread(facts, so):
+    """(detail, advice) for a graphics card without readings. `so`: what follows from that."""
+    maker = {0x1002: "AMD", 0x8086: "Intel"}.get(facts.get("gpu_vendor"))
+    if facts.get("gpu_vendor") != 0x10DE:
+        return "Headroom can't read %s on Linux yet, so %s." % (maker + " graphics" if maker else "this graphics card", so), ""
+    return ("Headroom gets no answer from NVIDIA's own driver, so %s." % so,
+            "If the driver was just updated, restart the PC. With another driver, such as Nouveau, the card can't be read.")
+
+
+OFFLOAD = "__NV_PRIME_RENDER_OFFLOAD", "1", "__GLX_VENDOR_LIBRARY_NAME", "nvidia"            # as NVIDIA's manual says it; this works on every system
+
+
 def words(code, detail, advice, ss, facts):
     """(detail, advice) for Linux. What isn't named here is the same on both systems."""
     n = lambda key, d=0: med(ss, key, d) or 0
@@ -88,12 +100,21 @@ def words(code, detail, advice, ss, facts):
                   "The BIOS or a program that saves power (such as TuneD, TLP or auto-cpufreq) may have switched it off. Look there for \"boost\" or \"turbo\".")
     elif code == "wrong_gpu":
         nvidia = facts.get("gpu_vendor") == 0x10DE
-        first = "prime-run" if nvidia else "DRI_PRIME=1"
+        short = nvidia and str(facts.get("linux")).startswith(("Arch", "CachyOS"))          # others have no prime-run, and a game wouldn't start with it
+        first = "prime-run" if short else "%s=%s %s=%s" % OFFLOAD if nvidia else "DRI_PRIME=1"
         advice = ("In Steam, open the game's Properties and put %s %%command%% into the launch options." % first if not _elsewhere(ss) else
-                  "In the settings of the program that starts the game, put prime-run in front of the game's command %s." % PREFIX if nvidia else
-                  "In the settings of the program that starts the game, set the environment variable DRI_PRIME to 1.")
-        if nvidia:
-            advice += " On Arch and CachyOS, prime-run comes with the package nvidia-prime."
+                  "In the settings of the program that starts the game, " + (
+                      "put prime-run in front of the game's command %s." % PREFIX if short else
+                      "set the environment variables %s to %s and %s to %s." % OFFLOAD if nvidia else "set the environment variable DRI_PRIME to 1."))
+        if short:
+            advice += " It comes with the package nvidia-prime."
+        if any(s["game"].get("elsewhere") == "probably" for s in ss if s.get("game")) and not any(s["game"].get("elsewhere") == "surely" for s in ss if s.get("game")):
+            detail = "The %s has had nothing to do for a while, although the game shows frames. So the game is probably running on the processor's built-in graphics." % (
+                facts.get("gpu_name") or "graphics card")
+    elif code == "unread":
+        detail, advice = unread(facts, "it can't tell what sets the frame rate")
+    elif code == "waiting" and ss and ss[-1].get("asleep"):
+        detail = "Nothing uses the graphics card right now. The game may still be loading, or it runs on the processor's built-in graphics."
     elif code in ("cpu_heat", "cpu_slowed"):
         detail = detail.replace("Windows reports that it is slowing the processor", "Linux reports that the processor is slowed", 1)
     elif code == "paging":

@@ -136,7 +136,7 @@ All three are the system's own. The download only includes what a desktop might 
 
 Programs on Linux talk to the screen through local sockets (files that lead to another program on the same PC), and Headroom does this as well. It doesn't open any other kind of connection, so nothing goes to another computer. Both of these are in `app/screens.py`:
 
-- The X server (`/tmp/.X11-unix/X*`, with the key in `~/.Xauthority` or wherever `XAUTHORITY` says it is) is asked which window is in front, which program each window belongs to, how large the one in front is and which screen it's on, and when it shows a new frame. Headroom doesn't ask for the titles or contents of windows, nor for what you type in them. The requests are `QueryExtension`, `InternAtom`, `GetAtomName`, `GetProperty` (only `_NET_ACTIVE_WINDOW` and `_NET_CLIENT_LIST`), `GetGeometry`, `QueryTree`, and `TranslateCoordinates`, along with `QueryClientIds` (X-Resource), `SelectInput` (Present), and `GetMonitors` (RANDR), as well as `QueryVersion` of those three.
+- The X server (`/tmp/.X11-unix/X*`, or the abstract socket of the same name if that one doesn't answer, with the key in `~/.Xauthority` or wherever `XAUTHORITY` says it is) is asked which window is in front, which program each window belongs to, how large the one in front is and which screen it's on, and when it shows a new frame. Headroom doesn't ask for the titles or contents of windows, nor for what you type in them. The requests are `QueryExtension`, `InternAtom`, `GetAtomName`, `GetProperty` (only `_NET_ACTIVE_WINDOW` and `_NET_CLIENT_LIST`), `GetGeometry`, `QueryTree`, and `TranslateCoordinates`, along with `QueryClientIds` (X-Resource), `SelectInput` (Present), and `GetMonitors` (RANDR), as well as `QueryVersion` of those three.
 - The Wayland desktop (the socket that `WAYLAND_DISPLAY` names) is asked for the name, resolution, and refresh rate of each screen (`wl_output`), and for nothing else.
 
 The window itself is also drawn through the X server, as is the case with any program that uses Tk.
@@ -175,7 +175,7 @@ The system's own libraries read a few other files by themselves, such as the fon
 
 ### Files that it writes
 
-These are the same [as on Windows](#files), except that the second place for the `data` folder is `~/.local/share/headroom`. There's also an empty file named `.headroom-one-window` in the folder that `XDG_RUNTIME_DIR` names (or in your home folder if there is none), which keeps a second window from opening.
+These are the same [as on Windows](#files), except that the second place for the `data` folder is `~/.local/share/headroom` (or `headroom` in the folder that `XDG_DATA_HOME` names, if you've set that). There's also an empty file named `.headroom-one-window` in the folder that `XDG_RUNTIME_DIR` names (or in your home folder if there is none), which keeps a second window from opening.
 
 When you click on a report, folder, or link, Headroom starts `xdg-open`, which then opens it with the program that you've chosen for it. This is the only other program that Headroom ever starts.
 

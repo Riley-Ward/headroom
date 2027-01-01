@@ -73,6 +73,35 @@ class Wording(unittest.TestCase):
                 for item in x["items"]:
                     self.sound(item, mode, extra)
 
+    def test_a_card_that_was_not_checked_before_a_game(self):
+        none = dict(gpu=None, gpu_w=None, gpu_lim=None, gpu_c=None, gpu_mhz=None, vram=None, vram_total=None)
+        check = lambda facts, **kw: rules.precheck(played(n=30, game=False, **dict(none, **kw)), facts)
+        for vendor, says in ((0x1002, "can't read AMD graphics on Linux yet"), (0x8086, "can't read Intel graphics on Linux yet"), (0x10DE, "NVIDIA's own driver"), (None, "can't read")):
+            x = check(on(gpu_vendor=vendor, gpu_source="pdh"))
+            item, = [i for i in x["items"] if i["title"] == "Graphics card not checked"]
+            self.assertEqual((item["level"], says in item["detail"]), ("info", True), item)
+            self.assertEqual(x["title"], "Ready to play, apart from the graphics card")
+        self.assertNotIn("not checked", str(check(on(), asleep=True)))                  # nothing uses a card that sleeps
+        self.assertNotIn("not checked", str(rules.precheck(played(n=30, game=False), on())))
+        self.assertNotIn("not checked", str(rules.precheck(played(n=30, game=False, **none), FACTS)))           # Windows is as before
+
+    def test_seconds_that_speak_for_the_other_chip(self):
+        """Most of the last ten have to, so that it's over soon after the card has work again."""
+        said = lambda n, how: rules.limiter(played(gpu=0, g=lambda i: {"elsewhere": how if i >= 60 - n else None}, n=60), on())
+        self.assertEqual([said(n, "surely")[0] == "wrong_gpu" for n in (0, 3, 7, 8, 10)], [False, False, False, True, True])
+        self.assertEqual([said(10, how) for how in ("surely", "probably")], [("wrong_gpu", "high"), ("wrong_gpu", "medium")])
+
+    def test_a_card_without_readings(self):
+        none = dict(gpu=None, gpu_w=None, gpu_lim=None, gpu_c=None, gpu_mhz=None, vram=None, vram_total=None)
+        said = lambda facts, **kw: rules.limiter(played(**dict(none, **kw)), facts)
+        self.assertEqual(said(FACTS), ("waiting", "low"))                               # Windows is as before
+        self.assertIn("can't be read here, or it is off", rules.explain("waiting", played(**none), FACTS)["detail"])
+        self.assertEqual(said(on()), ("unread", "low"))
+        self.assertEqual(said(on(), asleep=True), ("reading", "low"))                   # frames come, so it will soon show which chip draws them
+        self.assertEqual([said(on(), asleep=True, g={"fps": fps}) for fps in (None, 5)], [("waiting", "low")] * 2)
+        x = rules.explain("waiting", played(**dict(none, asleep=True)), on())
+        self.assertEqual(x["detail"], "Nothing uses the graphics card right now. The game may still be loading, or it runs on the processor's built-in graphics.")
+
     def test_a_busy_card_before_a_game(self):
         """Nobody tells which program it is, so nothing may sound as if Headroom had looked."""
         for facts, detail, advice in ((on(), "Which program it is can't be read on Linux yet. It draws 40 W.", "If your game is already running, choose it under Programs. Else close programs that draw a lot, or pause video and animated wallpapers."),
@@ -116,6 +145,12 @@ class Wording(unittest.TestCase):
     def test_the_wrong_chip(self):
         says = lambda **facts: rules.explain("wrong_gpu", played(), on(**facts))["advice"]
         self.assertIn("put prime-run %command% into the launch options", says())
+        self.assertIn("nvidia-prime", says(linux="Arch Linux, kernel 7.4.1"))
+        for system in ("Ubuntu 24.04.3 LTS, kernel 6.17", "Fedora Linux 45, kernel 7.4", "Linux Mint 22.3", "Debian GNU/Linux 13", "a system without a name", ""):
+            said = says(linux=system or True)            # only Arch and CachyOS have a package with prime-run
+            self.assertIn("put __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia %command% into the launch options", said, system)
+            self.assertNotIn("prime-run", said, system)
+            self.assertNotIn("nvidia-prime", said, system)
         self.assertIn("DRI_PRIME=1 %command%", says(gpu_vendor=0x1002))
         self.assertNotIn("prime-run", says(gpu_vendor=0x1002))
 
@@ -134,6 +169,10 @@ class Wording(unittest.TestCase):
                 advice = rules_linux.words("wrong_gpu", "", "", ss, f)[1]
                 self.assertEqual("Steam" in advice, steam is not None, advice)
                 self.assertIn("prime-run" if f["gpu_vendor"] == 0x10DE else "DRI_PRIME", advice)
+                elsewhere = rules_linux.words("wrong_gpu", "", "", ss, dict(f, linux="Ubuntu 24.04.3 LTS"))[1]
+                self.assertEqual("Steam" in elsewhere, steam is not None, elsewhere)
+                self.assertNotIn("prime-run", elsewhere)
+                self.assertIn("__GLX_VENDOR_LIBRARY_NAME" if f["gpu_vendor"] == 0x10DE else "DRI_PRIME", elsewhere)
             cachy = dict(facts, linux="CachyOS", power_mode="Balanced")
             for advice in (rules_linux.faster_mode(ss, cachy), rules_linux.more_watts(ss, cachy, 60), rules_linux.words("power_mode", "", "", ss, cachy)[1]):
                 self.assertIn("game-performance", advice)
