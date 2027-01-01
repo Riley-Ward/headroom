@@ -195,6 +195,37 @@ class Wording(unittest.TestCase):
             says = rules.explain("cap", played(gpu=45, g=lambda i: {"fps": 60 + random.uniform(-.3, .3)}), on(gpu_vendor=maker))["advice"]
             self.assertIn("(in the game's settings), and look for a limit in MangoHud, Gamescope or the launch options in Steam, if you use them; for a better picture", says)
 
+    def test_a_game_that_never_runs_faster(self):
+        """Elden Ring stays at 60 fps on any screen, so a higher refresh rate or another setting may change nothing."""
+        game = lambda fps, **kw: played(n=40, **{**dict(gpu=62, g=lambda i: {"fps": fps + (-1) ** i * .1, "thread": .83}), **kw})
+        def says(ss, hz, most=165, **facts):
+            facts = on(refresh=(2560, 1600, hz, most), **facts)
+            self.assertEqual(rules.limiter(ss, facts)[0], "cap")
+            x = rules.explain("cap", ss, facts)
+            self.sound(x, hz)
+            return x["advice"]
+        fixed = "Some games, such as Elden Ring, never go above 60 fps, whatever you set."
+        self.assertRegex(says(game(60), 60), r"^Your screen can do 165 Hz .* raise the graphics settings\. %s$" % re.escape(fixed))
+        self.assertTrue(says(game(60), 165).endswith("raise the graphics settings. %s Your screen can show up to 165." % fixed))
+        self.assertTrue(says(game(60), 60, 60).startswith("Nothing is wrong. "))
+        self.assertIn(fixed, says(game(60), 60, 60))
+        menu = says(game(60, gpu=20, g=lambda i: {"fps": 60.0, "thread": .2}), 165)
+        self.assertIn(" Many games cap their menus and loading screens, and some, such as Elden Ring, never go above 60 fps at all. Your screen", menu)
+        self.assertNotIn(fixed, menu)
+        for ss, hz in ((game(120), 120), (game(120), 165), (game(59), 60), (game(30), 60), (game(72), 144), (game(165), 165),
+                       (game(60, g=lambda i: {"fps": 60 + (i % 3 == 0) * 5.0, "thread": .5}), 165)):         # the last one does run faster at times
+            self.assertNotIn("Elden Ring", says(ss, hz), hz)
+        late = lambda i: {"fps": 65.0 if i % 3 == 0 and i < 30 else 60.0, "thread": .5}        # while playing, what it did half a minute ago counts as well
+        ss = game(60, g=late)
+        self.assertNotIn("Elden Ring", rules.explain("cap", ss, on(), None, ss[-5:])["advice"])
+        over = lambda i: {"fps": 60.0 if i % 9 < 4 else 62.0, "thread": .5}                     # a cap that it keeps jumping over is none of the game's own
+        self.assertIn("keeps coming back to 60 fps", rules.explain("cap", game(60, g=over), on(refresh=(2560, 1600, 165, 165)))["detail"])
+        self.assertNotIn("Elden Ring", says(game(60, g=over), 165))
+        hitch = lambda i: {"fps": {7: 31.0, 8: 66.0}.get(i, 60.0), "thread": .5}                # one hitch hides nothing
+        self.assertIn(fixed, says(game(60, g=hitch), 60))
+        windows = {k: v for k, v in LINUX.items() if k != "linux"}
+        self.assertNotIn("Elden Ring", rules.explain("cap", game(60), dict(windows, refresh=(2560, 1600, 60, 165)))["advice"])
+
     def test_a_cap_after_a_few_seconds(self):
         """Only while playing, and only an even rate at a known cap."""
         facts, even = on(refresh=(2560, 1600, 60, 165)), lambda i: {"fps": 60 + (-1) ** i * .1, "thread": .83}

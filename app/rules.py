@@ -597,7 +597,7 @@ def room(ss):
 def explain(code, ss, facts, base=None, now=None):
     """{code, level, title, detail, advice} in plain words, with the numbers of these samples."""
     base = base or {}
-    ss = ss or []
+    ss = seen = ss or []
     ten = facts.get("windows") == 10                    # some names and paths are other ones than in Windows 11
     n = lambda key, game=False, d=0: med(ss, key, d, game) or 0
     has = lambda key: bool(vals(ss, key))               # what can't be read must not show as 0
@@ -800,7 +800,7 @@ def explain(code, ss, facts, base=None, now=None):
                 mode["name"], other_modes(ss, facts, lambda m: m["power_mode"] != "Best power efficiency") or "another mode")
     if facts.get("linux"):
         from . import rules_linux                       # it builds on this file
-        detail, advice = rules_linux.words(code, detail, advice, ss, facts)
+        detail, advice = rules_linux.words(code, detail, advice, seen, facts)
     return {"code": code, "level": level, "title": title, "detail": detail.strip(), "advice": advice.strip()}
 
 

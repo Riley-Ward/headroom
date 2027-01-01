@@ -324,8 +324,12 @@ with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_p
     expect("Nothing uses the graphics card" in say(), "it doesn't say why the card shows nothing")
 
     a.show("now")
-    feed(playing, fourth)                               # the same game again, in another power mode
-    expect(a.page == "now" and a.tracker.view["mode"] == "game", ("the second game", a.page))
+    even = [({**x, "gpu": 62, "game": x["game"] and {**x["game"], "fps": 60.0}}, {**f, "refresh": (2560, 1600, 60, 165)}) for x, f in fourth]
+    feed(playing, even)                                 # the same game again, in another power mode, and held at 60 fps
+    v = a.tracker.view
+    expect(a.page == "now" and v["mode"] == "game", ("the second game", a.page))
+    expect(v["code"] == "cap" and "Your screen can do 165 Hz" in v["main"]["advice"] and "such as Elden Ring" in v["main"]["advice"] and v["main"]["advice"] in say(), ("the cap", v["code"], say()))
+    every_page("capped", (560, 779, 780, 1060, 1600))
     feed(asleep, fifth)
     expect(len(a.rows) == 2 and all(TITLE == s["game"] and s["steam"] == "1245620" for s in a.rows), ("not two reports", a.rows))
     a.root.geometry("%dx%d" % (a.px(1340), a.px(700)))
@@ -341,9 +345,12 @@ with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_p
     settle()
     press("open " + newest)
     expect(opened == [newest] and "report is ready" not in say(), ("the report doesn't open", opened))
-    with open(newest, encoding="utf-8") as f:
-        page = f.read()
-    expect("The graphics card was fully used" in page and "as the X server counts them" in page and "Windows" not in page, "the report speaks of another system")
+    for name, verdict in ((first, "The graphics card was fully used"), (newest, "A frame cap set the frame rate")):
+        with open(name, encoding="utf-8") as f:
+            page = f.read()
+        expect(verdict in page, ("the report says something else", verdict))
+        expect("as the X server counts them" in page and "Windows" not in page, ("the report speaks of another system", verdict))
+        expect(("such as Elden Ring, never go above 60 fps" in page) == (name == newest), ("the limit of some games", verdict))
     if fails:
         fails[0]("this desktop knows no program for it")                # as it comes from xdg-open, a moment later
         a.tick()
