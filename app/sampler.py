@@ -8,6 +8,7 @@ from . import games, ghelper, sticks, vendors
 from .pc import winapi
 
 GAP = 6.0                       # a longer pause (sleep, freeze) makes the differences meaningless
+TOO_FAST = 100_000              # frames per second that no game reaches: the count went back instead
 STUCK = 30                      # seconds, both calm and busy, after which a sensor that never moved is no sensor
 DRAWS = ("3D", "Graphics", "Compute", "Cuda")           # engines a game needs; video has parts of its own
 # Windows' power meters for the whole processor: RAPL_Package0_PKG, one for each package. Their parts (_PP0, _DRAM, _CORE) would count twice.
@@ -496,7 +497,7 @@ class Sampler:
         if steady and cur["card"] == prev["card"] and cur["flips"] is not None and prev["flips"] is not None:
             n = (cur["flips"] - prev["flips"]) & 0xFFFFFFFF
             fps = n / (cur["flips_at"] - prev["flips_at"])
-            if 0 <= fps < 2000:
+            if fps < TOO_FAST:                          # else the count started anew
                 out["fps"] = round(fps, 1)
         return out
 

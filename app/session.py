@@ -396,8 +396,10 @@ def summarize(head, ss):
             x["title"] += " (probably)"
         x["share"], x["room"] = n / total, rules.room(fit)      # the same seconds as in the text
         limits.append(x)
-    also = []
-    for code, n in Counter(c for s in judged for c in s["also"]).most_common():
+    also, free = [], [s for s in judged if s["code"] != "cap"]
+    # A game far above what the screen can show loses nothing that could be seen. It may have been at a cap before
+    needless = rules.SPEED if free and rules.plenty(free, facts(free)) else ()
+    for code, n in Counter(c for s in judged for c in s["also"] if c not in needless).most_common():
         if n >= max(10, 0.05 * total):
             part = [s for s in judged if code in s["also"]]
             fit = main_mode_part(part)
