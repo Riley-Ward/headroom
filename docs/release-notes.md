@@ -8,7 +8,7 @@ There are also some differences to know about before you try it. Only games from
 
 As on Windows, Headroom only reads information and never goes online. It doesn't need your password either, and won't start if you run it with `sudo`. If you try it, [sharing your hardware info](https://github.com/Riley-Ward/headroom#bugs-ideas-and-hardware-info) would help a lot, since that's the best way for me to find out whether it works on other laptops.
 
-## Fixes for frame caps and drops
+## Fixes for frame caps, drops, and very fast games
 
 These fixes, as well as the changes to the reports and the window below, are in both versions.
 
@@ -16,7 +16,9 @@ If you Alt-Tabbed out of a game with a frame cap, Headroom could blame a single 
 
 The list of the biggest drops in a report was also missing some real ones. This happened in games with a frame cap, if the drop only lasted for a few seconds, as well as in games that spent about half of their time or more in menus. It can still happen if menus take up more than about three quarters of the time, since Headroom can't tell those apart from a game that simply runs at a cap. In addition, the chart sometimes marked the second before a drop rather than the drop itself, which it doesn't do anymore.
 
-If you open an older report in Headroom, its drops are corrected as well. What it says about the limit stays the way it was recorded though, so the fix for Alt-Tab only affects games that you play from now on.
+The other fixes come from one of my own games, a light one that ran at 1,000 to 2,000 fps on a 360 Hz screen. Frame rates of 2,000 and up were missing from the chart and the average, and when the graphics card was at its power limit without being fully busy, Headroom said that the cause was unclear. It now names the power limit in most of those cases. It also suggested lowering settings for more frames, even though the screen couldn't have shown them, so once a game runs at twice your screen's highest refresh rate or more, it now says that nothing needs changing (problems such as heat are still pointed out). Lastly, if a game at a frame cap keeps a processor core busy, short hitches could make Headroom blame that core instead of the cap, which should now happen far less often.
+
+If you open an older report in Headroom, its drops are corrected as well, and if the game ran far faster than your screen, the report now says so. Which limit it names stays the way it was recorded though, so the fixes for Alt-Tab, hitches, and the power limit only affect games that you play from now on. Frame rates that were left out of an older recording can't be brought back either.
 
 ## Reports and the window
 
