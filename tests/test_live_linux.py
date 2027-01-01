@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LINUX = sys.platform.startswith("linux")
@@ -568,6 +569,13 @@ press(ENTER)
 @unittest.skipUnless(LINUX and os.environ.get("HEADROOM_DOWNLOAD") and shutil.which("Xvfb"), "needs the download, which HEADROOM_DOWNLOAD names, and an X server without a screen")
 class Download(unittest.TestCase):
     """Headroom-linux-x64.tar.gz as its user has it: unpacked somewhere, on a PC without Python."""
+
+    def setUp(self):
+        """GitHub names a folder with the libraries of its own Python. A user's PC has no such setting, and the download has to do without."""
+        known = mock.patch.dict(QUIET)
+        known.start()
+        self.addCleanup(known.stop)
+        QUIET.pop("LD_LIBRARY_PATH", None)
 
     def unpack(self, folder=None):
         d = tempfile.mkdtemp(dir=folder, prefix="headroom-test-")
