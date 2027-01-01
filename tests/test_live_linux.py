@@ -537,6 +537,132 @@ class Records(unittest.TestCase):
             self.assertTrue(all(38 <= x <= 42 for x in rates[-8:]), rates)       # it's too short a game for a usual frame rate in its summary
 
 
+# Somebody at the keyboard: shows a page of Headroom's window by its number, goes so many steps back from its start, and presses what's there
+KEYS = r'''
+import struct, sys, time
+sys.path.insert(0, %r)
+from tools.headroom_look import x_server
+x = x_server()
+test, first = x.extension(b"XTEST"), 8
+m = x.ask(101, 0, struct.pack("<BBxx", first, 248))
+width, signs = m[1], struct.unpack_from("<%%dI" %% (struct.unpack_from("<I", m, 4)[0]), m, 32)
+code = lambda sign: first + signs.index(sign) // width
+def fake(kind, detail, at=(0, 0)):
+    x.tell(test, 2, struct.pack("<BBxxII8xhh7xB", kind, detail, 0, 0, *at, 0))
+def press(*keys):
+    for k in keys:
+        fake(2, code(k))
+    for k in reversed(keys):
+        fake(3, code(k))
+    x.ask(43, 0)
+    time.sleep(1)
+CONTROL, SHIFT, TAB, ENTER = 0xFFE3, 0xFFE1, 0xFF09, 0xFF0D
+fake(6, 0, (300, 300))                                  # without a desktop, the keys go to the window under the pointer
+press(CONTROL, ord(sys.argv[1]))
+for _ in range(int(sys.argv[2])):
+    press(SHIFT, TAB)
+press(ENTER)
+''' % HERE
+
+
+@unittest.skipUnless(LINUX and os.environ.get("HEADROOM_DOWNLOAD") and shutil.which("Xvfb"), "needs the download, which HEADROOM_DOWNLOAD names, and an X server without a screen")
+class Download(unittest.TestCase):
+    """Headroom-linux-x64.tar.gz as its user has it: unpacked somewhere, on a PC without Python."""
+
+    def unpack(self, folder=None):
+        d = tempfile.mkdtemp(dir=folder, prefix="headroom-test-")
+        self.addCleanup(shutil.rmtree, d)
+        for name in ("run", "apps", "tools"):
+            os.mkdir(d + "/" + name)
+        subprocess.run(["tar", "xf", os.environ["HEADROOM_DOWNLOAD"], "-C", d + "/apps"], check=True)
+        self.assertEqual(os.listdir(d + "/apps"), ["Headroom"])
+        return d, d + "/apps/Headroom/headroom", {"HOME": d, "XDG_DATA_HOME": d + "/data", "XDG_RUNTIME_DIR": d + "/run", "PATH": d + "/tools"}
+
+    def test_the_window(self):
+        d, program, env = self.unpack(os.path.expanduser("~"))                  # not in /tmp, so it keeps its data next to itself
+        bad = "close [open {%s/ran} a]\n" % d           # Tcl looks for scripts in several places, and Headroom may run only its own
+        for folder in ("lib/tcl8/8.6", "apps/lib/tcl8/8.6", "apps/Headroom/lib/tcl8/8.6", "named"):
+            os.makedirs(d + "/" + folder)
+            for name, text in (("msgcat-9.9.9.tm", bad + "package provide msgcat 9.9.9"), ("tclIndex", "# Tcl autoload index file, version 2.0\n" + bad), ("pkgIndex.tcl", bad)):
+                for where in {folder, folder.replace("/tcl8/8.6", "")}:
+                    with open("%s/%s/%s" % (d, where, name), "w") as f:
+                        f.write(text)
+        for name in (".Tk.tcl", ".headroom.tcl", ".Headroom.tcl"):
+            with open(d + "/" + name, "w") as f:
+                f.write(bad)
+        code, said = Window().hidden(shutil.which("timeout"), "8", shutil.which("strace"), "-f", "-qq", "-s", "300", "-o", d + "/log", "-e",
+                                     "trace=openat,open,creat,rename,renameat2,socket,connect,bind,listen,ptrace,kill,process_vm_readv,execve",
+                                     program, **env, TCLLIBPATH="{%s/named}" % d, TCL8_6_TM_PATH=d + "/named")
+        self.assertEqual((code, said), (124, ""))
+        self.assertFalse(os.path.exists(d + "/ran"), "it ran a script that isn't its own")
+        self.assertEqual(sorted(os.listdir(d + "/apps/Headroom/data")), ["config.json", "sessions"])
+        self.assertFalse(os.path.exists(d + "/data"))
+        with open(d + "/log") as f:
+            calls = [line.rstrip().split(None, 1)[1].replace(d, "~") for line in f if " " in line]
+        wrote = {c.split('"')[1] for c in calls if re.search(r"O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|O_APPEND", c) and "/dev/" not in c}
+        self.assertLessEqual({p for p in wrote if not re.search(r"/\.?(cache/)?fontconfig/|/\.cache/", p)},
+                             {"~/run/.headroom-one-window", "~/apps/Headroom/.write_test", "~/apps/Headroom/data/config.json.new"})
+        self.assertEqual({c for c in calls if c.startswith("connect") and "/tmp/.X11-unix/X" not in c and "/nscd/socket" not in c}, set())
+        self.assertEqual({c for c in calls if re.match(r"(socket\((?!AF_UNIX)|bind|listen|ptrace|kill|process_vm)", c)}, set())
+        self.assertEqual({c.split('"')[1] for c in calls if c.startswith("execve")}, {"~/apps/Headroom/headroom"})          # itself, with its own libraries first
+        loaded = {c.split('"')[1] for c in calls if c.startswith("open") and ".so" in c and not c.endswith(")") and "= -1" not in c}
+        self.assertEqual({p for p in loaded if p.startswith("~") and not p.startswith("~/apps/Headroom/_internal/")}, set())
+        self.assertIn("~/apps/Headroom/_internal/libtk8.6.so", loaded)
+        self.assertFalse({p for p in loaded if re.search(r"/libX11\.|/libcairo\.", p) and p.startswith("~")})      # the system's own
+
+    def test_the_hardware_report(self):
+        d, program, env = self.unpack()
+        for args, want in ((["--version"], r"^Headroom v\d+\.\d+\.\d+\n$"), (["--probe", d + "/it.json"], r"^Headroom hardware report\n")):
+            p = subprocess.run([program, *args], env=dict(QUIET, **env), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stdout)
+            self.assertRegex(p.stdout, want)
+        with open(d + "/it.json") as f:
+            self.assertTrue(json.load(f)["version"])
+        p = subprocess.run([program, "--watch"], env=dict(QUIET, **env), capture_output=True, text=True, timeout=60)
+        self.assertEqual((p.returncode, p.stdout), (1, ""))
+        self.assertIn("./headroom, or the same with --probe", p.stderr)
+
+    def test_a_link_opens_with_the_systems_own_libraries(self):
+        """Else the browser would load Headroom's, which can be too old for it."""
+        d, program, env = self.unpack()
+        with open(d + "/tools/xdg-open", "w") as f:
+            f.write('#!/bin/sh\n/usr/bin/env > "%s/env"\necho "$1" > "%s/opened"\n' % (d, d))
+        os.chmod(d + "/tools/xdg-open", 0o700)
+        with open(d + "/keys.py", "w") as f:
+            f.write(KEYS)
+        script = "%s & it=$!; /bin/sleep 5; %s %s/keys.py 5 2; /bin/sleep 1; kill $it; wait $it" % (shlex.quote(program), sys.executable, d)
+        for before in (None, "/opt/theirs"):
+            with self.subTest(before):
+                code, said = Window().hidden("/bin/bash", "-c", "export %s; %s" % ("LD_LIBRARY_PATH=" + before if before else "HEADROOM_TEST=1", script), **env)
+                self.assertEqual((code, said), (0, ""))
+                with open(d + "/opened") as f:
+                    self.assertRegex(f.read(), r"^https://github\.com/Riley-Ward/headroom/")
+                with open(d + "/env") as f:
+                    got = dict(line.rstrip("\n").split("=", 1) for line in f if "=" in line)
+                self.assertEqual(got.get("LD_LIBRARY_PATH"), before)
+                self.assertEqual([k for k, v in got.items() if k.startswith("_PYI") or k.endswith("_ORIG") or "_internal" in v], [])
+                os.remove(d + "/opened")
+
+    def test_it_keeps_a_report(self):
+        """A whole game of more than a minute, with Headroom started through a link."""
+        d, program, env = self.unpack()
+        os.symlink(program, d + "/tools/headroom")
+        play = " ".join(map(shlex.quote, ["setsid", *steam_with(d, **{"TestGame.x86_64": "#!%s\n%s" % (sys.executable, GAME)}), d + "/TestGame.x86_64", "40", "100", "alone", "large"]))
+        script = """PATH=/usr/bin:/bin %s > %s/game.log 2>&1 & game=$!; trap 'kill -9 -- -$game 2>/dev/null' EXIT; /bin/sleep 2
+            headroom & it=$!; /bin/sleep 72; kill $it; wait $it; echo "ended with $?" """ % (play, d)
+        code, said = Window().hidden("/bin/bash", "-c", script, seconds=110, **env)
+        self.assertEqual(said, "ended with 0\n")
+        kept = d + "/data/headroom/sessions"
+        self.assertEqual(sorted(x.split("Game")[1] for x in os.listdir(kept)), [".html", ".json", ".jsonl.gz"])
+        name = next(x for x in os.listdir(kept) if x.endswith(".json"))
+        with open(kept + "/" + name) as f:
+            s = json.load(f)
+        self.assertEqual(s["game"], "The Test Game")
+        self.assertAlmostEqual(s["fps"], 40, delta=2)
+        with open(kept + "/" + name.replace(".json", ".html"), encoding="utf-8") as f:
+            self.assertIn("as the X server counts them", f.read())
+
+
 @unittest.skipUnless(KDE, "needs KDE's desktop and Xwayland")
 class Frames(unittest.TestCase):
     """The same with tools/headroom_look.py."""

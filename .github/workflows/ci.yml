@@ -241,11 +241,63 @@ jobs:
 
       - *try-winget
 
+  package-linux:
+    # Ubuntu 24.04 is the oldest system that the file is meant for: what's built on a newer one wouldn't start on it.
+    needs: linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install PyInstaller
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r tools/build-requirements.txt
+
+      - name: Build the Linux download
+        run: bash tools/build_linux.sh
+
+      - &try-linux
+        name: Try the Linux download
+        # Started as its user starts it, and through a link: the window, a report of a game, the hardware report, and what it does in the system meanwhile
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb strace libx11-6 libxext6 libxrender1 libfontconfig1 libcairo2
+          HEADROOM_DOWNLOAD="$PWD/dist/Headroom-linux-x64.tar.gz" python3 -m unittest -v tests.test_live_linux.Download 2>&1 | tee tried.txt
+          if grep -q skipped tried.txt; then echo "Not everything was tried"; exit 1; fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Headroom-linux-x64
+          path: dist/Headroom-linux-x64.tar.gz
+          if-no-files-found: error
+
+  try-linux:
+    # The same file on a newer system, where the libraries that it leaves to the system are newer too
+    needs: package-linux
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Headroom-linux-x64
+          path: dist
+
+      - *try-linux
+
   release:
-    # A version tag drafts a release from the zip built above. Publishing it stays a person's decision.
+    # A version tag drafts a release from the two files built above. Publishing it stays a person's decision.
     # docs/release-notes.md must be rewritten for each version and start with "Headroom <version>", or the job stops.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [package, try]
+    needs: [package, try, package-linux, try-linux]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -260,6 +312,10 @@ jobs:
         with:
           name: Headroom-windows-x64
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Headroom-linux-x64
+
       - name: Check the version and the notes
         run: |
           $version = (Select-String -Path app/__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
@@ -267,12 +323,14 @@ jobs:
           $notes = Get-Content docs/release-notes.md -Raw -Encoding utf8
           if ($notes -notmatch "^Headroom $([regex]::Escape($version))\b") { throw "docs/release-notes.md isn't about Headroom $version" }
 
-      # Signed proof that this zip was built here from this source. GitHub offers it to public repositories only.
-      - name: Attest where the zip comes from
+      # Signed proof that these files were built here from this source. GitHub offers it to public repositories only.
+      - name: Attest where the files come from
         if: ${{ !github.event.repository.private }}
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: Headroom-windows-x64.zip
+          subject-path: |
+            Headroom-windows-x64.zip
+            Headroom-linux-x64.tar.gz
 
       - name: Draft the release
         env:
@@ -281,10 +339,11 @@ jobs:
         run: |
           $version = $env:GITHUB_REF_NAME.Substring(1)
           $notes = Get-Content docs/release-notes.md -Raw -Encoding utf8
-          $hash = (Get-FileHash Headroom-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
-          $notes += "`n## Checking the download`n`nYou don't have to, but you can. In PowerShell, ``Get-FileHash Headroom-windows-x64.zip`` should show this SHA-256:`n`n``````text`n$hash`n```````n"
+          $hash = { param($file) (Get-FileHash $file -Algorithm SHA256 -ErrorAction Stop).Hash.ToLower() }
+          $notes += "`n## Checking the download`n`nYou don't have to, but you can. In PowerShell, ``Get-FileHash Headroom-windows-x64.zip`` should show this SHA-256:`n`n``````text`n$(& $hash Headroom-windows-x64.zip)`n```````n"
+          $notes += "`nOn Linux, ``sha256sum Headroom-linux-x64.tar.gz`` should show this one:`n`n``````text`n$(& $hash Headroom-linux-x64.tar.gz)`n```````n"
           if ($env:ATTESTED -eq "true") {
-            $notes += "`nGitHub also keeps a signed record that this zip was built from the source here. With [GitHub's command-line tool](https://cli.github.com):`n`n``````powershell`ngh attestation verify Headroom-windows-x64.zip -R $env:GITHUB_REPOSITORY`n```````n"
+            $notes += "`nGitHub also keeps a signed record that both files were built from the source here. With [GitHub's command-line tool](https://cli.github.com), and the name of the file that you have:`n`n``````text`ngh attestation verify Headroom-windows-x64.zip -R $env:GITHUB_REPOSITORY`n```````n"
           }
           Set-Content notes.md $notes -Encoding utf8
-          gh release create $env:GITHUB_REF_NAME Headroom-windows-x64.zip --draft --title "Headroom $version" --notes-file notes.md
+          gh release create $env:GITHUB_REF_NAME Headroom-windows-x64.zip Headroom-linux-x64.tar.gz --draft --title "Headroom $version" --notes-file notes.md

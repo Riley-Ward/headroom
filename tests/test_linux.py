@@ -878,6 +878,20 @@ class Desktop(unittest.TestCase):
             code = f.read()
         self.assertEqual(re.findall(r"Popen\((\[[^\]]*\])", code), ['["xdg-open", path]'])
 
+    def test_what_it_starts_gets_the_systems_libraries(self):
+        """The download puts its own first for itself. A browser with those could fail."""
+        made = {"LD_LIBRARY_PATH": "/x/_internal:/mine", "LD_LIBRARY_PATH_ORIG": "/mine", "TCL_LIBRARY": "/x/_internal/_tcl_data", "TK_LIBRARY": "/x", "_PYI_ARCHIVE_FILE": "/x/headroom", "HOME": "/h"}
+        with mock.patch.dict(os.environ, made, clear=True):
+            self.assertEqual(desktop.outside(), made)   # run from its source, it has changed nothing
+            with mock.patch.object(sys, "frozen", True, create=True):
+                self.assertEqual(desktop.outside(), {"LD_LIBRARY_PATH": "/mine", "HOME": "/h"})
+                del os.environ["LD_LIBRARY_PATH_ORIG"]
+                self.assertEqual(desktop.outside(), {"HOME": "/h"})
+                with mock.patch.object(desktop.subprocess, "Popen") as start:
+                    start.return_value.wait.return_value = 0
+                    desktop.open_path("https://example.org/x", None)
+                self.assertEqual(start.call_args[1]["env"], {"HOME": "/h"})
+
     def test_what_cant_be_opened(self):
         """A report that nobody can show must not just do nothing."""
         for ended, took, said in ((0, 1, []), (3, 1, ["this desktop knows no program for it"]), (4, 9, ["this desktop knows no program for it"]), (4, 900, []), (1, 1, [])):
@@ -924,6 +938,77 @@ class Desktop(unittest.TestCase):
             self.assertTrue(c.first())
             c.file.close()
             self.assertTrue(desktop.OnlyOne(d + "/none").first())                   # no such folder: better two windows than none
+
+
+class SecurityPage(unittest.TestCase):
+    """SECURITY.md promises a complete list of what Headroom uses on Linux."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(HERE, "SECURITY.md"), encoding="utf-8") as f:
+            cls.page = f.read().split("\n## The Linux version\n")[1].split("\n## ")[0]
+        cls.code = ""
+        for name in ("desktop", "linux", "nvml", "screens", "steam"):
+            with open(os.path.join(HERE, "app", name + ".py"), encoding="utf-8") as f:
+                cls.code += f.read()
+
+    def files(self):
+        for folder, names in re.findall(r"^\| `(/[^`]*/)` \| ([^|]+) \|", self.page, re.M):
+            for name in re.findall("`([^`]+)`", names):
+                yield folder + name
+
+    def listed(self, path):
+        star = lambda p: re.escape(p).replace(r"\*", "[^/]*")
+        return any(re.fullmatch(star(p), path) for p in self.files())
+
+    def test_every_file(self):
+        self.assertGreater(len(list(self.files())), 50)
+        with on_linux() as made, mock.patch.object(linux.C, "CDLL", lambda name: Library()):
+            s = sampler.Sampler()
+            for _ in range(20):
+                made.clock[0] += 1
+                s.read()
+            s.facts()
+            probe.report(s.facts(), s.read() or {}, s)
+            linux.details()
+            linux.processes(700)
+            linux.refresh("card1-eDP-1")
+            linux.FrameCounter().window_monitor(1)
+            steam.app_id(700)
+        asked = {p for p in made.asked if p.startswith(("/proc", "/sys", "/run", "/etc"))}
+        self.assertGreater(len(asked), 60)
+        self.assertEqual({p for p in asked if not self.listed(p)}, set())
+        for p in ("/proc/700/mem", "/proc/700/environ", "/sys/class/dmi/id/product_serial"):
+            self.assertFalse(self.listed(p))
+
+    def test_every_folder_in_the_code(self):
+        said = set(re.findall(r'"(/(?:proc|sys|run|etc)/[^"%*]*)', self.code))
+        self.assertGreater(len(said), 20)
+        for path in said:
+            with self.subTest(path):
+                self.assertTrue(self.listed(path) or any(p.startswith(path.rstrip("0123456789")) for p in self.files()) or path == "/etc/xdg")
+        for root in steam.ROOTS:
+            self.assertIn("`~/%s`" % root, self.page)
+
+    def test_every_library_and_function(self):
+        used = set(re.findall(r'CDLL\("([^"]+)"', self.code))
+        self.assertEqual(used, {"libX11.so.6", "libcairo.so.2", "libnvidia-ml.so.1"})
+        functions = {"cairo_" + n for n in re.findall(r'\("(\w+)", \((?:p|i|d)[,)]', self.code)} | set(re.findall(r"\bx\.(X[A-Z]\w+)", self.code))
+        self.assertEqual(len(functions), 17, functions)
+        self.assertEqual({n for n in used | functions if "`%s`" % n not in self.page}, set())
+        with open(os.path.join(HERE, "SECURITY.md"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertEqual({n for n in re.findall(r"\bnvml[A-Z]\w+", self.code) if "`%s`" % n not in page}, set())
+
+    def test_what_is_asked_of_the_x_server(self):
+        names = {14: "GetGeometry", 15: "QueryTree", 16: "InternAtom", 17: "GetAtomName", 20: "GetProperty", 40: "TranslateCoordinates", 98: "QueryExtension",
+                 "res, 4": "QueryClientIds", "present, 3": "SelectInput", "randr, 42": "GetMonitors"}
+        self.assertIn("`QueryVersion` of those three", self.page)               # what all extensions are asked first
+        found = re.findall(r"\.(?:ask|tell)\((?:self\.(\w+, \d+)|(\d+))", self.code)
+        self.assertEqual({a or int(b) for a, b in found}, set(names))
+        for name in names.values():
+            self.assertIn("`%s`" % name, self.page)
+        self.assertEqual(set(re.findall(r'atom\(b"(\w+)"\)', self.code)), {"_NET_ACTIVE_WINDOW", "_NET_CLIENT_LIST"})
 
 
 class Portable(unittest.TestCase):

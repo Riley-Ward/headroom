@@ -148,7 +148,9 @@ def on_linux():
     data = data_dir(HERE)
     try:
         import tkinter                                  # noqa: F401
-    except ImportError:
+    except ImportError as e:
+        if getattr(sys, "frozen", False):               # Tk comes with the download, but what it needs of a desktop may not be there
+            sys.exit("Headroom's window can't open here: %s" % e)
         sys.exit("Headroom's window needs Tk, which Linux often leaves out of Python. On Arch and CachyOS it's in the package tk, "
                  "on Debian, Ubuntu and Mint in python3-tk, and on Fedora in python3-tkinter.")
     try:
@@ -179,7 +181,8 @@ def main():
         return
     if sys.platform != "win32":
         if len(sys.argv) > 1:
-            sys.exit("On Linux, only the window and the hardware report work so far: python3 headroom.pyw, or the same with --probe")
+            me = "./headroom" if getattr(sys, "frozen", False) else "python3 headroom.pyw"
+            sys.exit("On Linux, only the window and the hardware report work so far: %s, or the same with --probe" % me)
         on_linux()
         return
     if len(sys.argv) > 1 and sys.argv[1] in ("--check", "--watch"):

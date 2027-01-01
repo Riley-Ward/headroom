@@ -5,6 +5,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 
@@ -58,12 +59,22 @@ def dark():
     return bool(re.search(r"^gtk-application-prefer-dark-theme\s*=\s*(1|true)\s*$", said, re.M | re.I))
 
 
+def outside():
+    """The environment for a program of the system. The download starts itself with one in which its own libraries come first, and a browser could fail with those."""
+    env = dict(os.environ)
+    if getattr(sys, "frozen", False):
+        env = {k: v for k, v in env.items() if not k.startswith("_PYI_") and k not in ("LD_LIBRARY_PATH", "LD_LIBRARY_PATH_ORIG", "TCL_LIBRARY", "TK_LIBRARY")}
+        if os.environ.get("LD_LIBRARY_PATH_ORIG"):      # what the user had set before
+            env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH_ORIG"]
+    return env
+
+
 def open_path(path, failed):
     """Opens a page or a folder with the program that the user has chosen for it. If there's none, `failed` is told so a moment later."""
     if path.startswith("/") and not os.path.exists(path):
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
     try:
-        p = subprocess.Popen(["xdg-open", path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        p = subprocess.Popen(["xdg-open", path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env=outside())
     except FileNotFoundError:
         raise OSError(errno.ENOENT, "xdg-open is missing, which comes with the package xdg-utils") from None
     start = time.monotonic()

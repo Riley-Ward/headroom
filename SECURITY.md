@@ -9,16 +9,16 @@ If you find a security problem, please report it through [this private form](htt
 Headroom does not:
 
 - Ask for admin rights.
-- Open, read, or change other programs. It never calls `OpenProcess`, `ReadProcessMemory`, `WriteProcessMemory`, or `VirtualQueryEx` on them.
+- Open, read, or change other programs. It never calls `OpenProcess`, `ReadProcessMemory`, `WriteProcessMemory`, or `VirtualQueryEx` on them, nor `ptrace` or `process_vm_readv` on Linux.
 - Inject code, hook anything, edit game files, or draw an overlay.
-- Install a driver, a scheduled task, or anything that starts with Windows.
-- Change settings in Windows, the graphics driver, your power plan, or G-Helper.
+- Install a driver, a scheduled task, or anything that starts with Windows or Linux.
+- Change settings in Windows or Linux, the graphics driver, your power plan, or G-Helper.
 - Use the network. Reports and comparisons are single files that load nothing from the internet.
 - Collect anything about you. The hardware report is only made when you open the **Hardware** page or run `--probe`, and it leaves out usernames, file paths, serial numbers, programs, and games. The laptop's model and the names of its power sensors are included exactly as the manufacturer wrote them. The window shows you all of it, and it only leaves your PC if you choose to post it yourself. The reports of your games are different: they name other programs that were running at the time, as well as your G-Helper modes, since either of those can be what slowed the game down. They stay on your PC too, but look through one before you share it, and keep the raw data next to it (`.jsonl.gz` and `.json`) to yourself, as it lists more programs than the report does.
 
 ## Libraries and functions
 
-This section is fairly long, as it's meant to be a complete list. The tables are sorted by file, so any of the names in them can be searched for in the code.
+This section is fairly long, as it's meant to be a complete list. It's about Windows, whereas Linux has [its own section](#the-linux-version). The tables are sorted by file, so any of the names in them can be searched for in the code.
 
 Apart from Python itself, every library is loaded from Windows' own `System32` folder. This means that if a file with the same name is placed next to Headroom (whether by accident or on purpose), it will be ignored. The same goes for the scripts of the window itself (Tcl and Tk), which are only loaded from Headroom's own folder.
 
@@ -118,6 +118,67 @@ Headroom only reads these, and never changes them.
   - **See if there's a newer version**, **Report a bug or suggest something**, and **Open the form** open a GitHub page in your browser, also with `os.startfile`. The links are always the same and say nothing about your PC.
   - The clipboard is written by **Copy path** and **Copy the report**.
 
+## The Linux version
+
+The Linux version follows the same rules as the one for Windows: it only reads information, and it never asks for `root`. Anything that only an administrator is allowed to read simply stays blank. What it uses is different though, so it has a list of its own here.
+
+### Libraries
+
+| File | Library | Functions | Why |
+|---|---|---|---|
+| `app/nvml.py` | `libnvidia-ml.so.1` (optional) | The same `nvml` functions as [on Windows](#appwinapipy) | Read NVIDIA GPU metrics. A card that is asleep isn't asked, and one that has nothing to do is left alone so that it can fall asleep. |
+| `app/desktop.py` | `libX11.so.6` | `XOpenDisplay`, `XResourceManagerString`, `XCloseDisplay` | See how large the desktop wants text to be. |
+| `app/desktop.py` | `libcairo.so.2` (optional) | `cairo_image_surface_create_for_data`, `cairo_surface_status`, `cairo_surface_flush`, `cairo_surface_destroy`, `cairo_create`, `cairo_destroy`, `cairo_set_source_rgb`, `cairo_paint`, `cairo_set_line_width`, `cairo_set_line_join`, `cairo_set_dash`, `cairo_move_to`, `cairo_line_to`, `cairo_stroke` | Draw smooth chart lines into an in-memory picture for Headroom's window. |
+
+All three are the system's own. The download only includes what a desktop might not have: Python, Tcl and Tk (which draw the window), and the `libXft`, `libXss`, and `libffi` libraries that those need.
+
+### Connections
+
+Programs on Linux talk to the screen through local sockets (files that lead to another program on the same PC), and Headroom does this as well. It doesn't open any other kind of connection, so nothing goes to another computer. Both of these are in `app/screens.py`:
+
+- The X server (`/tmp/.X11-unix/X*`, with the key in `~/.Xauthority` or wherever `XAUTHORITY` says it is) is asked which window is in front, which program each window belongs to, how large the one in front is and which screen it's on, and when it shows a new frame. Headroom doesn't ask for the titles or contents of windows, nor for what you type in them. The requests are `QueryExtension`, `InternAtom`, `GetAtomName`, `GetProperty` (only `_NET_ACTIVE_WINDOW` and `_NET_CLIENT_LIST`), `GetGeometry`, `QueryTree`, and `TranslateCoordinates`, along with `QueryClientIds` (X-Resource), `SelectInput` (Present), and `GetMonitors` (RANDR), as well as `QueryVersion` of those three.
+- The Wayland desktop (the socket that `WAYLAND_DISPLAY` names) is asked for the name, resolution, and refresh rate of each screen (`wl_output`), and for nothing else.
+
+The window itself is also drawn through the X server, as is the case with any program that uses Tk.
+
+### Files that it reads
+
+In this table, a `*` stands for any name or number.
+
+| Folder | Files | Why |
+|---|---|---|
+| `/proc/` | `stat`, `meminfo`, `vmstat`, `diskstats`, `cpuinfo` | Load of the processor, memory, and drives, as well as the processor's name. |
+| `/proc/*/` | `stat`, `statm` | Name, processor time, and memory of each running program. |
+| `/proc/*/task/*/` | `stat` | Processor time of each thread, which is only read for the game. |
+| `/proc/*/` | `cmdline` | Only read for `reaper`, the small program that Steam starts each game with, because it contains the game's number. |
+| `/sys/devices/system/cpu/cpufreq/` | `policy*/scaling_cur_freq`, `policy*/scaling_max_freq`, `policy*/cpuinfo_max_freq`, `policy*/base_frequency`, `policy*/boost`, `boost`, `policy0/scaling_driver`, `policy0/scaling_governor`, `policy0/energy_performance_preference` | Clock speeds, and whether CPU boost is on. |
+| `/sys/devices/system/cpu/` | `intel_pstate/no_turbo`, `intel_pstate/max_perf_pct`, `cpu*/acpi_cppc/nominal_freq`, `cpu*/thermal_throttle/*` | The same for other processors, and whether heat has slowed them down. |
+| `/sys/class/hwmon/hwmon*/` | `name`, `temp*_label`, `temp*_input` | Temperature of the processor. |
+| `/sys/class/powercap/intel-rapl:*/` | `name`, `energy_uj`, `constraint_*_name`, `constraint_*_power_limit_uw` | Power usage of the processor (if users are allowed to read it) and its limits. |
+| `/sys/class/power_supply/*/` | `type`, `scope`, `status`, `online`, `capacity`, `voltage_now`, `current_now`, `power_now` | Charger and battery. |
+| `/sys/class/drm/` | `card*-*/status`, `card*-*/enabled`, `card*-*/modes`, `card*-*/edid`, `card*/device/uevent` | Which screens are connected, which graphics chip they're wired to, and which refresh rates they can do. A screen's `edid` can contain its serial number, which Headroom skips. |
+| `/sys/bus/pci/devices/*/` | `class`, `vendor`, `device`, `mem_info_vram_total`, `power/runtime_status`, `power/control`, `drm/card*/card*-*/status` | Which graphics chips there are, and whether they're asleep. |
+| `/sys/block/*/` | `device` | Tell real drives from virtual ones (it's only checked whether this exists). |
+| `/sys/class/dmi/id/` | `sys_vendor`, `product_name`, `product_version`, `product_family` | The laptop's model. |
+| `/sys/firmware/acpi/` | `platform_profile`, `platform_profile_choices` | The laptop's power mode. |
+| `/sys/class/firmware-attributes/*/attributes/*/` | `current_value`, `min_value`, `max_value` | Power and temperature limits that Lenovo and ASUS laptops offer, for the hardware report. |
+| `/sys/module/nvidia/` | `version` | Version of NVIDIA's driver. |
+| `/run/udev/data/` | `+pci:*`, `+dmi:id` | Names of the graphics chips, and the memory sticks. The second one also contains serial numbers, which Headroom skips as it does on Windows. |
+| `/etc/` | `os-release` | Name of the distribution. |
+
+Besides these, it reads the following in your home folder:
+
+- `steamapps/libraryfolders.vdf` and `steamapps/appmanifest_*.acf` in Steam's folder (`~/.local/share/Steam`, `~/.steam/steam`, `~/.var/app/com.valvesoftware.Steam/.local/share/Steam`, or `~/snap/steam/common/.local/share/Steam`) and in the library folders that are named there, for the name of the game.
+- `kdeglobals` and `gtk-3.0/settings.ini` in `~/.config` (and `kdeglobals` in `/etc/xdg` if you haven't changed anything), for whether your desktop is dark or light.
+
+The system's own libraries read a few other files by themselves, such as the fonts.
+
+### Files that it writes
+
+These are the same [as on Windows](#files), except that the second place for the `data` folder is `~/.local/share/headroom`. There's also an empty file named `.headroom-one-window` in the folder that `XDG_RUNTIME_DIR` names (or in your home folder if there is none), which keeps a second window from opening.
+
+When you click on a report, folder, or link, Headroom starts `xdg-open`, which then opens it with the program that you've chosen for it. This is the only other program that Headroom ever starts.
+
 ## Anti-cheat and the Windows warning
 
 Headroom gets its readings from Windows and the graphics driver, and never from the game itself. That being said, there is no official approval from any anti-cheat, and Overwatch is the only game with anti-cheat that I've used it with. The [README](README.md#anti-cheat) goes into more detail on this.
@@ -133,14 +194,20 @@ Though releases aren't signed yet, this is how each of them is made:
 - PyInstaller (which packages it) and the steps from GitHub are pinned to exact versions, so an update to one of them can't change the download without me noticing. Python itself is the newest version of 3.13, in order to get its security fixes.
 - Headroom doesn't send any information to other computers.
 
-Since you don't need Python to run the download, the parts of it that Headroom uses are included. Python's own modules for network connections and encryption (such as `_socket` and OpenSSL) are left out, as Headroom never uses them.
+Since you don't need Python to run the download, the parts of it that Headroom uses are included. Python's own modules for network connections and encryption (such as `_socket` and OpenSSL) are left out, as Headroom never uses them. The one exception is `_socket` in the Linux version, which has to be there because it's also how a program talks to the screen.
 
 ## Checking a download
 
-Each release lists the SHA-256 of its zip, which is essentially a fingerprint that changes if anything in the file does. To check that your copy matches it, run this in the folder you downloaded the zip to:
+Each release lists the SHA-256 of its files, which is essentially a fingerprint that changes if anything in the file does. To check that your copy matches it, run this in the folder you downloaded it to:
 
 ```powershell
 Get-FileHash Headroom-windows-x64.zip
+```
+
+On Linux, the command is this one:
+
+```bash
+sha256sum Headroom-linux-x64.tar.gz
 ```
 
 The [releases page](https://github.com/Riley-Ward/headroom/releases) is the only place where I publish Headroom, so if you find it anywhere else, it didn't come from me.

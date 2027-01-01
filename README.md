@@ -1,6 +1,6 @@
 # Headroom
 
-Headroom is a small Windows program that lets you easily see what's limiting your laptop's performance in games, rather than having to guess and check.
+Headroom is a small program for Windows (along with an early version for Linux) that lets you easily see what's limiting your laptop's performance in games, rather than having to guess and check.
 
 I came up with the idea for Headroom after struggling to find the optimal settings for maximizing fps in Overwatch; I was basically tweaking settings in [G-Helper](https://github.com/seerge/g-helper) (CPU boost, power limits, fan curves, etc.), playing for a while to see if anything had improved, and then going back to change something else. While this 'guess and check' strategy does eventually work, it's sometimes difficult to understand why a certain change worked (was the slowdown caused by thermal throttling? Windows power mode? overclocking?). I built Headroom because I couldn't find any program that cleanly monitored and reported potential reasons for unoptimized performance on laptops.
 
@@ -24,6 +24,17 @@ Headroom is made for 64-bit Windows 11. I'm currently working on support for Win
 
 Since Headroom never goes online, it can't tell you about updates by itself, but there's a link to the newest version in **Settings**. If you'd like to replace an older version and keep your reports, copy the `data` folder from the old `Headroom` folder into the new one.
 
+### On Linux
+
+The Linux version is still an early one, so there are [some differences](#what-is-different-on-linux), but it finds the limit in the same way and makes the same kind of report. Download `Headroom-linux-x64.tar.gz` from the [latest release](https://github.com/Riley-Ward/headroom/releases/latest), and then run these two commands in the folder that you downloaded it to:
+
+```bash
+tar xf Headroom-linux-x64.tar.gz
+./Headroom/headroom
+```
+
+Headroom closes along with the terminal that you started it from, so leave that open while you play. Python and the other parts that its window needs are included, so you don't have to install anything or enter a password. It does need a PC with a 64-bit Intel or AMD processor and a fairly recent system, such as Arch, CachyOS, Fedora 39, Ubuntu 24.04, Debian 13, or anything newer than those (it's glibc 2.38 that decides this, if you'd like to check). If yours is older, you'd have to run the source instead, with a newer version of Python than the one it comes with.
+
 ### If Windows warns you
 
 The first time you run it, Windows may show a blue box that says **Windows protected your PC**. This is because Headroom is new and isn't code-signed yet (something I'm looking into), and Windows is cautious about programs it hasn't seen on many PCs. If you downloaded the zip from the link above, you can click **More info** and then **Run anyway**.
@@ -41,6 +52,8 @@ python headroom.pyw
 ```
 
 If you don't have Git, you can click **Code** and then **Download ZIP** at the top of this page, unzip it, and double-click `headroom.pyw`.
+
+On Linux, the last command is `python3 headroom.pyw`, and Python 3.12 or newer will do. Many distributions keep the part of Python that opens windows in a package of its own, which is `tk` on Arch and CachyOS, `python3-tk` on Ubuntu and Debian, and `python3-tkinter` on Fedora.
 
 ## Using it
 
@@ -85,6 +98,19 @@ Most likely, yes. The basics should work with any graphics hardware, though the 
 
 The support for AMD and Arc is based on the documentation those companies provide, since I don't have either of them to test on. It may work perfectly, or it may get some of the readings (or all of them) wrong. If you have a laptop with one of these, [sharing your hardware info](#bugs-ideas-and-hardware-info) would be a big help.
 
+The table is for Windows, since NVIDIA cards are the only ones that Headroom can read on Linux so far.
+
+### What is different on Linux
+
+So far, the Linux version has only run next to one real game on one real laptop: Elden Ring on a Lenovo Legion 5, with CachyOS, an Intel processor, and an RTX 5070. Everything else about it has been tested on virtual machines with a stand-in for a game, so treat what it says with a bit more caution than on Windows. These are the differences that I know of:
+
+- Only games from Steam are found automatically. For any others, such as those from Lutris or Heroic, you have to click **This is my game** on the **Programs** page once.
+- AMD and Intel graphics can't be read yet. Headroom still shows the frame rate and the processor's readings with them, but it often can't tell what the limit is.
+- The frame rate comes from the X server, which counts the frames of the game's own window. Because of this, the game doesn't have to fill the screen, but games that draw on Wayland directly (most don't, including nearly everything that runs through Proton) have no frame rate.
+- The processor's temperature is from its own sensor, so it's more exact than on Windows. Its power usage usually isn't shown, as Linux normally only lets administrators see it.
+- `--check` and `--watch` don't work yet, and Headroom can't see settings that were made with programs like G-Helper.
+- It hasn't been tried in the Steam Deck's gaming mode.
+
 ### If you use G-Helper
 
 Since tweaking G-Helper is what led me to make this in the first place, Headroom works with it directly. By reading G-Helper's settings file (but never changing anything), Headroom can tell when a mode is slowing your game down, as well as which of your other modes would likely do better. If you don't use G-Helper, or don't have an ASUS laptop at all, nearly everything else works the same, but Headroom can't see which mode your laptop is in or how much power that mode gives the processor. Because of this, when the processor is what's holding a game back, it suggests trying the fastest mode in your laptop's own app (in case a quieter one is the reason), rather than telling you which specific settings to change.
@@ -113,13 +139,15 @@ Headroom avoids the things that anti-cheat software usually has an issue with: i
 | VAC, Easy Anti-Cheat, BattlEye, RICOCHET, EA Javelin | Counter-Strike 2, Fortnite, Apex Legends, Rainbow Six Siege, Call of Duty, Battlefield, and others | Not yet |
 | Riot Vanguard, FACEIT | Valorant, League of Legends, FACEIT matches | Not yet. These are the strictest, so close Headroom before you play |
 
+The table is about Windows. None of these have been tested on purpose with the Linux version, although it avoids the same things.
+
 If you'd rather be safe, you can still use the check before a game and then close Headroom before you start playing.
 
 ## Your data
 
-Everything Headroom saves stays on your PC, in a folder named `data` next to the program. If it can't write to that folder, or if it was started from a temporary one, it uses `%LOCALAPPDATA%\Headroom\data` instead (**Settings** shows which of the two is in use). To remove Headroom, delete its folder, as well as `%LOCALAPPDATA%\Headroom` if it exists.
+Everything Headroom saves stays on your PC, in a folder named `data` next to the program. If it can't write to that folder, or if it was started from a temporary one, it uses `%LOCALAPPDATA%\Headroom\data` instead (**Settings** shows which of the two is in use). On Linux, that second folder is `~/.local/share/headroom`. To remove Headroom, delete its folder, as well as `%LOCALAPPDATA%\Headroom` or `~/.local/share/headroom` if it exists.
 
-If you'd like to verify any of this for yourself, [SECURITY.md](SECURITY.md) lists every Windows function, registry key, and file that Headroom uses, along with how releases are made and how to check/verify your download.
+If you'd like to verify any of this for yourself, [SECURITY.md](SECURITY.md) lists every system function, registry key, and file that Headroom uses, along with how releases are made and how to check/verify your download.
 
 ## Bugs, ideas, and hardware info
 
@@ -156,11 +184,13 @@ Some of the tests compare Headroom's readings to those of Windows' own tools, so
 | `app/report.py`, `app/report.html`, `app/since.py`, `app/compare.py` | Write the reports and comparisons |
 | `app/probe.py` | The hardware report |
 | `app/ui.py`, `app/ink.py`, `app/look.py` | The window, its chart, and its colors |
+| `app/linux.py`, `app/screens.py`, `app/steam.py`, `app/desktop.py` | The same on Linux: its readings, the frame rate, the running game, and what the window needs there |
+| `app/rules_linux.py` | What to say on Linux instead, such as where a setting is |
 
 If you're curious about how Headroom comes to its conclusions, `app/rules.py` is the best place to start. Within that file, you can find the criteria for each diagnosis the app gives.
 
-GitHub Actions runs the tests and builds the download; steps for both can be found in [ci.yml](.github/workflows/ci.yml).
+GitHub Actions runs the tests and builds the download; steps for both can be found in [ci.yml](.github/workflows/ci.yml). The Linux download is built by [build_linux.sh](tools/build_linux.sh), which should run on Ubuntu 24.04, since what's built on a newer system doesn't start on an older one.
 
 ## License
 
-Headroom is released under the [MIT license](LICENSE). It uses the NVIDIA, Intel, and AMD libraries that come with your graphics driver, none of which are included here. The download also contains the parts of Python that it needs, which have [their own license](https://docs.python.org/3.13/license.html) (`PYTHON-LICENSE.txt` in the zip). All product names and copyrights belong to their respective owners; none of the above companies are involved in, associated with, or participating in this project.
+Headroom is released under the [MIT license](LICENSE). It uses the NVIDIA, Intel, and AMD libraries that come with your graphics driver, none of which are included here. The download also contains the parts of Python that it needs, which have [their own license](https://docs.python.org/3.13/license.html) (`PYTHON-LICENSE.txt` in the download). On Linux, a few other libraries for the window come with it as well, and the `licenses` folder has the license of each one. All product names and copyrights belong to their respective owners; none of the above companies are involved in, associated with, or participating in this project.
