@@ -72,7 +72,7 @@ class Reports(Folder):
         t = tracker or session.Tracker(self.dir)
         g = kw.pop("g", lambda i: {"thread": .97, "fps": 90 + 10 * (i // 60 % 3) + random.uniform(-4, 4)})
         start = day * DAY
-        for s in run(before, start, game=False, batt=80) + played(n=seconds, start=start + before, g=lambda i: dict(game, **g(i)), **kw) + run(4, start + before + seconds, game=False):
+        for s in run(before, start, game=False, batt=kw.get("batt", 80)) + played(n=seconds, start=start + before, g=lambda i: dict(game, **g(i)), **kw) + run(4, start + before + seconds, game=False):
             t.add(s, facts or on())
         self.assertEqual(t.problem, "")
         return read(t.finished)
@@ -101,6 +101,30 @@ class Reports(Folder):
                       "It can be only while the game fills the screen.", "Executable"):
             self.assertIn(words, said)
         self.assertNotIn("X server", said)
+
+    def test_a_pc_without_a_battery(self):
+        """Its report, the comparison with the last game, and that of two reports don't call it a laptop, and those of a laptop still do."""
+        facts = on(gpu_name="RTX 4070", gpu_max_w=200.0)
+        windows = {k: v for k, v in facts.items() if k != "linux"}
+        held = dict(gpu=98, gpu_w=120.0, gpu_lim=200.0, held={"power": 1.0})
+        for n, (facts, batt) in enumerate(((facts, None), (windows, None), (facts, 80), (windows, 80))):
+            name = lambda i: {"name": "Game %d" % n, "steam": str(n), "fps": 100 + random.uniform(-4, 4) - 60 * (200 < i < 212)}
+            pages = [visible(self.play(2 * n + k, facts=dict(facts), batt=batt, batt_w=None, g=name, **held)) for k in (1, 2)]
+            self.assertIn("Most often limited by", pages[1])
+            for said in pages:
+                self.assertEqual("laptop" in said.lower(), batt is not None, said)
+                self.assertIn("The laptop held the graphics card back" if batt else "The graphics card was held back", said)
+                self.assertEqual("the mainboard's own sensor, not from the cores." in said, batt is None and "linux" not in facts)
+        rows = session.sessions(self.dir)               # the newest first
+        self.assertEqual([s["laptop"] for s in rows], [True] * 4 + [False] * 4)
+        for a, b, same in ((rows[7], rows[6], True), (rows[7], rows[5], False), (rows[3], rows[1], False)):
+            self.assertEqual("laptop" in visible(compare.html(a, b)).lower(), a["laptop"])
+        old = [{k: v for k, v in s.items() if k != "laptop"} for s in (rows[3], rows[1])]                # written by a Headroom that didn't tell them apart
+        self.assertIn("as well as any laptop tweaks.", visible(compare.html(*old)))
+        last, this = (dict(s, laptop=x) for s, x in ((rows[7], True), (rows[6], False)))
+        self.assertNotIn("laptop", visible(since.html({k: v for k, v in last.items() if k != "laptop"}, this)).lower())
+        power = lambda **b: since.changes(*({"facts": {}, "battery": x, "boost": 1, "modes": [], "play": 400, **b} for x in (0, 1)))[0][3]
+        self.assertEqual([power(), power(laptop=True), power(laptop=False)], ["%s was plugged in last time and on battery this time" % x for x in ("the laptop", "the laptop", "the PC")])
 
     def test_every_finding(self):
         """All that a game can come to on Linux, through the whole report and a comparison of two."""

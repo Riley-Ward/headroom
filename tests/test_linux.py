@@ -965,7 +965,7 @@ class Report(unittest.TestCase):
             made.clock[0] += 1
             said = probe.text(probe.lines(probe.report(s.facts(), s.read(), s)))
         self.assertIn("Linux: Linux, kernel", said)
-        self.assertNotIn("None", said.replace("None (the laptop's power mode)", ""))
+        self.assertNotIn("None", said.replace("None (the PC's power mode)", ""))       # no battery either
 
 
 class Desktop(unittest.TestCase):

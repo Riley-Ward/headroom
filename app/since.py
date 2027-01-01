@@ -66,7 +66,7 @@ def changes(a, b):
     if ra and rb and (list(ra[:2]) != list(rb[:2]) or abs(ra[2] - rb[2]) > 1):      # 59 Hz and 60 Hz are the same
         add("Screen", *("%d × %d at %d Hz" % tuple(r[:3]) for r in (ra, rb)), "the screen")
     if a["battery"] is not None and b["battery"] is not None and abs(a["battery"] - b["battery"]) >= SOME:
-        add("Power", _power(a["battery"]), _power(b["battery"]), "the laptop")
+        add("Power", _power(a["battery"]), _power(b["battery"]), "the laptop" if b.get("laptop", True) else "the PC")
 
     ma, mb = _modes(a), _modes(b)
     share = lambda modes, n: modes[n][1] if n in modes else 0
@@ -148,7 +148,7 @@ def table(a, b, changed):
     out = [c[:3] for c in changed] + [("Usual frame rate", fps(a), fps(b)),
                                       ("Slowest moments (5% low)", *("%.0f fps" % s["fps_low"] for s in (a, b)))]
     if a["limits"] and b["limits"]:
-        out.append(("Most often limited by", *("%s, %.0f%%" % (rules.NAME.get(x["code"], x["code"]), 100 * x["share"])
+        out.append(("Most often limited by", *("%s, %.0f%%" % (rules.called(x["code"], b.get("laptop", True)), 100 * x["share"])     # the same PC; an older record may not tell
                                               for x in (s["limits"][0] for s in (a, b)))))
     for key, row, least, show in (("cpu_top", "Fastest core", 250, lambda v: "%.1f GHz" % (v / 1000)), ("cpu_w", "Processor power", 5, "%.0f W".__mod__),
                                   ("gpu_w", "Card power", 5, "%.0f W".__mod__), ("gpu_lim", "Card power limit", 5, "%.0f W".__mod__),

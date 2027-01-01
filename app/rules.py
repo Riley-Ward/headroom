@@ -131,6 +131,11 @@ def plenty(ss, facts):
     return bool(hz) and len(v) >= max(1, len(ss) / 2) and median(v) >= PLENTY * hz and sum(f >= hz for f in v) >= 0.8 * len(v)
 
 
+def is_laptop(ss):
+    """A PC without a battery is taken for a desktop PC: nobody can lift it, and it has no charger and no power budget that its parts share."""
+    return not ss or bool(vals(ss, "batt"))
+
+
 def heat_at(ss):
     return (med(ss, "gpu_target") or 87) - 3
 
@@ -578,12 +583,22 @@ SAY = {"gpu_off": ("The graphics card is switched off", "The graphics card was s
        "cpu_thread": ("One processor core holds the game back", "One processor core held the game back"),
        "waiting": ("No clear limit right now", "No clear limit"),
        "unread": ("The graphics card can't be read", "The graphics card couldn't be read")}
+# What is called otherwise on a PC without a battery
+PC_NAME = {"gpu_held": "Graphics card held back"}
+PC_SAY = {"battery": ("The PC runs on battery", "The PC ran on battery"),
+          "gpu_held": ("The graphics card is held back", "The graphics card was held back")}
 ABOVE = "The game runs faster than your screen can show", "The game ran faster than your screen can show"
+
+
+def called(code, laptop=True):
+    """The title of a finding, where there's nothing else to say about it."""
+    return not laptop and PC_NAME.get(code) or NAME.get(code, code)
 
 
 def say(x, after=False):
     """The sentence for a finding of `explain`."""
-    return (ABOVE if x.get("plenty") else SAY.get(x["code"], (x["title"],) * 2))[after]
+    words = SAY if x.get("laptop", True) else {**SAY, **PC_SAY}
+    return (ABOVE if x.get("plenty") else words.get(x["code"], (x["title"],) * 2))[after]
 
 
 def part(code):
@@ -639,14 +654,16 @@ def explain(code, ss, facts, base=None, now=None):
     has = lambda key: bool(vals(ss, key))               # what can't be read must not show as 0
     watts, lim, top = n("gpu_w"), n("gpu_lim"), facts.get("gpu_max_w") or 0
     hz = (facts.get("refresh") or (0, 0, 0, 0))
-    level, title, detail, advice = LEVEL.get(code, "info"), NAME.get(code, code), "", ""
+    laptop = is_laptop(ss)
+    level, title, detail, advice = LEVEL.get(code, "info"), called(code, laptop), "", ""
     mode = mode_now(ss, facts)
+    pc, charger = ("laptop", "laptop's own") if laptop else ("PC", "original")
     if code == "gpu_off":
         detail = "In G-Helper, GPU Mode is set to Eco, so the graphics card is off and games run on the processor's built-in graphics."
         advice = "In G-Helper, choose Standard under GPU Mode, then start the game again."
         if ss and ss[-1].get("eco") == "auto" and not ss[-1]["ac"]:
             detail = "On battery, G-Helper's Optimized setting switches the graphics card off, so games run on the processor's built-in graphics."
-            advice = "Plug in the laptop's own charger; G-Helper then switches the card on again. Start the game after that."
+            advice = "Plug in the %s charger; G-Helper then switches the card on again. Start the game after that." % charger
     elif code == "slow_mode":
         title = "G-Helper is in %s" % mode["name"] if mode else title
         holds = []
@@ -664,10 +681,13 @@ def explain(code, ss, facts, base=None, now=None):
         better = other_modes(ss, facts, lambda m: m["cpu_w"] > n("cpu_lim") if m["cpu_w"] else m["base"] == 1)
         advice = "In G-Helper, raise the limit under Fans + Power%s. This makes more heat and can leave the card less power." % (", or choose " + better if better else "")
     elif code == "boost_off":
-        detail = "No processor core may run faster than its rated %.1f GHz%s. Games that wait for one core, as many do at high frame rates, lose frames. In return the laptop stays cooler and quieter, and the graphics card keeps more of the power that both share." % (
-            n("cpu_base") / 1000, " (fastest core: %.1f)" % (n("cpu_top") / 1000) if ss and ss[-1].get("game") else "")      # idle cores are slow anyway
+        detail = "No processor core may run faster than its rated %.1f GHz%s. Games that wait for one core, as many do at high frame rates, lose frames. In return the %s stays cooler and quieter%s." % (
+            n("cpu_base") / 1000, " (fastest core: %.1f)" % (n("cpu_top") / 1000) if ss and ss[-1].get("game") else "",      # idle cores are slow anyway
+            pc, ", and the graphics card keeps more of the power that both share" if laptop else "")
         better = other_modes(ss, facts, lambda m: m["boost"])
-        advice = "Look for processor boost in the laptop's own app. Windows' power plan has the setting too, but hides it." if not mode else (
+        advice = (("Look for processor boost in the laptop's own app." if laptop else
+                   "A program that saves power or tunes the processor may have switched it off, so look there for \"boost\".") +
+                  " Windows' power plan has the setting too, but hides it.") if not mode else (
             ("G-Helper's mode %s keeps boost off. " % mode["name"] if mode["boost"] == 0 else "") + "For more frames, set CPU Boost to Enabled in G-Helper under Fans + Power"
             + (", or choose %s, where it is on." % better if better else "."))
     elif code == "wrong_gpu":
@@ -676,24 +696,27 @@ def explain(code, ss, facts, base=None, now=None):
     elif code == "battery":
         now = [s for s in ss if not s["ac"]]            # not the seconds before the charger was unplugged
         both = med(now, "gpu_w"), med(now, "cpu_w")
-        detail = "On battery the laptop allows the graphics card and processor far less power%s." % (
-            " (now %.0f W and %.0f W)" % both if all(both) else "")
-        advice = "Plug in the laptop's own charger."
+        detail = "On battery the %s allows the graphics card and processor far less power%s." % (
+            pc, " (now %.0f W and %.0f W)" % both if all(both) else "")
+        advice = "Plug in the %s charger." % charger
     elif code == "gpu_brake":
         detail = "The hardware is cutting the graphics card's speed sharply because of its power supply."
-        advice = "Check that the original charger is connected firmly; a USB-C charger is usually too weak."
+        advice = "Check that the original charger is connected firmly; a USB-C charger is usually too weak." if laptop else (
+            "Check that the power cables are plugged firmly into the graphics card. If they are, the power supply may be too weak for this card.")
     elif code == "gpu_heat":
         now = ["%.0f MHz" % n("gpu_mhz")] * bool(n("gpu_mhz")) + ["%.0f W" % watts] * bool(watts)
         detail = "The graphics card is at %.0f °C and lowers its speed to stay near its %s °C limit%s." % (
             n("gpu_c"), "%.0f" % n("gpu_target") if n("gpu_target") else "~87", " (now %s)" % ", ".join(now) if now else "")
-        advice = "Lift the back of the laptop, clear the vents, and %s. Capping the frame rate also lowers heat." % _fans(mode, facts)
+        advice = "%s, and %s. Capping the frame rate also lowers heat." % (
+            "Lift the back of the laptop, clear the vents" if laptop else "Clear the dust out of the graphics card and the case", _fans(mode, facts, laptop))
         if mode and mode["gpu_c"] and mode["gpu_c"] < 87 and mode["gpu_c"] == n("gpu_target"):
             advice = "G-Helper's mode %s sets this limit; 87 °C is the highest it allows (Fans + Power, GPU, Temperature Target). Or: %s" % (
                 mode["name"], advice[0].lower() + advice[1:])
     elif code in ("cpu_heat", "cpu_slowed"):
         read = ["sensor at %.0f °C" % n("cpu_c")] * bool(n("cpu_c")) + ["processor using %.0f W" % n("cpu_w")] * bool(n("cpu_w"))
         detail = "Windows reports that it is slowing the processor because of heat%s." % (" (%s)" % ", ".join(read) if read else "")
-        advice = "Lift the laptop, clear the vents, %s, and close other heavy apps." % _fans(mode, facts)
+        advice = "%s, %s, and close other heavy apps." % (
+            "Lift the laptop, clear the vents" if laptop else "Check that the processor's cooler is free of dust and that its fan is running", _fans(mode, facts, laptop))
     elif code == "vram":
         detail = "The game needs more video memory than there is (%s of %s in use), so textures move through slower memory. This causes stutter." % (
             gb(n("vram")), gb(n("vram_total")))
@@ -722,14 +745,15 @@ def explain(code, ss, facts, base=None, now=None):
         uses = "uses %.0f W of" % watts if has("gpu_w") else "has reached"
         gaps = n("gpu") < 85 and watts >= 0.93 * lim    # see the end of `limiter`
         if top and lim >= 0.9 * top and lim > base.get("gpu_lim", 0) - 10:
-            title = "Graphics card running at full power"
-            detail = "The graphics card is %.0f%% busy and %s the %.0f W this laptop allows. This is normal full-power operation." % (n("gpu"), uses, lim) if not gaps else \
-                "The graphics card %s the %.0f W this laptop allows. That sets its speed, although it's only %.0f%% busy." % (uses, lim, n("gpu"))
-            advice = "This is as fast as this laptop's card goes. For more frames, lower the graphics settings or use %s." % _upscaling(facts)
+            title, allowed = "Graphics card running at full power", "%.0f W %s" % (lim, "this laptop allows" if laptop else "it is allowed")
+            detail = "The graphics card is %.0f%% busy and %s the %s. This is normal full-power operation." % (n("gpu"), uses, allowed) if not gaps else \
+                "The graphics card %s the %s. That sets its speed, although it's only %.0f%% busy." % (uses, allowed, n("gpu"))
+            advice = "This is %s goes. For more frames, lower the graphics settings or use %s." % (
+                "as fast as this laptop's card" if laptop else "about as fast as this card", _upscaling(facts))
         elif not lim:                                   # Intel's library says that power is the limit, but not always how much
             detail = "The graphics card is %.0f%% busy%s, and its power limit sets the speed." % (n("gpu"), " and uses %.0f W" % watts if watts else "")
             advice = "Choose the fastest performance mode in %s, with the original charger. Lower graphics settings also help." % (
-                "G-Helper" if mode else "the laptop's own app")
+                "G-Helper" if mode else "the laptop's own app") if laptop else "For more frames, lower the graphics settings or use %s. %s" % (_upscaling(facts), TUNE)
         else:
             level = "warn"
             detail = "The graphics card is %.0f%% busy and %s the %.0f W it is allowed right now. Its power limit sets the speed." % (n("gpu"), uses, lim)
@@ -741,10 +765,13 @@ def explain(code, ss, facts, base=None, now=None):
         better = other_modes(ss, facts, lambda m: (m["gpu_mhz"] or 9999) > n("gpu_cap") and (m["gpu_w"] or lim) >= lim)
         advice = "In G-Helper, raise the clock limit under Fans + Power, GPU%s. This makes more heat." % (", or choose " + better if better else "")
     elif code == "gpu_held":
-        detail = ("The laptop is holding the graphics card's power down: it uses %.0f W of an allowed %.0f W%s. "
-                  "The card and the processor%s share one power and cooling budget." % (
-                      watts, lim, " at only %.0f °C" % n("gpu_c") if has("gpu_c") else "", " (%.0f W)" % n("cpu_w") if has("cpu_w") else ""))
-        advice = "Lift the laptop for air, %s, and close apps that load the processor. The card's memory may also be warm; its sensor can't be read." % _fans(mode, facts)
+        detail = "%s is holding the graphics card's power down: it uses %.0f W of an allowed %.0f W%s. %s" % (
+            "The laptop" if laptop else "Something", watts, lim, " at only %.0f °C" % n("gpu_c") if has("gpu_c") else "",
+            "The card and the processor%s share one power and cooling budget." % (" (%.0f W)" % n("cpu_w") if has("cpu_w") else "") if laptop else
+            "The driver gives power or heat as the reason, although the card seems to be below both limits.")
+        advice = ("Lift the laptop for air, %s, and close apps that load the processor." if laptop else
+                  "Check that the power cables are plugged firmly into the graphics card, and %s.") % _fans(mode, facts, laptop) + (
+                      " The card's memory may also be warm; its sensor can't be read.")
     elif code == "gpu_full":
         if facts.get("gpu_source") == "pdh" or not (has("gpu_w") or has("gpu_c")):
             detail = "The graphics card is %.0f%% busy. Power and heat can't be read on this graphics chip without admin drivers." % n("gpu")
@@ -785,7 +812,7 @@ def explain(code, ss, facts, base=None, now=None):
                   "The graphics card can't be read here, or it is off, so Headroom can't tell what sets the frame rate.")
     elif code == "charger":
         detail = "The battery drains at %.0f W although the charger is connected." % -mean(vals(ss, "batt_w"))
-        advice = "Use the laptop's original charger rather than USB-C."
+        advice = "Use the %soriginal charger rather than USB-C." % ("laptop's " if laptop else "")
     elif code == "refresh":
         detail = "The screen runs at %d Hz; at this resolution it can do %d Hz." % (hz[2], hz[3])
         advice = "Windows Settings > System > Display > Advanced display%s: choose the higher rate." % (" settings" if ten else "")
@@ -794,7 +821,7 @@ def explain(code, ss, facts, base=None, now=None):
         via = " ".join(re.sub(r"(?i)\((R|TM|\d+ ?GB)\)", "", via).split())
         detail = "The graphics card draws the game, but the processor's built-in graphics%s put each frame on the screen. This can cost a few frames, mostly at high frame rates." % (
             " (%s)" % via if via else "")
-        if not has("batt"):
+        if not laptop:
             advice = "Plug the screen into the graphics card itself rather than into the mainboard."
         else:
             advice = ("In G-Helper, try Ultimate under GPU Mode if your laptop has it. " if facts.get("ghelper") else
@@ -809,10 +836,12 @@ def explain(code, ss, facts, base=None, now=None):
                   if commit >= 95 else "Only %s of memory is free." % gb(n("ram_free")))
         advice = "Close the biggest: %s." % (listing(_closable(ss), gb) or "apps you don't need")
     elif code == "budget_cut":
-        detail = "The laptop lowered the graphics card's limit to %.0f W; in this game it has also been %.0f W." % (lim, base.get("gpu_lim", 0))
-        advice = "This usually follows heat or a busy processor%s. Better airflow or a frame cap helps." % (" (now %.0f W)" % n("cpu_w") if has("cpu_w") else "")
+        detail = "%s to %.0f W; in this game it has also been %.0f W." % (
+            "The laptop lowered the graphics card's limit" if laptop else "The graphics card's limit was lowered", lim, base.get("gpu_lim", 0))
+        advice = "This usually follows heat or a busy processor%s. Better airflow or a frame cap helps." % (" (now %.0f W)" % n("cpu_w") if has("cpu_w") else "") if laptop else (
+            "A program that tunes the graphics card has likely changed it, so look at the power limit there.")
     elif code == "low_budget":
-        detail = "The graphics card may use %.0f W; this laptop can give it up to %.0f W." % (lim, top)
+        detail = "The graphics card may use %.0f W; %s up to %.0f W." % (lim, "this laptop can give it" if laptop else "it can be allowed", top)
         advice = _more_watts(ss, facts, mode, lim)
     elif code == "cpu_capped":
         limit, now, rated = n("cpu_limit", d=100), n("cpu_top") or n("cpu_mhz"), n("cpu_base")
@@ -832,10 +861,12 @@ def explain(code, ss, facts, base=None, now=None):
     elif code == "power_mode":
         detail = "Windows is set to save power."
         advice = "Windows Settings > System > Power: choose Best performance while you play." if not ten else (
-            "Click the battery in the taskbar and move the slider to Best performance while you play.")
+            "Click the battery in the taskbar and move the slider to Best performance while you play." if laptop else
+            "Windows Settings > System > Power & sleep > Additional power settings: choose High performance while you play.")
         if ss and ss[-1]["saver"]:                      # stays on whatever the mode
             detail = "Windows' %s saver is on." % ("battery" if ten else "energy")
-            advice = "Windows Settings > System > Power & battery: turn off Energy saver (Battery saver on older versions) while you play." if not ten else (
+            advice = "Windows Settings > System > Power%s while you play." % (
+                " & battery: turn off Energy saver (Battery saver on older versions)" if laptop else ": turn off Energy saver") if not ten else (
                 "Windows Settings > System > Battery: turn off Battery saver while you play.")
         elif mode and mode["power_mode"] == "Best power efficiency":    # G-Helper would set it back
             advice = "G-Helper sets this with its mode %s. Choose %s there while you play." % (
@@ -848,7 +879,8 @@ def explain(code, ss, facts, base=None, now=None):
         level, enough = "ok", "At %.0f fps, the game draws far more frames than your screen can show (%d Hz). " % (n("fps", True), fastest(facts))
         detail = enough + detail
         advice = "Nothing needs changing. More frames would only shorten the input delay a little, while a frame cap would save power and heat."
-    return {"code": code, "level": level, "title": title, "detail": detail.strip(), "advice": advice.strip(), **({"plenty": enough} if enough else {})}
+    return {"code": code, "level": level, "title": title, "detail": detail.strip(), "advice": advice.strip(),
+            **({"plenty": enough} if enough else {}), **({} if laptop else {"laptop": False})}
 
 
 def _faster_mode(ss, mode, facts):
@@ -873,7 +905,9 @@ def _second_stick(facts):
     return " A second memory stick would likely help as well, since only 1 of %d slots is in use." % m["slots"] if m else ""
 
 
-def _fans(mode, facts):
+def _fans(mode, facts, laptop):
+    if not (laptop or mode):
+        return "let the fans run faster if the BIOS or a program has a setting for that"
     if facts.get("linux"):
         return "let the fans run faster if your laptop has a setting for that"
     if not mode:
@@ -892,12 +926,17 @@ def busy_cpu_threshold(facts):
     return max(20.0, min(55.0, round(0.27 * top))) if top else BUSY_CPU
 
 
+TUNE = "A program that tunes the graphics card can raise its power limit, which also makes more heat."       # no power mode does that on a desktop PC
+
+
 def _more_watts(ss, facts, mode, lim):
     """How to give the graphics card more power, without naming a mode that would change nothing."""
+    if not (is_laptop(ss) or mode):
+        return TUNE
     if facts.get("linux"):
         from . import rules_linux
         return rules_linux.more_watts(ss, facts, lim)
-    watts, boost = med(ss, "cpu_w", 0) or 0, vals(ss, "boost")
+    watts, boost, pc = med(ss, "cpu_w", 0) or 0, vals(ss, "boost"), "laptop" if is_laptop(ss) else "PC"
     busy_w = busy_cpu_threshold(facts)
     if not mode:
         max_w = facts.get("gpu_max_w") or 0
@@ -916,11 +955,11 @@ def _more_watts(ss, facts, mode, lim):
                 "Switch it back on for games that wait for the processor." % (
                     watts, ", or choose %s" % cool if cool else ""))
     if mode["gpu_w"] and mode["gpu_w"] >= lim + 5:
-        return ("G-Helper's mode %s already allows %.0f W, so the laptop itself is holding the card lower. Heat, a busy processor "
-                "or a weak charger can cause this." % (mode["name"], mode["gpu_w"]))
+        return ("G-Helper's mode %s already allows %.0f W, so the %s itself is holding the card lower. Heat, a busy processor "
+                "or a weak charger can cause this." % (mode["name"], mode["gpu_w"], pc))
     if mode["base"] == 1 and not mode["gpu_w"]:
-        return ("G-Helper's mode %s leaves the card's limit to the laptop, which now holds it at %.0f W. Heat, a busy processor "
-                "or a weak charger can cause this." % (mode["name"], lim))
+        return ("G-Helper's mode %s leaves the card's limit to the %s, which now holds it at %.0f W. Heat, a busy processor "
+                "or a weak charger can cause this." % (mode["name"], pc, lim))
     better = other_modes(ss, facts, lambda m: m["gpu_w"] >= lim + 5 if m["gpu_w"] else m["base"] == 1)
     return "In G-Helper, choose %s, with the original charger." % better if better else \
         "In G-Helper, raise GPU Power under Fans + Power, GPU, with the original charger."
@@ -955,7 +994,7 @@ def precheck(ss, facts):
     w = [s for s in ss[-PRECHECK:] if not s.get("game")]
     if len(w) < 5:
         return {"level": "wait", "title": "Measuring…", "items": [], "seconds": len(w)}
-    items = []
+    items, laptop = [], is_laptop(w)
 
     def add(level, title, detail, advice=""):
         items.append({"level": level, "title": title, "detail": detail, "advice": advice})
@@ -1023,10 +1062,10 @@ def precheck(ss, facts):
     if not slow and boost_off(now):
         told("boost_off")
     if not last["ac"]:
-        add("bad", "Running on battery", "Games run far slower on battery.", "Plug in the laptop's own charger.")
+        add("bad", "Running on battery", "Games run far slower on battery.", "Plug in the %s charger." % ("laptop's own" if laptop else "original"))
     elif len(now) >= 5 and mean(vals(now, "batt_w")) <= -3:
         add("bad", "Charger too weak", "The battery drains although a charger is connected.",
-            "Use the laptop's original charger rather than USB-C.")
+            "Use the %soriginal charger rather than USB-C." % ("laptop's " if laptop else ""))
     if last["saver"] or (facts.get("power_mode") in SAVING and not slow):
         told("power_mode")
     lim, top = med(now, "gpu_lim"), facts.get("gpu_max_w")
@@ -1038,7 +1077,8 @@ def precheck(ss, facts):
         add("warn", "Already hot", "%s, before the game has started." % (text[0].upper() + text[1:]),
             "Let it cool for a few minutes and check the vents.")
     if cpu_slowed(w[-WINDOW:]):
-        add("bad", "Processor is being slowed down", "%s reports throttling right now." % ("Linux" if facts.get("linux") else "Windows"), "Let the laptop cool down first.")
+        add("bad", "Processor is being slowed down", "%s reports throttling right now." % ("Linux" if facts.get("linux") else "Windows"),
+            "Let the %s cool down first." % ("laptop" if laptop else "PC"))
     hz = facts.get("refresh")
     if hz and hz[2] < 0.9 * hz[3]:
         told("refresh")
