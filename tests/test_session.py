@@ -1,7 +1,7 @@
 import json, os, random, shutil, tempfile, unittest
 from unittest import mock
 from tests.fake import FACTS, app, run, sample
-from app import ghelper, session, ui
+from app import ghelper, rules, session, ui
 
 
 def read(path):
@@ -134,6 +134,74 @@ class Records(unittest.TestCase):
             v = t.add(s, FACTS)
         self.assertEqual((v["code"], v["conf"]), ("cap", "medium"))
         self.assertIn("120 fps cap", v["main"]["detail"])
+
+    def only_report(self):
+        """The report, and an empty folder for the next game."""
+        s, _ = self.report()
+        for name in os.listdir(self.dir):
+            os.remove(os.path.join(self.dir, name))
+        return s
+
+    def at_60(self, rate, thread=0.83, gpu=62, seconds=300, front=lambda i: True):
+        """Plays at a 60 Hz screen. As Windows does, it gives no frame rate for the first second in front."""
+        self.addCleanup(self.t.close)
+        facts, codes, was = dict(FACTS, refresh=(2560, 1600, 60, 165)), [], False
+        for i in range(seconds):
+            on = front(i)
+            self.v = self.t.add(sample(i, gpu=gpu, g={"fg": on, "covers": on, "thread": thread, "fps": rate(i) if on and was else None}), facts)
+            codes.append(self.v["code"])
+            was = on
+        return codes
+
+    # a real game at 60 fps: Windows counts whole frames, so its rate is never quite even
+    STEADY = (59.8, 58.8, 60.3, 60.0, 59.2, 61.1, 59.6, 60.2, 59.2, 60.3, 60.1, 59.3, 61.2, 60.3, 59.2, 60.3, 59.9, 60.4, 59.2)
+
+    def test_a_cap_shows_soon_after_each_look_elsewhere(self):
+        """A short game at 60 fps with a few looks at another window: most of its report blamed the processor."""
+        looks = lambda i: i < 40 or i % 40 >= 15
+        codes = self.at_60(lambda i: self.STEADY[i % 19], seconds=210, front=looks)
+        self.assertEqual(set(codes), {"starting", "away", "reading", "cap"})
+        self.assertGreater(codes.count("cap"), 50)      # of the 115 seconds in front that count; each time, a few pass until something can be said
+        s, page = self.report()
+        self.assertEqual([x["code"] for x in s["limits"]], ["cap"])
+        self.assertNotIn(rules.SAY["cpu_thread"][1], page)
+        codes = self.at_60(lambda i: 57 + i * 7 % 11, seconds=210, front=looks)          # around 60 by chance isn't a cap
+        self.assertEqual(set(codes), {"starting", "away", "reading", "cpu_thread"})
+        self.assertEqual(codes[55:61], ["reading"] * 5 + ["cpu_thread"])                 # and it doesn't take longer than before
+        self.t.close()
+
+    def test_a_cap_after_a_look_elsewhere_is_told_with_its_own_rate(self):
+        self.at_60(lambda i: 60 if i >= 55 else 97 + i * 7 % 23, seconds=67, front=lambda i: not 50 <= i < 55)
+        self.assertEqual((self.v["code"], self.v["conf"]), ("cap", "medium"))
+        self.assertIn("sits at 60 fps", self.v["main"]["detail"])
+        self.t.close()
+
+    def test_a_drop_in_a_capped_game_is_a_drop(self):
+        """The cap verdict looks back over 20 seconds, so during a short drop it still tells of the time before."""
+        def dips(n, usual, slow):
+            self.at_60(lambda i: slow * (1 + i * 7 % 5 / 10) if 150 <= i < 150 + n else usual(i))
+            s = self.only_report()
+            return [(d["seconds"], d["fps"], d["code"]) for d in s["dips"]], s["play"], s["fps_low"] < 50
+        for n in (2, 3, 4, 5, 6, 7, 9, 14, 20):
+            for slow in (21.5, 12.0, 0.0):
+                with self.subTest(seconds=n, fps=slow):
+                    free = dips(n, lambda i: 100 + i * 7 % 17, slow)
+                    self.assertEqual([(d[0], d[2]) for d in free[0]], [(n, "cpu_thread")])
+                    self.assertEqual(dips(n, lambda i: self.STEADY[i % 19], slow), free)
+
+    def test_menus_and_cutscenes_in_a_capped_game_are_no_drops(self):
+        for n, gpu, thread in ((2, 20, 0.3), (4, 20, 0.3), (6, 20, 0.3), (12, 20, 0.3), (40, 20, 0.3), (5, 60, 0.7), (10, 60, 0.7), (40, 60, 0.7)):
+            with self.subTest(seconds=n, gpu=gpu):
+                self.feed(run(300, 0, gpu=60, g=lambda i: {"fps": 144 + random.uniform(-.5, .5), "thread": 0.8})
+                          + run(n, 300, gpu=gpu, g=lambda i: {"fps": 60 + random.uniform(-.3, .3), "thread": thread})
+                          + run(200, 300 + n, gpu=60, g=lambda i: {"fps": 144 + random.uniform(-.5, .5), "thread": 0.8}))
+                self.assertEqual(self.only_report()["dips"], [])
+
+    def test_a_long_menu_whose_rate_jumps_over_its_cap_is_no_drop(self):
+        """Such a cap takes half a minute to show, so only the recorded verdicts know of it."""
+        free, rate = lambda i: {"fps": 250 + random.uniform(-20, 20), "thread": 0.97}, (120.0, 126.0, 121.0, 120.0, 129.0, 120.5)
+        self.feed(run(300, 0, gpu=57, g=free) + run(90, 300, gpu=28, g=lambda i: {"fps": rate[i % 6], "thread": 0.79}) + run(200, 390, gpu=57, g=free))
+        self.assertEqual(self.report()[0]["dips"], [])
 
     def test_menus_do_not_hide_the_real_drops(self):
         # as seen in Overwatch: menus and loading screens at 60 fps with little load, between stretches at about 250
