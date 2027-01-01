@@ -1,25 +1,53 @@
-Headroom 0.1.4 fixes a wrong diagnosis. In one of my own Overwatch sessions, the frame rate was held at 120 fps, but Headroom mostly blamed a single processor core, even though that core was only around 79% busy. The frame rate kept jumping above 120 for a second at a time (up to about 131), and Headroom only recognized a frame cap if the frame rate was nearly flat. It now also recognizes a frame rate that keeps coming back to a common cap and hardly ever drops just below it.
+Headroom 0.1.5 is the first version that also runs on Linux, with a download of its own. It's still an early version there, but it finds the limit in the same way as on Windows, and makes the same kind of report once you close the game. For Windows, this release mostly fixes mistakes in the diagnosis and in the reports, and makes the window a bit easier to use.
 
-It takes around half a minute of play for Headroom to notice a cap like this, so it may still say something else until then. Games you've already recorded keep the diagnosis they had; only games you play from now on are affected. If Headroom tells you that a frame cap is the limit and you're sure that you don't have one set, please [let me know](https://github.com/Riley-Ward/headroom/issues/new/choose).
+## The Linux version
 
-Headroom's diagnosis also follows a sudden change within about three seconds now. Before this, it could keep saying that the graphics card was running at full power for a few seconds after its load had already dropped, or blame the processor while you were already in a menu. The same goes for the list of what else is in the way. When it finds a frame cap, it also tells you where to look for it (the game's settings, as well as the NVIDIA app, NVIDIA Control Panel, or AMD Software). On laptops that can switch the screen from one graphics chip to the other, a wrong frame rate could show up for a second right after the switch, which shouldn't happen anymore.
+So far, it has only run next to one real game on one real laptop: Elden Ring on a Lenovo Legion 5, with CachyOS, an Intel processor (CPU), and an RTX 5070. That was from the source, so the download itself has only been tested on virtual machines with a stand-in for a game. Because of this, I'd treat what it says with a bit more caution than on Windows, at least for now.
 
-Headroom also notices sooner that you've closed a game. Some games keep running in the background for a while after their window has closed (Overwatch did for 17 seconds when I tried it), and Headroom used to wait for that before it finished the report. It now goes by the window, so the report should be there a few seconds after you've closed the game.
+There are also some differences to know about before you try it. Only games from Steam are found automatically, so for any others (such as those from Lutris or Heroic), you have to click **This is my game** on the **Programs** page once. NVIDIA cards are the only graphics cards (GPUs) that it can read so far; with AMD or Intel graphics, you'd still get the frame rate and the processor's readings, but Headroom often can't tell what the limit is. It also can't see settings that were made with programs like G-Helper. [The README](https://github.com/Riley-Ward/headroom#what-is-different-on-linux) lists the rest of the differences.
 
-There are also a few fixes for laptops that I can't test on myself. On many laptops with an AMD processor (CPU), Windows lists the processor's power under different names than it does with Intel, so Headroom likely couldn't show it; it knows those names now. It's also better at telling an AMD graphics card (GPU) apart from the graphics built into the processor, and it no longer suggests DLSS if you have an AMD or Intel graphics card, since DLSS only works on NVIDIA's. On Windows 10, the advice now points to where the settings are in that version. If you have a laptop with AMD or Windows 10, [sharing your hardware info](https://github.com/Riley-Ward/headroom#bugs-ideas-and-hardware-info) would help me find out whether all of this works.
+As on Windows, Headroom only reads information and never goes online. It doesn't need your password either, and won't start if you run it with `sudo`. If you try it, [sharing your hardware info](https://github.com/Riley-Ward/headroom#bugs-ideas-and-hardware-info) would help a lot, since that's the best way for me to find out whether it works on other laptops.
 
-This version fixes a security issue as well. If there was a folder called `lib` right next to the `Headroom` folder, Headroom would run certain script files from it when it started, so a harmful file that ended up there (from another download, for example) would have been run too. It now only runs its own. All of the earlier versions have this issue, so I'd recommend updating, even if the rest of this doesn't matter to you.
+## Fixes for frame caps and drops
 
-I also rewrote parts of the README and SECURITY.md in order to make them clearer.
+These fixes, as well as the changes to the reports and the window below, are in both versions.
 
-## Installing it
+If you Alt-Tabbed out of a game with a frame cap, Headroom could blame a single processor core for a while after you came back. It needs about 15 seconds with the game in front to be sure of a cap, and each look at another window started those over, so in a short game, the wrong diagnosis could make up a large part of the report. It now says that a frame cap is probably the limit after a few steady seconds, or that it's still reading if it isn't sure yet. If your game sits at 60 fps, the advice also mentions that some games, such as Elden Ring, never go above that, whatever you set.
+
+The list of the biggest drops in a report was also missing some real ones. This happened in games with a frame cap, if the drop only lasted for a few seconds, as well as in games that spent about half of their time or more in menus. It can still happen if menus take up more than about three quarters of the time, since Headroom can't tell those apart from a game that simply runs at a cap. In addition, the chart sometimes marked the second before a drop rather than the drop itself, which it doesn't do anymore.
+
+If you open an older report in Headroom, its drops are corrected as well. What it says about the limit stays the way it was recorded though, so the fix for Alt-Tab only affects games that you play from now on.
+
+## Reports and the window
+
+If something like a crash damages the recording of a game, Headroom no longer deletes it, and in most cases it can still make a report from it. Printed reports now show every column of the data and need far fewer pages (this has only been checked in Edge).
+
+While you're looking at Headroom with the game in the background, the numbers above the chart now show the last seconds of the game, rather than those of the desktop. On the **Reports** page, you can sort by game or by main finding, and the links for comparing two reports stay in sight while you scroll. A saved comparison also has the names of its games in its file name. Lastly, there are a few short hints in the window, such as how to correct Headroom if it follows something that isn't a game, and **Settings** lists the keys that you can use.
+
+Most of this was tested with made-up games and a few of my recorded Overwatch sessions, rather than while playing. If something seems wrong, please [let me know](https://github.com/Riley-Ward/headroom/issues/new/choose).
+
+If you'd like to know how Headroom works, or want to change something about it, there's now [a guide to the code](https://github.com/Riley-Ward/headroom/blob/main/docs/reading-the-code.md), as well as a [system design](https://github.com/Riley-Ward/headroom/blob/main/docs/system-design.md) that was started by [apramodk](https://github.com/apramodk).
+
+## Installing it on Windows
 
 1. Download `Headroom-windows-x64.zip` below.
 2. Right-click it and choose **Extract All**.
 3. Open the `Headroom` folder inside of what you extracted, and run `Headroom.exe`.
 
-If you'd like to replace an older version and keep your reports, copy the `data` folder from the old `Headroom` folder into the new one.
+If you'd like to replace an older version and keep your reports, copy the `data` folder from the old `Headroom` folder into the new one. Version 0.1.3 and the ones before it have a security issue that was fixed in 0.1.4, so I'd recommend updating if you still use one of those.
 
 Since Headroom isn't code-signed yet, Windows may say **Windows protected your PC** the first time you run it. If you downloaded the zip from this page, you can click **More info** and then **Run anyway**. If Windows blocks it completely, [the README](https://github.com/Riley-Ward/headroom#if-windows-warns-you) explains what you can do instead.
+
+## Installing it on Linux
+
+1. Download `Headroom-linux-x64.tar.gz` below.
+2. Open a terminal in the folder that you downloaded it to, and run these two commands:
+
+```bash
+tar xf Headroom-linux-x64.tar.gz
+./Headroom/headroom
+```
+
+Leave the terminal open while you play, since Headroom closes along with it. You don't have to install anything else, but it does need a 64-bit Intel or AMD processor and a fairly recent system, such as Arch, CachyOS, Fedora 39, Ubuntu 24.04, Debian 13, or anything newer than those.
 
 If you run into a bug, or feel that a feature is missing, you can [let me know here](https://github.com/Riley-Ward/headroom/issues/new/choose).

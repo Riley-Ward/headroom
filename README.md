@@ -26,9 +26,9 @@ Since Headroom never goes online, it can't tell you about updates by itself, but
 
 ### On Linux
 
-The Linux version is still an early one, so there are [some differences](#what-is-different-on-linux), but it finds the limit in the same way and makes the same kind of report. Its download will come with the next release (0.1.4 only has the one for Windows), so until then you'd have to [run the source](#running-the-source) instead.
+The Linux version is still an early one, so there are [some differences](#what-is-different-on-linux), but it finds the limit in the same way and makes the same kind of report.
 
-Once it's there, download `Headroom-linux-x64.tar.gz` from the [latest release](https://github.com/Riley-Ward/headroom/releases/latest), and then run these two commands in the folder that you downloaded it to:
+Download `Headroom-linux-x64.tar.gz` from the [latest release](https://github.com/Riley-Ward/headroom/releases/latest), and then run these two commands in the folder that you downloaded it to:
 
 ```bash
 tar xf Headroom-linux-x64.tar.gz
@@ -104,7 +104,7 @@ The table is for Windows, since NVIDIA cards are the only ones that Headroom can
 
 ### What is different on Linux
 
-So far, the Linux version has only run next to one real game on one real laptop: Elden Ring on a Lenovo Legion 5, with CachyOS, an Intel processor, and an RTX 5070. Everything else about it has been tested on virtual machines with a stand-in for a game, so treat what it says with a bit more caution than on Windows. These are the differences that I know of:
+So far, the Linux version has only run next to one real game on one real laptop: Elden Ring on a Lenovo Legion 5, with CachyOS, an Intel processor, and an RTX 5070. That was from the source rather than the download, and everything else has been tested on virtual machines with a stand-in for a game, so treat what it says with a bit more caution than on Windows. These are the differences that I know of:
 
 - Only games from Steam are found automatically. For any others, such as those from Lutris or Heroic, you have to click **This is my game** on the **Programs** page once.
 - AMD and Intel graphics can't be read yet. Headroom still shows the frame rate and the processor's readings with them, but it often can't tell what the limit is.
