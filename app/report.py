@@ -8,7 +8,7 @@ from collections import Counter
 
 from . import look, rules
 
-MARK = '<meta name="generator" content="Headroom report 7">'     # a report without it is made anew when opened
+MARK = '<meta name="generator" content="Headroom report 8">'     # a report without it is made anew when opened
 ENOUGH = 30             # judged seconds below which a report draws no conclusion
 WINDOWS = {                                             # what a report says of the readings, as the game's own system took them
     "unread": "It can be only while the game fills the screen.",
@@ -271,11 +271,13 @@ def html(s, ss, last=""):
                ("Card, hottest", num(s["gpu_c"], " °C")), ("Processor, hottest", num(s["cpu_c"], " °C"))]
     room = "".join('<div class="%s">%s<span>%s</span></div><i style="--w:%.1f%%;--c:var(--%s)"></i>' % (
         "full" if r["full"] else "", esc(r["name"]), esc(r["value"]), 100 * r["used"], r["part"] or "ink") for r in (x["room"] if x else []))
-    limits = ""
-    if s["limits"]:
+    limits, listed = "", s["limits"]
+    if x and x.get("plenty"):                           # said at the top already, and for each limit alike
+        listed = [dict(l, detail=l["detail"].replace(l["plenty"], "", 1), advice="") if l is not x and l.get("plenty") else l for l in listed]
+    if listed:
         limits = '<h3>What limited the frame rate</h3><div class="split" aria-hidden="true">%s</div>%s' % (
-            "".join('<i style="--w:%.4f;--c:%s"></i>' % (l["share"], color(l["code"])) for l in together(s["limits"])),
-            rows(together(s["limits"]), s["judged"], True, x))
+            "".join('<i style="--w:%.4f;--c:%s"></i>' % (l["share"], color(l["code"])) for l in together(listed)),
+            rows(together(listed), s["judged"], True, x))
     boost = rules.lever(x, s["also"]) if x else None
     rest = [a for a in s["also"] if a is not boost]
     also = '<div class="also"><h3>Also in the way</h3>%s</div>' % rows(rest, s["judged"], False, x) if rest else ""
@@ -412,8 +414,10 @@ def html(s, ss, last=""):
         **words, "mark": MARK, "game": esc(s["game"]), "date": esc(date(start)), "meta": esc(" · ".join(m for m in meta if m)),
         "light": ";".join("--%s:%s" % c for c in look.LIGHT.items()), "dark": ";".join("--%s:%s" % c for c in look.DARK.items()),
         "tabs": "".join('<a href="#%s">%s</a>' % t for t in tabs),
-        "say": esc(rules.SAY.get(x["code"], ("", x["title"]))[1]) if x else "Too little play to judge",
-        "share": esc("%s of the %s that could be judged%s" % (share(x["share"]), length(s["judged"]), ", probably" if "(probably)" in x["title"] else "")) if x
+        "say": esc(rules.say(x, True)) if x else "Too little play to judge",
+        "share": esc("%s of the %s that could be judged%s" % (      # far above what the screen shows, it doesn't matter what the limit was
+            share(sum(l["share"] for l in s["limits"] if l.get("plenty")) if x.get("plenty") else x["share"]), length(s["judged"]),
+            ", probably" if "(probably)" in x["title"] and not x.get("plenty") else "")) if x
                  else "Headroom needs the game in front for about a minute.",
         "why": why(x, "Processor boost was off for %s of the time. %s" % (share(boost["share"]), boost["advice"]) if boost else "") if x else "", "room": room or '<p class="soft">Too little play to tell.</p>',
         "figures": "".join("<div><span>%s</span><b>%s</b></div>" % (esc(a), esc(b)) for a, b in figures),

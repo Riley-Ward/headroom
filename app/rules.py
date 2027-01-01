@@ -18,6 +18,7 @@ CHANGED = 3             # seconds after which a clear change of load starts a ne
 PRECHECK = 30           # seconds the check before a game looks back on
 
 GPU_FULL = 93           # % busy from which the graphics card is the limit
+PLENTY = 2              # times the screen's highest refresh rate from which more frames are of hardly any use
 GB = 2 ** 30              # shown as "GB", as Windows and games do
 
 KNOWN = {
@@ -117,6 +118,17 @@ def pct_cpu(ss):
 
 def gb(v):
     return "%.1f GB" % (v / GB)
+
+
+def fastest(facts):
+    """The highest refresh rate of the screen, even if it's set to a lower one."""
+    return max((facts.get("refresh") or (0, 0, 0, 0))[2:])
+
+
+def plenty(ss, facts):
+    """Whether the game draws far more frames than the screen can show. A fast menu must not hide a slow game, so most seconds have to agree."""
+    hz, v = fastest(facts), vals(ss, "fps", True)
+    return bool(hz) and len(v) >= max(1, len(ss) / 2) and median(v) >= PLENTY * hz and sum(f >= hz for f in v) >= 0.8 * len(v)
 
 
 def heat_at(ss):
@@ -246,6 +258,16 @@ def find_cap(ss, facts, least=15):
     if name and flat(max(1.5, 0.02 * m)):               # a known cap may wobble a little more
         return m, name, False
     return None
+
+
+def hitched_cap(ss, facts, least=15):
+    """(fps, name, True) of a known cap that hitches keep the frame rate from holding, or None.
+    They only ever go below it. A game that runs freely near a cap goes above it just as often."""
+    v = [f for f in vals(ss[-CAP_WINDOW:], "fps", True) if f > 0]
+    m = median(v) if len(v) >= least else 0
+    name = cap_name(m, (facts.get("refresh") or (0, 0, 0, 0))[2]) if m >= 20 else None
+    by = max(0.75, 0.01 * m)
+    return (m, name, True) if name and sum(abs(f - m) <= by for f in v) >= 0.6 * len(v) and sum(f > m + by for f in v) <= 1 else None
 
 
 def edge_cap(ss, facts):
@@ -391,6 +413,8 @@ def limiter(ss, facts, base=None, soon=False):
     if resting(w[-REST:], facts):
         return "cap", "high"
     cap = find_cap(cont, facts)
+    if not cap or not cap[2]:
+        cap = hitched_cap(cont, facts) or cap
     if gpu < GPU_FULL and not (gpu >= 85 and at_limit):
         # a limiter may spin, but a processor that is full or held back can be flat too
         full = cpu >= 88 or thread >= 0.9 or cpu_slowed(w) or bool(cpu_at_limit(w))
@@ -402,6 +426,8 @@ def limiter(ss, facts, base=None, soon=False):
             early = find_cap(cont, facts, 4)
             if early and early[1] and (early[2] or not full):           # with more seconds, it would be a cap
                 return ("cap", "medium") if early[2] and not full else ("reading", "low")
+            if hitched_cap(cont, facts, 7):
+                return "reading", "low"
             if rates < 5:                               # the frame rate has only just come, and one hitch says nothing
                 return "reading", "low"
         # a game that runs freely can look like this by chance, so there must be clearly room to spare
@@ -439,7 +465,8 @@ def limiter(ss, facts, base=None, soon=False):
         return "cpu_thread", "high"
     if thread >= 0.75:
         return "cpu_thread", "medium"
-    return "waiting", "low"
+    # Very short frames leave gaps between them, so the card doesn't look full, but its watts tell
+    return ("gpu_power", "medium") if at_limit and gpu >= 50 else ("waiting", "low")
 
 
 def detour(ss):
@@ -473,7 +500,7 @@ def contributors(ss, facts, base=None, code=None):
     if code != "paging" and ram_low(w):
         out.append("ram_low")
     lim, top = med(w, "gpu_lim"), facts.get("gpu_max_w")
-    busy, slow = (med(w, "gpu") or 0) >= 85, slow_mode(w, facts)
+    busy, slow = (med(w, "gpu") or 0) >= 85 or code == "gpu_power", slow_mode(w, facts)
     if slow:
         out.append("slow_mode")
     cut_by = max(8, round(0.075 * top)) if top else 10
@@ -498,7 +525,7 @@ def contributors(ss, facts, base=None, code=None):
         out.append("power_mode")
     if code in ("cpu_thread", "cpu_full", "bg_cpu", "waiting", "unread") and not slow and boost_off(w):
         out.insert(0, "boost_off")                      # costs nothing while the graphics card is the limit
-    return out
+    return [c for c in out if c not in SPEED] if plenty(w, facts) else out
 
 
 # How much each limit matters: ok = as good as it gets, info = normal, warn = worth fixing, bad = fix this;
@@ -527,6 +554,9 @@ NAME = {"gpu_off": "Graphics card switched off", "cpu_power": "Processor at its 
         "cpu_slowed": "Processor slowed by heat", "cpu_capped": "Processor speed capped", "cpu_hot": "Processor very warm",
         "dpc": "A driver is using processor time", "disk": "Drive busy", "power_mode": "Power-saving mode"}
 
+# What only costs frames, and is no fault by itself: nothing to change while there are more than the screen can show
+SPEED = {"cpu_thread", "cpu_full", "cpu_power", "gpu_full", "gpu_power", "gpu_clock", "waiting", "boost_off", "low_budget", "budget_cut", "slow_mode"}
+
 # The same as a sentence for the top of a page: now, and afterwards.
 SAY = {"gpu_off": ("The graphics card is switched off", "The graphics card was switched off"),
        "cpu_power": ("The processor is at its power limit", "The processor was at its power limit"),
@@ -548,6 +578,12 @@ SAY = {"gpu_off": ("The graphics card is switched off", "The graphics card was s
        "cpu_thread": ("One processor core holds the game back", "One processor core held the game back"),
        "waiting": ("No clear limit right now", "No clear limit"),
        "unread": ("The graphics card can't be read", "The graphics card couldn't be read")}
+ABOVE = "The game runs faster than your screen can show", "The game ran faster than your screen can show"
+
+
+def say(x, after=False):
+    """The sentence for a finding of `explain`."""
+    return (ABOVE if x.get("plenty") else SAY.get(x["code"], (x["title"],) * 2))[after]
 
 
 def part(code):
@@ -684,9 +720,11 @@ def explain(code, ss, facts, base=None, now=None):
             advice += " Your screen can show up to %d." % hz[2]
     elif code == "gpu_power":
         uses = "uses %.0f W of" % watts if has("gpu_w") else "has reached"
+        gaps = n("gpu") < 85 and watts >= 0.93 * lim    # see the end of `limiter`
         if top and lim >= 0.9 * top and lim > base.get("gpu_lim", 0) - 10:
             title = "Graphics card running at full power"
-            detail = "The graphics card is %.0f%% busy and %s the %.0f W this laptop allows. This is normal full-power operation." % (n("gpu"), uses, lim)
+            detail = "The graphics card is %.0f%% busy and %s the %.0f W this laptop allows. This is normal full-power operation." % (n("gpu"), uses, lim) if not gaps else \
+                "The graphics card %s the %.0f W this laptop allows. That sets its speed, although it's only %.0f%% busy." % (uses, lim, n("gpu"))
             advice = "This is as fast as this laptop's card goes. For more frames, lower the graphics settings or use %s." % _upscaling(facts)
         elif not lim:                                   # Intel's library says that power is the limit, but not always how much
             detail = "The graphics card is %.0f%% busy%s, and its power limit sets the speed." % (n("gpu"), " and uses %.0f W" % watts if watts else "")
@@ -805,7 +843,12 @@ def explain(code, ss, facts, base=None, now=None):
     if facts.get("linux"):
         from . import rules_linux                       # it builds on this file
         detail, advice = rules_linux.words(code, detail, advice, seen, facts)
-    return {"code": code, "level": level, "title": title, "detail": detail.strip(), "advice": advice.strip()}
+    enough = code in SPEED and plenty(ss, facts)
+    if enough:
+        level, enough = "ok", "At %.0f fps, the game draws far more frames than your screen can show (%d Hz). " % (n("fps", True), fastest(facts))
+        detail = enough + detail
+        advice = "Nothing needs changing. More frames would only shorten the input delay a little, while a frame cap would save power and heat."
+    return {"code": code, "level": level, "title": title, "detail": detail.strip(), "advice": advice.strip(), **({"plenty": enough} if enough else {})}
 
 
 def _faster_mode(ss, mode, facts):
