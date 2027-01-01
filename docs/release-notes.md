@@ -2,7 +2,7 @@ Headroom 0.1.5 is the first version that also runs on Linux, with a download of 
 
 ## The Linux version
 
-So far, it has only run next to one real game on one real laptop: Elden Ring on a Lenovo Legion 5, with CachyOS, an Intel processor (CPU), and an RTX 5070. That was from the source, so the download itself has only been tested on virtual machines with a stand-in for a game. Because of this, I'd treat what it says with a bit more caution than on Windows, at least for now.
+So far, it has only run next to real games on two PCs, both with CachyOS, an Intel processor (CPU), and an NVIDIA card. One is a Lenovo Legion 5 with an RTX 5070, which ran Headroom from the source next to Elden Ring, and the other is a desktop PC with an RTX 4070, which used the download. Everything else has only been tested on virtual machines with a stand-in for a game, so I'd treat what it says with a bit more caution than on Windows, at least for now.
 
 There are also some differences to know about before you try it. Only games from Steam are found automatically, so for any others (such as those from Lutris or Heroic), you have to click **This is my game** on the **Programs** page once. NVIDIA cards are the only graphics cards (GPUs) that it can read so far; with AMD or Intel graphics, you'd still get the frame rate and the processor's readings, but Headroom often can't tell what the limit is. It also can't see settings that were made with programs like G-Helper. [The README](https://github.com/Riley-Ward/headroom#what-is-different-on-linux) lists the rest of the differences.
 
@@ -25,6 +25,8 @@ If you open an older report in Headroom, its drops are corrected as well, and if
 If something like a crash damages the recording of a game, Headroom no longer deletes it, and in most cases it can still make a report from it. Printed reports now show every column of the data and need far fewer pages (this has only been checked in Edge).
 
 While you're looking at Headroom with the game in the background, the numbers above the chart now show the last seconds of the game, rather than those of the desktop. On the **Reports** page, you can sort by game or by main finding, and the links for comparing two reports stay in sight while you scroll. A saved comparison also has the names of its games in its file name. Lastly, there are a few short hints in the window, such as how to correct Headroom if it follows something that isn't a game, and **Settings** lists the keys that you can use.
+
+Before a game, Headroom also no longer asks you to fix the graphics card's load if the card is practically idle. Idle cards slow themselves down so much that drawing a large desktop can look like a lot of work; on one PC, it showed 37% load, even though the card only used 23 of its 200 W.
 
 Most of this was tested with made-up games and a few of my recorded Overwatch sessions, rather than while playing. If something seems wrong, please [let me know](https://github.com/Riley-Ward/headroom/issues/new/choose).
 
