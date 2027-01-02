@@ -22,6 +22,8 @@ Since Headroom isn't code-signed yet, Windows may say **Windows protected your P
 
 ## Installing it on Linux
 
+If you already have an older version, rename its `Headroom` folder first, so that the files of both don't get mixed. If you'd like to keep your reports, copy the `data` folder from it into the new one afterwards.
+
 1. Download `Headroom-linux-x64.tar.gz` below.
 2. Open a terminal in the folder that you downloaded it to, and run these two commands:
 

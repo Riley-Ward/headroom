@@ -28,6 +28,8 @@ Since Headroom never goes online, it can't tell you about updates by itself, but
 
 The Linux version is still an early one, so there are [some differences](#what-is-different-on-linux), but it finds the limit in the same way and makes the same kind of report.
 
+If you already have an older version, rename its `Headroom` folder first, so that the files of both don't get mixed. If you'd like to keep your reports, copy the `data` folder from it into the new one afterwards.
+
 Download `Headroom-linux-x64.tar.gz` from the [latest release](https://github.com/Riley-Ward/headroom/releases/latest), and then run these two commands in the folder that you downloaded it to:
 
 ```bash
