@@ -96,6 +96,8 @@ class MissingCounters(unittest.TestCase):
             def card(self, device):
                 return LUID if frames_ok else None
 
+            source = card
+
             def count(self, device):
                 if not frames_ok:
                     return None
