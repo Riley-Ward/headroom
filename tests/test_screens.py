@@ -878,9 +878,25 @@ class Verdict(unittest.TestCase):
         desk.front, desk.managed = 0, [OTHER]
         v = self.play(desk=desk)
         self.assertEqual((v["sample"]["game"]["fg"], v["sample"]["game"]["fps"], v["code"]), (True, None, "cpu_thread"))
+        self.assertTrue(v["sample"]["game"]["unseen"])                                          # Wine runs beside it, so it's Proton's setting
+        self.assertIn("PROTON_ENABLE_WAYLAND=0 %command%", v["main"]["advice"])
+        made_for_linux = [p for p in FAMILY if p[1] != "wineserver"]
+        with mock.patch(__name__ + ".FAMILY", made_for_linux):
+            desk = Desk()
+            desk.front, desk.managed = 0, [OTHER]
+            v = self.play(desk=desk)
+        self.assertEqual((v["code"], v["sample"]["game"]["unseen"]), ("cpu_thread", False))
+        self.assertNotIn("PROTON", v["main"]["advice"])
+        with mock.patch(__name__ + ".FAMILY", FAMILY + [(9003, "gamescope-wl", 9001, 90)]):     # it has an X server of its own, and the game's window is there
+            desk = Desk()
+            desk.front, desk.managed = 0, [OTHER]
+            v = self.play(desk=desk)
+        self.assertEqual((v["code"], v["sample"]["game"]["unseen"]), ("cpu_thread", False))
         desk = Desk()
-        desk.silent = True
-        self.assertEqual(self.play(desk=desk)["code"], "cpu_thread")
+        desk.silent = True                              # no X server answers, so nothing is known about the game's window
+        v = self.play(desk=desk)
+        self.assertEqual((v["code"], v["sample"]["game"]["unseen"]), ("cpu_thread", False))
+        self.assertFalse(self.play()["sample"]["game"]["unseen"])
 
     def test_heat_by_the_time_it_cost(self):
         spent = linux.CPU + "cpu3/thermal_throttle/package_throttle_total_time_ms"

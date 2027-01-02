@@ -60,9 +60,11 @@ class Lib(Library):
         return super().__getattr__(name)
 
 
-def readings(n, fps=0, **changes):
-    """That many seconds of the made-up laptop, through the real sampler and a made-up desktop."""
+def readings(n, fps=0, seen=True, **changes):
+    """That many seconds of the made-up laptop, through the real sampler and a made-up desktop. seen: does the X server know the game's window?"""
     out, desk = [], Desk()
+    if not seen:
+        desk.managed = []
     desk.front = WINDOW if fps else 0
     made.files.update(changes)
     with mock.patch("time.monotonic", lambda: clock[0]), mock.patch("time.time", lambda: 1.7e9 + clock[0]), at(desk), \
@@ -75,6 +77,8 @@ def readings(n, fps=0, **changes):
                 made.files["/proc/stat"] = "cpu  %d 0 0 %d 0 0 0 0 0 0" % (t * 700, t * 900)
                 made.files.update({"/proc/%d/stat" % pid: stat(pid, name, (t - 4000) * (pid - 795) * 5) for pid, name in NAMES.items()})
                 made.files["/proc/2/stat"] = stat(2, "kworker/0:1", (t - 4000) * 30, flags=0x208040)
+                if not seen:
+                    made.files["/proc/9100/task/9100/stat"] = stat(9100, "GameThread", int((t - 4000) * .97 * 10 ** 7) // linux.TICK)
             s.frames.foreground()                       # has an answer, so all that was asked before is done
             desk.show(WINDOW, int(fps + t * 7 % 23) if fps else 0)
             x = s.read()
@@ -125,7 +129,7 @@ def check(*where):
         expect(found, (*where, "nothing drawn"))
         for i, (p, s) in enumerate(found):
             for word in ("Windows", "G-Helper", "None,", "not running", "Something went wrong"):
-                expect(word not in s, (*where, "speaks of " + word, s))
+                expect(word not in s.replace("With a Windows game", ""), (*where, "speaks of " + word, s))
             expect(p[0] >= 0 and p[2] <= wide, (*where, "leaves the window", s))
             for q, r in found[i + 1:]:
                 if q[1] >= p[3] - 3 * SCALE:
@@ -216,6 +220,7 @@ with mock.patch.object(linux, "files", made), mock.patch.object(linux.C, "CDLL",
     for path in GAME:
         del made.files[path]
     _, fifth = readings(8)
+    wayland, sixth = readings(45, seen=False, **GAME)
 with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_path", lambda path, failed: opened.append(path) or fails.append(failed)):
     a = ui.App(folder, start=False, lock=lock)
     a.root.report_callback_exception = lambda *e: (faults.append(repr(e[1])), a._fault(*e))
@@ -392,6 +397,15 @@ with mock.patch.object(linux, "files", made), mock.patch.object(desktop, "open_p
     settle()
     check("without Cairo")
     ui.ink.picture = works
+
+    feed(wayland, [({**x, "gpu": 50}, f) for x, f in sixth])            # the same game, but Proton draws it on Wayland
+    v = a.tracker.view
+    expect(a.page == "now" and v["code"] == "cpu_thread" and rules.BLIND[0] in say(), ("a game without a frame rate", v["code"], say()))
+    expect("PROTON_ENABLE_WAYLAND=0 %command%" in v["main"]["advice"] and v["main"]["advice"] in say(), ("the advice doesn't name the setting", v["main"]["advice"]))
+    press("tab recent")
+    press("metric Frame rate")                          # until then, the chart shows what can be read
+    expect("The frame rate can't be read. With a Windows game, this usually comes from Proton's setting PROTON_ENABLE_WAYLAND=1. Set it to 0" in say(), ("the chart doesn't say why", say()))
+    every_page("no frame rate", (560, 640, 779, 780, 1060, 1600))
 
     expect(not desktop.OnlyOne(home).first(), "a second window could open")
     a.root.withdraw()
