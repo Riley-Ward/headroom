@@ -212,4 +212,4 @@ On Linux, the command is this one:
 sha256sum Headroom-linux-x64.tar.gz
 ```
 
-The [releases page](https://github.com/Riley-Ward/headroom/releases) is the only place where I publish Headroom, so if you find it anywhere else, it didn't come from me.
+The [releases page](https://github.com/Riley-Ward/headroom/releases) and winget (as `RileyWard.Headroom`) are the only places where I publish Headroom, so if you find it anywhere else, it didn't come from me.

@@ -24,6 +24,14 @@ Headroom is made for 64-bit Windows 11. I'm currently working on support for Win
 
 Since Headroom never goes online, it can't tell you about updates by itself, but there's a link to the newest version in **Settings**. If you'd like to replace an older version and keep your reports, copy the `data` folder from the old `Headroom` folder into the new one.
 
+You can also install Headroom with winget (the installer that comes with Windows 11), but the version there can be older than the one on this page, since Microsoft has to accept each new one first. To see which one you'd get, run `winget show --id RileyWard.Headroom --exact`. If it isn't the [latest release](https://github.com/Riley-Ward/headroom/releases/latest), I'd recommend downloading the zip instead, especially if it's older than 0.1.4, which fixed a security issue.
+
+```powershell
+winget install --id RileyWard.Headroom --exact
+```
+
+To start it, open a new terminal, type `Headroom`, and press Enter.
+
 ### On Linux
 
 The Linux version is still an early one, so there are [some differences](#what-is-different-on-linux), but it finds the limit in the same way and makes the same kind of report.
@@ -147,7 +155,7 @@ If you'd rather be safe, you can still use the check before a game and then clos
 
 ## Your data
 
-Everything Headroom saves stays on your PC, in a folder named `data` next to the program. If it can't write to that folder, or if it was started from a temporary one, it uses `%LOCALAPPDATA%\Headroom\data` instead (**Settings** shows which of the two is in use). On Linux, that second folder is `~/.local/share/headroom`. To remove Headroom, delete its folder, as well as `%LOCALAPPDATA%\Headroom` or `~/.local/share/headroom` if it exists.
+Everything Headroom saves stays on your PC, in a folder named `data` next to the program. If it can't write to that folder, or if it was started from a temporary one or installed with winget, it uses `%LOCALAPPDATA%\Headroom\data` instead (**Settings** shows which of the two is in use). On Linux, that second folder is `~/.local/share/headroom`. To remove Headroom, delete its folder (or run `winget uninstall --id RileyWard.Headroom --exact` if you installed it with winget), as well as `%LOCALAPPDATA%\Headroom` or `~/.local/share/headroom` if it exists.
 
 If you'd like to verify any of this for yourself, [SECURITY.md](SECURITY.md) lists every system function, registry key, and file that Headroom uses, along with how releases are made and how to check/verify your download.
 
