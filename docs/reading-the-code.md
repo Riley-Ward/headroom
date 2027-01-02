@@ -161,7 +161,7 @@ The code uses the same few short names all over the place, which makes it a lot 
 | `s`, `ss` | One sample, and a list of them (oldest first) |
 | `g` | The `game` of a sample |
 | `w` | The latest few seconds, which a diagnosis is based on |
-| `facts` | What rarely changes: the names of the parts, their highest limits, the screen, the power mode |
+| `facts` | What rarely changes: the names of the parts, their highest limits (and the normal power limit of the graphics card, `gpu_base_w`), the screen, the power mode |
 | `base` | What was normal when the game started, such as the power limit that the card had then |
 | `code` | The short name of a finding, such as `cpu_thread` or `gpu_power`. `NAME` in [rules.py](../app/rules.py) has all of them. |
 | `v` | What the window shows at the moment (`Tracker.view`) |
@@ -174,7 +174,8 @@ The code uses the same few short names all over the place, which makes it a lot 
 | If you want to change | Look at | Its tests |
 |---|---|---|
 | When Headroom blames something | `limiter()` and `contributors()` in [rules.py](../app/rules.py). The numbers that are used more than once are at the top of that file, and the rest are right in the conditions. | [test_rules.py](../tests/test_rules.py) |
-| What it says about it, or its advice | `explain()` in [rules.py](../app/rules.py), and `words()` in [rules_linux.py](../app/rules_linux.py) for Linux. That one only replaces parts of some sentences, so if you reword one of those, it has to be changed there as well (the tests for Linux notice it, and they also run on Windows). | [test_rules.py](../tests/test_rules.py), [test_rules_linux.py](../tests/test_rules_linux.py) |
+| What it says about it, or its advice | `explain()` in [rules.py](../app/rules.py), and `words()` in [rules_linux.py](../app/rules_linux.py) for Linux. That one only replaces parts of some sentences, so if you reword one of those, it has to be changed there as well (the tests for Linux notice it, and they also run on Windows). Some sentences are different ones on a desktop PC, which is any PC without a battery (`is_laptop()` in [rules.py](../app/rules.py)). | [test_rules.py](../tests/test_rules.py), [test_rules_linux.py](../tests/test_rules_linux.py) |
+| When a power limit counts as low | `low_limit()` in [rules.py](../app/rules.py). A desktop PC's graphics card is compared with its normal limit, and a laptop's with the highest one that it can have, as a laptop raises the limit by itself. | [test_rules.py](../tests/test_rules.py) |
 | The check before a game | `precheck()` in [rules.py](../app/rules.py) | [test_rules.py](../tests/test_rules.py) |
 | The description of a program in the background | `KNOWN` in [rules.py](../app/rules.py) or [rules_linux.py](../app/rules_linux.py). The names are in lowercase and without `.exe`, and Linux cuts them off after 15 letters. | [test_rules.py](../tests/test_rules.py), [test_rules_linux.py](../tests/test_rules_linux.py) |
 | A program that is taken for a game, but isn't one | `NOT_GAMES` in [games.py](../app/games.py), or `TOOLS` in [steam.py](../app/steam.py), with the names written in the same way | [test_games.py](../tests/test_games.py), [test_linux.py](../tests/test_linux.py) |
@@ -191,7 +192,7 @@ Let's say that Headroom should point it out when the battery is nearly empty, ev
 1. Think of a code for it, such as `low_charge`.
 2. Add the condition to `contributors()`, or to `limiter()` if it's something that can hold the frame rate back all by itself. The order in `limiter()` matters, as the first one that fits is the one that gets the blame.
 3. Give it a title in `NAME`, and say how serious it is in `LEVEL`. Anything that `limiter()` can return also needs its two sentences in `SAY`, one for the window and one for the report, as well as a place in `part()` if it's about the processor or the graphics card.
-4. Write the reason and the advice in `explain()`. If the advice would be a different one on Linux, that one belongs in `words()` in [rules_linux.py](../app/rules_linux.py).
+4. Write the reason and the advice in `explain()`. If the advice would be a different one on Linux, that one belongs in `words()` in [rules_linux.py](../app/rules_linux.py). If it only makes sense for a laptop, write another one for desktop PCs as well, and choose between them with `laptop`.
 5. Add a test to [test_rules.py](../tests/test_rules.py), ideally one with the finding, one that is just short of it, and one where the reading is missing (`None`). Then run [test_rules_linux.py](../tests/test_rules_linux.py) as well, which checks the text of every finding for things that only Windows has.
 
 The window and the reports pick it up from there by themselves.

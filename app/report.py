@@ -8,7 +8,7 @@ from collections import Counter
 
 from . import look, rules
 
-MARK = '<meta name="generator" content="Headroom report 8">'     # a report without it is made anew when opened
+MARK = '<meta name="generator" content="Headroom report 9">'     # a report without it is made anew when opened
 ENOUGH = 30             # judged seconds below which a report draws no conclusion
 WINDOWS = {                                             # what a report says of the readings, as the game's own system took them
     "unread": "It can be only while the game fills the screen.",
@@ -18,6 +18,7 @@ LINUX = {
     "unread": "It can be only for a game that draws through the X server, as most do.",
     "counted": "frames that the game showed, as the X server counts them. There is none while another window is in front.",
     "sensor": "its own sensor"}
+DESKTOP = {"sensor": "the mainboard's own sensor, not from the cores"}      # on Windows, for a PC without a battery
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "report.html"), encoding="utf-8") as _f:
     PAGE = _f.read()
 
@@ -225,9 +226,10 @@ def _cfg_text(cfg):
 
 def mode_breakdown(s):
     """The summary's G-Helper modes, with what limited each and how it is set up."""
+    laptop = s.get("laptop", True)
     cfg_map = {c["name"]: c for c in (s.get("facts") or {}).get("ghelper") or ()}
     return [dict(m, cfg=_cfg_text(cfg_map.get(m["mode"])), limits=together(
-        [{"code": c, "title": rules.NAME.get(c, c), "share": n / m["seconds"], "seconds": n, "detail": "", "advice": ""} for c, n in m["codes"]]))
+        [{"code": c, "title": rules.called(c, laptop), "share": n / m["seconds"], "seconds": n, "detail": "", "advice": ""} for c, n in m["codes"]]))
         for m in s.get("modes") or ()]
 
 
@@ -265,7 +267,9 @@ def html(s, ss, last=""):
     """The page for the game `s` with its samples; `last` is the part that `since.html` made."""
     x, facts, used, start = headline(s), s["facts"], s["modes"], s["start"]
     points, size = buckets(s, ss)
-    words = LINUX if facts.get("linux") else WINDOWS
+    laptop = s.get("laptop", True)
+    words = LINUX if facts.get("linux") else WINDOWS if laptop else {**WINDOWS, **DESKTOP}
+    called = lambda code: rules.called(code, laptop)
     num = lambda v, unit="", d=0: "–" if v is None else "%.*f%s" % (d, v, unit)
     figures = [("Usual frame rate", num(s["fps"], " fps")), ("Slowest moments (5% low)", num(s["fps_low"], " fps")),
                ("Card, hottest", num(s["gpu_c"], " °C")), ("Processor, hottest", num(s["cpu_c"], " °C"))]
@@ -290,7 +294,7 @@ def html(s, ss, last=""):
     key += '<span id="ring"><i></i>Biggest drops</span>' if s["dips"] else ""
     key += '<span id="dash"><i></i>Card power limit</span>'
 
-    also_names = lambda d: "; ".join([rules.NAME.get(d["code"], d["code"])] + [rules.NAME.get(c, c) for c in d["also"]]
+    also_names = lambda d: "; ".join([called(d["code"])] + [called(c) for c in d["also"]]
                                      + (["busy app: " + rules.label(d["app"])] if d["app"] else []))
     drops = "".join('<tr data-n="%d"><td>%s<td class="num">%.0f fps<td class="num">%.0f fps<td class="num">%d s<td>%s' % (
         i, clock(round(d["t"] - start)), d["fps"], d["usual"], d["seconds"], esc(also_names(d))) for i, d in enumerate(s["dips"]))
@@ -327,7 +331,7 @@ def html(s, ss, last=""):
                  ("Card load", lambda m: bar_cell(m.get("gpu"), 100, "gpu", num(m.get("gpu"), "%"))),
                  ("Card clock", lambda m: bar_cell(m.get("gpu_mhz"), facts.get("gpu_max_mhz") or max_of("gpu_mhz"), "gpu", num(m.get("gpu_mhz"), " MHz"))),
                  ("Card, hottest", lambda m: bar_cell(m.get("gpu_c_max"), max(87, max_of("gpu_c_max") or 0), "gpu", num(m.get("gpu_c_max"), " °C"))),
-                 ("Most often limited by", lambda m: '<td><span class="mval">%s</span>' % esc(rules.NAME.get(m["code"], m["code"])))]
+                 ("Most often limited by", lambda m: '<td><span class="mval">%s</span>' % esc(called(m["code"])))]
 
         lim_html = ""
         if any(m["limits"] for m in detail):
@@ -405,7 +409,7 @@ def html(s, ss, last=""):
 
     table = "".join("<tr><td>%s%s<td>%s" % (clock(p[0]), "".join(
         '<td class="num">%s' % ("–" if v is None else "%s%s" % (v, u)) for v, u in zip(p[1:9], (" fps", "%", " W", " W", " °C", " °C", " W", "%"))),
-        esc(rules.NAME.get(p[9], p[9]) if p[9] else "–")) for p in points)
+        esc(called(p[9]) if p[9] else "–")) for p in points)
     tabs = [("overview", "Overview"), ("timeline", "Timeline")] + [("modes", "G-Helper modes")] * several + [("before", "Before the game")] * checked + [("data", "Data")]
     chip = rules.chip(facts)
     meta = [date(start), length(s["seconds"]), " and ".join(filter(None, (facts.get("gpu_name"), chip))), "G-Helper in " + used[0]["name"] if len(used) == 1 else ""]
@@ -423,7 +427,7 @@ def html(s, ss, last=""):
         "figures": "".join("<div><span>%s</span><b>%s</b></div>" % (esc(a), esc(b)) for a, b in figures),
         "limits": limits, "last": last, "also": also, "details": session_details(s, facts, used), "key": key, "drops": drops, "modes": modes, "before": before, "table": table,
         "every": "Each row covers %d seconds and shows the lowest frame rate in them." % size if size > 1 else "One row per second.",
-        "blob": json.dumps({"points": points, "names": {c: rules.NAME.get(c, c) for c in codes}, "parts": {c: rules.part(c) for c in codes},
+        "blob": json.dumps({"points": points, "names": {c: called(c) for c in codes}, "parts": {c: rules.part(c) for c in codes},
                             "modes": mode_changes(s, ss), "drops": [[sum(x["t"] < d["low"] for x in ss) // size, round(d["fps"]), d["code"], round(d["t"] - start)] for d in s["dips"]],
                             "every": size,
                             "usual": [None, s["fps"]] + [s["usual"][k] for k in ("gpu", "gpu_w", "gpu_lim", "gpu_c", "cpu_c", "cpu_w", "cpu")]}).replace("<", "\\u003c"),      # nothing in it can end or upset the script

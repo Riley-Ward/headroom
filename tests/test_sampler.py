@@ -313,7 +313,7 @@ class Sampler(unittest.TestCase):
         winapi.Nvidia = Card
         s.settings_at -= 31
         s.read()
-        self.assertEqual((s.nv_luid, s.lost, s.facts()["gpu_max_w"]), (LUID, False, 130.0))
+        self.assertEqual((s.nv_luid, s.lost, s.facts()["gpu_max_w"], s.facts()["gpu_base_w"]), (LUID, False, 130.0, 80.0))
 
     def test_a_card_windows_does_not_list_yet_is_looked_up_again(self):
         s, _, x = self.play(True)
@@ -379,7 +379,7 @@ class Sampler(unittest.TestCase):
         winapi.Nvidia = Off
         s.settings_at -= 31
         self.assertIsNone(self.second_later(s)["gpu"])
-        self.assertEqual((s.nv_luid, s.facts()["gpu_source"], s.facts()["gpu_max_w"]), ((0, 1), "", None))
+        self.assertEqual((s.nv_luid, s.facts()["gpu_source"], s.facts()["gpu_max_w"], s.facts()["gpu_base_w"]), ((0, 1), "", None, None))
 
     def test_an_amd_or_arc_card_that_goes_away_is_off_at_once(self):
         card = {"name": "Radeon RX 7700S", "vendor": 0x1002, "vram": 8 * 2 ** 30, "luid": LUID, "soft": False}
@@ -440,6 +440,8 @@ class Sampler(unittest.TestCase):
         nothing = {"gpu": None, "gpu_c": None, "gpu_w": None, "gpu_mhz": None, "held": {}}
         s, _, _ = self.laptop([self.ARC, card], eco="auto", luid=LUID, integrated=False, reading=dict(nothing, first=True))
         self.assertEqual((s.mute, s._off(), s.facts()["gpu_source"]), (False, False, "igcl"))
+        s.nv.max_w = s.nv.base_w = 120.0                # the one limit that Intel's library tells is the normal one already
+        self.assertEqual((s.facts()["gpu_max_w"], s.facts()["gpu_base_w"]), (120.0, None))
         s.nv.reading = nothing                          # but from then on it is
         self.second_later(s)
         self.assertEqual((s.mute, s._off()), (True, True))

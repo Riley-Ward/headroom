@@ -441,7 +441,7 @@ def summarize(head, ss):
         "play": len(play), "capped": sum(s["code"] == "cap" for s in play) / (len(play) or 1),
         "fps_range": moved(play), "cpu_top": rules.med(play, "cpu_top"),
         "boost": sum(map(bool, boost)) / len(boost) if boost else None,         # for what share of the game it was on
-        "battery": 1 - sum(map(bool, ac)) / len(ac) if ac else None,
+        "battery": 1 - sum(map(bool, ac)) / len(ac) if ac else None, "laptop": rules.is_laptop(ss),
     }
 
 

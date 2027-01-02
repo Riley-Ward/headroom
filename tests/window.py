@@ -422,6 +422,11 @@ def act():
     a.show("now")
     point(a.head, "tab hardware", "<Button-1>")
     expect(a.page == "hardware" and "77%" in say(), "its tab doesn't take new readings")
+    expect("work on more laptops" in say(), "a laptop isn't called one")
+    feed(run(1, 561, game=False, batt=None))
+    a.show("hardware")
+    settle()
+    expect("work on more PCs" in say() and "laptop" not in say().replace("Laptop GPU", ""), "a PC without a battery is called a laptop")
     for n in range(len(ui.PAGES)):                      # by keyboard through all the tabs and back to this one
         a.root.event_generate("<Control-Tab>")
         settle()
