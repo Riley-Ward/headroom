@@ -130,6 +130,13 @@ class X:
                 more += struct.unpack_from("<%dI" % struct.unpack_from("<H", m, 16)[0], m, 32)
         return out
 
+    def beside(self, window, most=256):
+        """The windows of the same process that aren't inside this one. Wine, and so Proton, lets a game draw in such a window if the picture has to be
+        scaled or if the game's own window has others in it, and then copies each frame over."""
+        pid, m = self.pid(window), self.ask(15, 0, struct.pack("<I", self.root))
+        near = struct.unpack_from("<%dI" % min(most, struct.unpack_from("<H", m, 16)[0]), m, 32) if m and pid else ()
+        return [w for top in near if top != window and self.pid(top) == pid for w in self.tree(top)]
+
     def pid(self, window):
         """The process that a window belongs to, by the server's own knowledge, or 0."""
         m = self.ask(self.res, 4, struct.pack("<III", 1, window, 2)) if self.res else None
@@ -218,7 +225,7 @@ def x_server():
 
 class Frames:
     """The window in front, and the frames of the one that is followed. One connection, for one thread."""
-    AGAIN, LOOK = 30, 5                                 # seconds: until a server that didn't answer is tried again; between two looks at who has windows
+    AGAIN, LOOK = 30, 5                                 # seconds: until a server that didn't answer is tried again; between two looks at all windows
     ENOUGH = 10                                         # frames in one second that show that a window's frames really come this way
 
     def __init__(self):
@@ -227,6 +234,7 @@ class Frames:
 
     def _forget(self):
         self.window = None                                          # the one that is followed
+        self.others, self.few, self.sought = [], True, None         # the same program's windows beside it; do hardly any frames come? when those were looked for
         self.kept, self.total, self.sure = {}, 0, False             # window: [the number it's watched by, its frames, those at the last count or None, the last one's time]
         self.at = time.monotonic()                                  # the moment that the last count is about
         self.owners, self.asked = set(), None
@@ -264,10 +272,22 @@ class Frames:
             self.owners = self._with(lambda x: {x.pid(w) for w in x.numbers(x.root, x.atom(b"_NET_CLIENT_LIST"))}, set()) - {0}
         return not self.owners.isdisjoint(pids)
 
+    def _beside(self, x, window, tree):
+        """The windows that the game may draw in although they aren't inside its own. While frames come, nobody has to look for them;
+        if they came and have stopped, that's done every second, since the game may just have made its window anew."""
+        if window != self.window:
+            self.others, self.few, self.sought = [], True, None
+        moved = set(self.kept) - set(tree) - set(self.others)       # they were inside, and may be beside it now
+        now = time.monotonic()
+        if tree and (moved or self.few and (self.sure or self.sought is None or now - self.sought >= self.LOOK)):
+            self.sought, self.others = now, x.beside(window)
+        return [w for w in self.others if w not in tree]
+
     def follow(self, window):
-        """From now on, counts the frames of this window and of those inside it. None: of no window."""
+        """From now on, counts the frames of this window, and of those inside it or beside it. None: of no window."""
         def look(x):
             tree = x.tree(window) if window and x.present else []
+            tree += self._beside(x, window, tree)
             for w in set(self.kept) - set(tree):
                 x.watch(w, self.kept.pop(w)[0])
             if not self.kept:
@@ -293,9 +313,10 @@ class Frames:
             new = max((n for _, n, before, _ in self.kept.values() if before is None), default=0)
             for k in self.kept.values():
                 k[2] = k[1]
+            self.few = (grown or 0) < self.ENOUGH
             if grown is None or new > grown:            # watched for less than the whole time, so there may have been more
                 return None
-            if which not in x.tree(self.window):        # it has closed in between, so these aren't the frames of the whole time either
+            if which not in x.tree(which if which in self.others else self.window):         # it has closed in between, so these aren't the frames of the whole time either
                 return None
             # From frame to frame, a steady 60 stays 60, and isn't 59 or 61. But if no frame has come for longer than usual since the last one, the clock is right
             if grown and 0 <= now - last <= 2 * (last - since) / grown:

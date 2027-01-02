@@ -13,6 +13,7 @@ from app import linux, rules, sampler, screens, session
 from tests.test_linux import CARD, DRM, INSIDE, LEGION, Library, on_linux, stat, steam_game
 
 ROOT, GAME, INNER, OTHER, DESK, TINY = 1, 0x400001, 0x400002, 0x800001, 0xA00001, 0xC00001
+HOLDER, BESIDE = 0x400003, 0x400004                     # where Wine puts the window that a game draws in, if it can't be inside the game's own
 BASE, MASK = 0x600000, 0x1FFFFF
 ATOMS = {b"_NET_ACTIVE_WINDOW": 300, b"_NET_CLIENT_LIST": 301, b"eDP-1": 401, b"HDMI-A-1": 402}
 MAJOR = {b"Present": 150, b"X-Resource": 151, b"RANDR": 140, b"XWAYLAND": 152}
@@ -306,6 +307,57 @@ class Counting(unittest.TestCase):
         self.assertIsNone(self.second((new, 40), window=new))
         b = self.second((new, 60), window=new)
         self.assertEqual(self.second((new, 60), window=new) - b, 60)
+
+    def holder(self, *inside):
+        self.desk.windows[HOLDER] = (ROOT, (0, 0, 1, 1), 9100)
+        for w in inside:
+            self.desk.windows[w] = (HOLDER, (0, 0, 2560, 1600), 9100)
+
+    def test_frames_in_a_window_beside_the_games_own(self):
+        """Wine, and so Proton, does this if the picture has to be scaled, or if the game's window has others in it."""
+        del self.desk.windows[INNER]
+        self.holder(BESIDE)
+        got = [self.second((BESIDE, 60), (OTHER, 500)) for _ in range(5)]
+        self.assertEqual(got[:2], [None, None])
+        self.assertEqual([b - a for a, b in zip(got[2:], got[3:])], [60, 60])
+        self.assertEqual(set(self.desk.watched), {GAME, HOLDER, BESIDE})         # nothing of another program
+        del self.desk.windows[BESIDE], self.desk.watched[BESIDE]
+        self.holder(0x400009)
+        got = [self.second((BESIDE, 20))]                                       # it was made anew, so this second isn't whole
+        got += [self.second((0x400009, 60)) for _ in range(4)]
+        self.assertEqual(got[:2], [None, None])
+        self.assertEqual([b - a for a, b in zip(got[2:], got[3:])], [60, 60])
+        del self.desk.windows[0x400009], self.desk.watched[0x400009]
+        self.second()
+        self.holder(0x400010)                                                   # and if that takes a while, there's no more than a second of 0
+        got = [self.second((0x400010, 60)) for _ in range(6)]
+        self.assertEqual([b - a for a, b in zip(got[2:], got[3:])], [60, 60, 60])
+        self.second(window=None)
+        self.f.foreground()
+        self.assertEqual(self.desk.watched, {})
+
+    def test_frames_that_move_beside_the_window(self):
+        """In the middle of a game, and back again. That must not look like a game that stands still."""
+        got = [self.second((INNER, 60)) for _ in range(8)]
+        self.holder(INNER)
+        got += [self.second((INNER, 60)) for _ in range(8)]
+        self.desk.windows[INNER] = (GAME, (0, 0, 2560, 1600), 9100)
+        got += [self.second((INNER, 60)) for _ in range(8)]
+        steps = [b - a for a, b in zip(got[2:], got[3:]) if a is not None and b is not None]
+        self.assertEqual(set(steps), {60}, got)
+        self.assertLessEqual(got[2:].count(None), 2, got)
+
+    def test_windows_beside_are_only_looked_for_without_frames(self):
+        """With frames, that's once at the start. It asks about every window on the desktop, so a program that never shows any is asked less often."""
+        looks, real = [], screens.X.beside
+        with mock.patch.object(screens.X, "beside", lambda x, w: looks.append(self.clock) or real(x, w)):
+            for _ in range(30):
+                self.second((INNER, 60))
+            self.assertEqual(len(looks), 1, looks)
+            looks.clear()
+            for _ in range(20):
+                self.second(window=OTHER)
+            self.assertIn(len(looks), (4, 5), looks)
 
     def test_another_window(self):
         for _ in range(4):
