@@ -18,7 +18,7 @@ body:
     attributes:
       label: Headroom version
       description: It's in Settings, under About.
-      placeholder: "0.1.4"
+      placeholder: "0.1.5"
     validations:
       required: true
   - type: textarea

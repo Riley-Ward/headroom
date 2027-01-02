@@ -26,9 +26,9 @@ Since Headroom never goes online, it can't tell you about updates by itself, but
 
 ### On Linux
 
-The Linux version is still an early one, so there are [some differences](#what-is-different-on-linux), but it finds the limit in the same way and makes the same kind of report. Its download will come with the next release (0.1.4 only has the one for Windows), so until then you'd have to [run the source](#running-the-source) instead.
+The Linux version is still an early one, so there are [some differences](#what-is-different-on-linux), but it finds the limit in the same way and makes the same kind of report.
 
-Once it's there, download `Headroom-linux-x64.tar.gz` from the [latest release](https://github.com/Riley-Ward/headroom/releases/latest), and then run these two commands in the folder that you downloaded it to:
+Download `Headroom-linux-x64.tar.gz` from the [latest release](https://github.com/Riley-Ward/headroom/releases/latest), and then run these two commands in the folder that you downloaded it to:
 
 ```bash
 tar xf Headroom-linux-x64.tar.gz
@@ -104,11 +104,11 @@ The table is for Windows, since NVIDIA cards are the only ones that Headroom can
 
 ### What is different on Linux
 
-So far, the Linux version has only run next to one real game on one real laptop: Elden Ring on a Lenovo Legion 5, with CachyOS, an Intel processor, and an RTX 5070. Everything else about it has been tested on virtual machines with a stand-in for a game, so treat what it says with a bit more caution than on Windows. These are the differences that I know of:
+So far, the Linux version has only run next to real games on two PCs, both with CachyOS, an Intel processor, and an NVIDIA card: a Lenovo Legion 5 with an RTX 5070 (from the source, next to Elden Ring), and a desktop PC with an RTX 4070 (with the download). Everything else has been tested on virtual machines with a stand-in for a game, so treat what it says with a bit more caution than on Windows. These are the differences that I know of:
 
 - Only games from Steam are found automatically. For any others, such as those from Lutris or Heroic, you have to click **This is my game** on the **Programs** page once.
 - AMD and Intel graphics can't be read yet. Headroom still shows the frame rate and the processor's readings with them, but it often can't tell what the limit is.
-- The frame rate comes from the X server, which counts the frames of the game's own window. Because of this, the game doesn't have to fill the screen, but games that draw on Wayland directly (most don't, including nearly everything that runs through Proton) have no frame rate.
+- The frame rate comes from the X server, which counts the frames of the game's own window. Because of this, the game doesn't have to fill the screen, but games that draw on Wayland directly have no frame rate, so Headroom can't tell a frame cap from a busy processor core with them. Most games don't do that, but some of those made for Linux do, and so do Windows games if Wayland is turned on for Proton (with `PROTON_ENABLE_WAYLAND=1`). If a Windows game from Steam shows no frame rate, put `PROTON_ENABLE_WAYLAND=0 %command%` into its launch options (or change the 1 to 0 if the setting is already there) and start the game again. This can turn HDR off in that game, though.
 - The processor's temperature is from its own sensor, so it's more exact than on Windows. Its power usage usually isn't shown, as Linux normally only lets administrators see it.
 - `--check` and `--watch` don't work yet, and Headroom can't see settings that were made with programs like G-Helper.
 - It hasn't been tried in the Steam Deck's gaming mode.

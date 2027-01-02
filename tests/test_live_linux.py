@@ -277,6 +277,13 @@ depth, new = geometry[1], iter(range(x.base + 1, x.base + 1000)).__next__
 w, pictures = new(), [new() for _ in range(3)]
 x.tell(1, depth, struct.pack("<IIhhHHHHII", w, x.root, 0, 0, 800, 600, 0, 1, 0, 0))
 x.tell(8, 0, struct.pack("<I", w))
+draw = w
+if "beside" in sys.argv[3:]:                            # as Wine does it sometimes: drawn in a window that is inside a tiny one of its own
+    holder, draw = new(), new()
+    x.tell(1, depth, struct.pack("<IIhhHHHHIII", holder, x.root, 0, 0, 1, 1, 0, 1, 0, 1 << 9, 1))
+    x.tell(1, depth, struct.pack("<IIhhHHHHII", draw, holder, 0, 0, 800, 600, 0, 1, 0, 0))
+    for h in (holder, draw):
+        x.tell(8, 0, struct.pack("<I", h))
 for p in pictures:
     x.tell(53, depth, struct.pack("<IIHH", p, w, 800, 600))
 if alone:                                               # without a desktop, nobody else says which window is in front
@@ -288,7 +295,7 @@ print("ready", flush=True)
 start, n = time.monotonic(), 0
 while time.monotonic() - start < seconds:
     n += 1
-    x.tell(present, 1, struct.pack("<IIIIIhhIIIIIQQQ", w, pictures[n %% 3], n, 0, 0, 0, 0, 0, 0, 0, 1 if late else 0, 0, 0, 0, 0))
+    x.tell(present, 1, struct.pack("<IIIIIhhIIIIIQQQ", draw, pictures[n %% 3], n, 0, 0, 0, 0, 0, 0, 0, 1 if late else 0, 0, 0, 0, 0))
     time.sleep(max(0, start + n / fps - time.monotonic()))
 x.ask(43, 0)
 print(n / (time.monotonic() - start), flush=True)
@@ -462,6 +469,12 @@ class Playing(unittest.TestCase):
         self.rate(ss[-15:], 40, 2)
         self.assertEqual(ss[-1]["about"], "X.Org, tells of frames")
         self.assertEqual((ss[-1]["fg"], ss[-1]["code"], ss[-1]["refresh"]), (True, "cap", None), ss[-1])
+
+    @unittest.skipUnless(LINUX and shutil.which("Xvfb"), "needs an X server without a screen")
+    def test_drawn_beside_its_window(self):
+        ss = self.watch(lambda d, *command, **env: Window().hidden(*command, **env)[1], 40, "alone", "beside", seconds=24)
+        self.rate(ss[-15:], 40, 2)
+        self.assertEqual((ss[-1]["fg"], ss[-1]["code"]), (True, "cap"), ss[-1])
 
 
 # Headroom as its user starts it, only that a short game is worth a report: started beside a running game, and ended by a signal

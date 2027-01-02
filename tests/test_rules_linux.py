@@ -181,6 +181,25 @@ class Wording(unittest.TestCase):
         self.assertRegex(says("Low power"), "^A power-saving mode can switch boost off, so first choose Performance")
         self.assertIn("TuneD", says("Performance"))
 
+    def test_a_game_that_proton_draws_on_wayland(self):
+        """Its frames can't be counted, and nobody would guess which setting that comes from."""
+        def advice(fps=None, unseen=True, steam="1245620"):
+            x = rules.explain("cpu_thread", played(gpu=43, g={"thread": .97, "fps": fps, "unseen": unseen, "steam": steam}), on())
+            self.sound(x, fps, unseen, steam)
+            return x["advice"]
+        self.assertIn("in Steam and put PROTON_ENABLE_WAYLAND=0 %command% into the launch options", advice())
+        self.assertIn("HDR", advice())
+        self.assertTrue(advice().startswith("First see if a frame cap is on"))
+        self.assertIn("set the environment variable PROTON_ENABLE_WAYLAND to 0", advice(steam=None))
+        self.assertNotIn("Steam", advice(steam=None))
+        for other in (advice(unseen=False), advice(unseen=None), advice(fps=97)):              # made for Linux, or its frames do come
+            self.assertNotIn("PROTON", other)
+        with_it = lambda **g: [dict(s, code=code) for s in played(g=dict({"fps": None, "unseen": True}, **g)) for code in ("cpu_thread",)]
+        self.assertIn("PROTON_ENABLE_WAYLAND=1", rules_linux.no_rate(with_it()))
+        loading = [dict(s, code="reading") for s in with_it()]
+        for ss in (with_it(unseen=False), loading, loading + with_it()[:5], [], [{"game": None, "code": "none"}]):     # a game that starts has no window yet either
+            self.assertEqual(rules_linux.no_rate(ss), "It can be only while the game draws through the X server, as most do.")
+
     def test_a_game_from_elsewhere(self):
         """It has no launch options in Steam."""
         facts, seen = on(), 0

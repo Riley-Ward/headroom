@@ -1,6 +1,7 @@
 """Follows the PC from "no game" to "playing" and back, and keeps each game's record."""
 import contextlib
 import gzip
+import itertools
 import json
 import os
 import re
@@ -108,7 +109,7 @@ class Tracker:
         w = seen = rules.latest(ss)
         if code == "cap":
             seen = ss[-rules.REST:] if rules.resting(ss[-rules.REST:], facts) else \
-                ss[-rules.CAP_WINDOW if rules.find_cap(ss, facts) else -rules.EDGE_WINDOW:]
+                ss[-rules.CAP_WINDOW if rules.find_cap(ss, facts) or rules.hitched_cap(ss, facts) else -rules.EDGE_WINDOW:]
             seen = rules.in_front(seen, len(seen))      # a cap can show soon after the game came back, and not as it was before
         main = rules.explain(code, seen, facts, self.base, w)
         also_ex = [rules.explain(c, w, facts, self.base) for c in also]
@@ -501,13 +502,15 @@ def dips(ss, judge, calm):
     """
     near, step = 300, 10                                # five minutes each way, or a long drop becomes the usual
     rest = {id(s) for i in range(0, len(ss), 5) if calm(ss[i:i + 5]) for s in ss[i:i + 5]}
+    others = (list(part) for still, part in itertools.groupby(ss, lambda s: id(s) in rest) if not still)
+    lasting = {id(s) for part in others if len(part) >= 30 for s in part}       # a loading screen without a cap is over sooner
     out, run, menus, gap = [], [], set(), False
     level = []
     for i in range(0, len(ss), step):
         part = ss[max(0, i - near):i + near]
-        around, busy = rules.vals(part, "fps", True), rules.vals([s for s in part if id(s) not in rest], "fps", True)
+        around, busy = rules.vals(part, "fps", True), rules.vals([s for s in part if id(s) in lasting], "fps", True)
         usual = rules.median(around) if len(around) >= 20 else None
-        if usual and len(busy) >= len(around) / 4:          # else the calm part is the game itself, and the rest only loading screens
+        if usual and len(busy) >= len(around) / 4:          # else the calm part is the game itself
             usual = max(usual, rules.median(busy))              # long menus would hide the drops. A calm game's busy scenes don't lower it
         level.append(usual)
 

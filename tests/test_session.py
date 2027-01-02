@@ -44,6 +44,16 @@ class Records(unittest.TestCase):
         self.assertNotIn("http://", page.replace("http://www.w3.org/2000/svg", ""))
         self.assertNotIn("https://", page)
 
+    def test_a_game_without_a_frame_rate(self):
+        """A frame cap can't be told from a full core then, and the report says so at the top."""
+        self.feed(run(120, 0, gpu=67, g={"thread": 0.92, "fps": None}))
+        self.feed(run(4, 120, game=False))
+        s, = session.sessions(self.dir)
+        self.assertEqual([x["code"] for x in s["limits"]], ["cpu_thread"])
+        page = read(s["report"])
+        self.assertIn("One processor core or a frame cap held the game back", page)
+        self.assertNotIn("One processor core held the game back", page)
+
     def test_short_play_leaves_nothing(self):
         self.feed(run(40, 0))
         self.feed(run(4, 40, game=False))
@@ -268,6 +278,28 @@ class Records(unittest.TestCase):
         self.feed(self.turns((500, *calm), (500, *self.PLAY), rounds=1))        # its cap was taken off halfway
         self.assertEqual(self.only_report()["dips"], [])
         self.t.close()
+
+    def test_the_cap_is_named_from_its_own_seconds(self):
+        """After a slower part, a cap with hitches was named from half a minute, and the middle of both was a cap that never was."""
+        ss = run(70, 0, gpu=40, g=lambda i: {"fps": 120.0 + i % 5 * 4, "thread": 0.9})
+        ss += run(30, 70, gpu=14, g=lambda i: {"fps": 180.0 if i % 3 == 2 else 240 + random.uniform(-.3, .3), "thread": 0.96})
+        said = [v["main"]["detail"] for v in (self.t.add(s, FACTS) for s in ss) if v["code"] == "cap"]
+        self.t.close()
+        self.assertGreater(len(said), 10)
+        self.assertEqual([x for x in said if "sits at 240 fps (a 240 fps cap)" not in x], [])
+
+    def test_loading_screens_are_not_taken_for_the_game(self):
+        """Without a cap they run much faster than a calm game, but never for long. They used to count as the game from a quarter of the time on."""
+        load, menu = (200, 97, .9), (60, 60, .5)
+        for name, usual, *parts in (("15 s", 60, (45, 60, 35, .4), (15, *load)), ("25 s", 60, (35, 60, 35, .4), (25, *load)),
+                                    ("a game at 30 with menus at 60", 30, (45, 30, 40, .4), (15, *menu))):
+            with self.subTest(name):
+                self.feed(self.slow_at(self.turns(*parts), 430, slow=(usual / 3, 30, 1.0)))
+                s = self.only_report()
+                self.assertAlmostEqual(s["fps"], usual, delta=1)
+                self.assertEqual([(d["seconds"], d["code"]) for d in s["dips"]], [(10, "cpu_thread")])
+                self.assertAlmostEqual(s["dips"][0]["usual"], usual, delta=1)
+                self.assertGreater(s["play"], 550)                              # and the game isn't counted as a menu
 
     def test_settings_that_come_back_count_together(self):
         for i, x in enumerate(run(400, 0)):

@@ -413,11 +413,12 @@ def limiter(ss, facts, base=None, soon=False):
     if resting(w[-REST:], facts):
         return "cap", "high"
     cap = find_cap(cont, facts)
-    if not cap or not cap[2]:
+    slowed = cpu >= 88 or cpu_slowed(w) or bool(cpu_at_limit(w))        # that causes hitches by itself, and is worth more than a likely cap
+    if (not cap or not cap[2]) and not slowed:
         cap = hitched_cap(cont, facts) or cap
     if gpu < GPU_FULL and not (gpu >= 85 and at_limit):
         # a limiter may spin, but a processor that is full or held back can be flat too
-        full = cpu >= 88 or thread >= 0.9 or cpu_slowed(w) or bool(cpu_at_limit(w))
+        full = slowed or thread >= 0.9
         if cap and (cap[2] or not full):
             return "cap", "high" if cap[1] and not full else "medium"
         # Each look at another window starts the seconds in front anew. Until there are enough, the processor would get the blame
@@ -426,7 +427,7 @@ def limiter(ss, facts, base=None, soon=False):
             early = find_cap(cont, facts, 4)
             if early and early[1] and (early[2] or not full):           # with more seconds, it would be a cap
                 return ("cap", "medium") if early[2] and not full else ("reading", "low")
-            if hitched_cap(cont, facts, 7):
+            if not slowed and hitched_cap(cont, facts, 7):
                 return "reading", "low"
             if rates < 5:                               # the frame rate has only just come, and one hitch says nothing
                 return "reading", "low"
@@ -466,7 +467,8 @@ def limiter(ss, facts, base=None, soon=False):
     if thread >= 0.75:
         return "cpu_thread", "medium"
     # Very short frames leave gaps between them, so the card doesn't look full, but its watts tell
-    return ("gpu_power", "medium") if at_limit and gpu >= 50 else ("waiting", "low")
+    # (unless its limit was lowered because of heat, or another program uses it: more power is no answer to those)
+    return ("gpu_power", "medium") if at_limit and gpu >= 50 and not cooled and bg_gpu < 20 else ("waiting", "low")
 
 
 def detour(ss):
@@ -578,12 +580,13 @@ SAY = {"gpu_off": ("The graphics card is switched off", "The graphics card was s
        "cpu_thread": ("One processor core holds the game back", "One processor core held the game back"),
        "waiting": ("No clear limit right now", "No clear limit"),
        "unread": ("The graphics card can't be read", "The graphics card couldn't be read")}
+BLIND = "One processor core or a frame cap holds the game back", "One processor core or a frame cap held the game back"       # without a frame rate
 ABOVE = "The game runs faster than your screen can show", "The game ran faster than your screen can show"
 
 
 def say(x, after=False):
     """The sentence for a finding of `explain`."""
-    return (ABOVE if x.get("plenty") else SAY.get(x["code"], (x["title"],) * 2))[after]
+    return (ABOVE if x.get("plenty") else BLIND if x.get("blind") else SAY.get(x["code"], (x["title"],) * 2))[after]
 
 
 def part(code):
@@ -640,7 +643,7 @@ def explain(code, ss, facts, base=None, now=None):
     watts, lim, top = n("gpu_w"), n("gpu_lim"), facts.get("gpu_max_w") or 0
     hz = (facts.get("refresh") or (0, 0, 0, 0))
     level, title, detail, advice = LEVEL.get(code, "info"), NAME.get(code, code), "", ""
-    mode = mode_now(ss, facts)
+    mode, blind = mode_now(ss, facts), False
     if code == "gpu_off":
         detail = "In G-Helper, GPU Mode is set to Eco, so the graphics card is off and games run on the processor's built-in graphics."
         advice = "In G-Helper, choose Standard under GPU Mode, then start the game again."
@@ -775,7 +778,10 @@ def explain(code, ss, facts, base=None, now=None):
         detail = "The game relies mostly on one processor core (%.0f%%), so other cores can sit idle while the graphics card waits (%.0f%% busy). More cores would not help." % (100 * n("thread", True), n("gpu"))
         advice = "Lower view distance, crowds, shadows, or physics. Lower resolution or texture quality won't help here. In-game %s can, but adds a little input delay." % _more_frames(facts) + _faster_mode(ss, mode, facts) + _second_stick(facts)
         if not vals(ss, "fps", True):
+            blind = True
             detail += " The frame rate can't be read here, and a frame cap can look the same."
+            advice = ("First see if a frame cap is on, such as V-Sync or a limit in the game's settings (some games also have a fixed one), "
+                      "since nothing is wrong then. If there is none, " + advice[0].lower() + advice[1:])
         if boost_off(ss):
             level = "warn"
             detail += " Processor boost is off, which makes that core slower than it could be."
@@ -848,7 +854,7 @@ def explain(code, ss, facts, base=None, now=None):
         level, enough = "ok", "At %.0f fps, the game draws far more frames than your screen can show (%d Hz). " % (n("fps", True), fastest(facts))
         detail = enough + detail
         advice = "Nothing needs changing. More frames would only shorten the input delay a little, while a frame cap would save power and heat."
-    return {"code": code, "level": level, "title": title, "detail": detail.strip(), "advice": advice.strip(), **({"plenty": enough} if enough else {})}
+    return {"code": code, "level": level, "title": title, "detail": detail.strip(), "advice": advice.strip(), **({"plenty": enough} if enough else {}), **({"blind": True} if blind else {})}
 
 
 def _faster_mode(ss, mode, facts):
@@ -972,9 +978,11 @@ def precheck(ss, facts):
     off = w[-1].get("eco") and not vals(w[-5:], "gpu")  # what was read before it was switched off says nothing now
     gpu = [] if off else vals(w, "gpu")
     if gpu:
-        g, draws = mean(gpu), med(w, "gpu_w")
+        g, draws, lim = mean(gpu), med(w, "gpu_w"), med(w, "gpu_lim")
+        # A card at rest runs so slowly that a large desktop alone looks like a lot. At a game's speed, that's hardly anything
+        rests = bool(draws) and bool(lim) and draws < min(40, 0.25 * lim) and g < 50       # large cards rest at hardly more watts than small ones
         apps = listing(top_apps(w, "gpu", 1), lambda v: "%.0f%%" % v)
-        if g >= 10:
+        if g >= 10 and not rests:
             linux = facts.get("linux")                  # nobody tells there which program it is
             add("bad" if g >= 30 else "warn", "Graphics card already %.0f%% busy" % g,
                 ("Used by: %s." % apps if apps else "Which program it is can't be read on Linux yet." if linux else "No single app stands out.") +
@@ -982,7 +990,8 @@ def precheck(ss, facts):
                 "If your game is already running, choose it under Programs. Else close programs that draw a lot, or pause video and animated wallpapers." if linux else
                 "Close these, or pause video and animated wallpapers.")
         else:
-            add("ok", "Graphics card is free", "%.0f%% busy%s." % (g, ", %.0f W" % draws if draws is not None else ""))
+            add("ok", "Graphics card is free", "%.0f%% busy, but it only draws %.0f of %.0f W." % (g, draws, lim) if g >= 10 else
+                "%.0f%% busy%s." % (g, ", %.0f W" % draws if draws is not None else ""))
         used, total = med(w, "vram", 0), med(w, "vram_total", 0)
         if total:
             if used >= 0.25 * total or used >= 4e9:

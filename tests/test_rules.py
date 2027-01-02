@@ -160,6 +160,13 @@ class Limiter(unittest.TestCase):
         free = [[random.gauss(240, by) for _ in range(20)] for by in (3.5, 5, 9) for _ in range(100)]
         self.assertLess(sum(says(v)[0] == "cap" for v in free), 15)
 
+    def test_hitches_near_a_cap_do_not_hide_their_cause(self):
+        """Heat, the processor's power limit and full cores cause hitches by themselves. A frame rate that is only mostly at a cap said that nothing is wrong."""
+        says = lambda soon=False, n=25, **kw: rules.limiter(run(n, gpu=60, g=lambda i: {"fps": 180.0 if i % 3 == 2 else 240 + random.uniform(-.5, .5), "thread": 0.7}, **kw), FACTS, soon=soon)[0]
+        self.assertEqual(says(), "cap")
+        for kw, code in ((dict(zone_reason=1, zone_passive=85, cpu_c=95.0), "cpu_heat"), (dict(cpu_w=45.0, cpu_lim=45.0, mode="Balanced"), "cpu_power"), (dict(cpu=92.0), "cpu_full")):
+            self.assertEqual((says(**kw), says(True, 10, **kw)), (code, code))
+
     def test_the_power_limit_of_a_card_that_does_not_look_full(self):
         """In a real game at 1,000 fps, the card was at its power limit for a minute, but never more than 81% busy."""
         light = dict(gpu=lambda i: 75 + random.randint(-6, 6), gpu_w=127.1)
@@ -170,6 +177,9 @@ class Limiter(unittest.TestCase):
         self.assertEqual(code(at(gpu_w=None)), "waiting")
         self.assertEqual(code(at(thread=0.97)), "cpu_thread")
         self.assertEqual(code(run(**light, g={"fps": 360, "thread": 0.5})), "cap")
+        # more power is no answer if the limit was lowered because of heat, or if another program uses it
+        self.assertEqual(rules.limiter(at(fps=310, gpu_c=87, gpu_w=88.0, gpu_lim=90.0, held={"swtherm": 0.5}), FACTS, {"gpu_lim": 130.0})[0], "waiting")
+        self.assertEqual(code(at(fps=310, apps=[app("obs64", gpu=30)])), "waiting")
         x = rules.explain("gpu_power", at(fps=300), FACTS)
         self.assertIn("uses 127 W of the 130 W", x["detail"])
         self.assertIn("only 7", x["detail"])                                                # 75% busy, more or less
@@ -420,10 +430,20 @@ class Precheck(unittest.TestCase):
         x = self.find("Processor already", cpu=31.0, apps=[app("HandBrake", cpu=4.2)])
         self.assertEqual(x["level"], "bad")
         self.assertIn("HandBrake 26%", x["detail"])
-        self.find("Graphics card already", gpu=35, apps=[app("wallpaper64", gpu=33)])
+        self.find("Graphics card already", gpu=35, gpu_w=45.0, apps=[app("wallpaper64", gpu=33)])
         self.find("video memory already", vram=6e9, apps=[app("brave", vram=2e9)])
         self.find("of memory free", ram_free=3e9, apps=[app("chrome", ram=9e9)])
         self.find("Drive", disk=70.0, disk_bps=1e8, apps=[app("steam", io=9e7)])
+
+    def test_a_card_at_rest_is_free(self):
+        """It runs so slowly that drawing the desktop alone took 37% of a real card, at 23 of 200 W. Both real PCs were told to fix that."""
+        says = lambda **kw: [(x["level"], x["title"], x["detail"]) for x in rules.precheck(run(30, game=False, **kw), FACTS)["items"] if x["title"].startswith("Graphics card")]
+        for load, watts, limit in ((37, 23.0, 200.0), (35, 29.0, 130.0)):
+            self.assertEqual(says(gpu=load, gpu_w=watts, gpu_lim=limit), [("ok", "Graphics card is free", "%d%% busy, but it only draws %.0f of %.0f W." % (load, watts, limit))])
+        self.assertEqual(says(gpu=3, gpu_w=24.0), [("ok", "Graphics card is free", "3% busy, 24 W.")])
+        # a program at work, also on a card that may use far more, or the watts can't tell
+        for load, watts, limit in ((35, 62.0, 200.0), (60, 95.0, 450.0), (35, 45.0, 450.0), (80, 48.0, 200.0), (85, 30.0, 130.0), (50, 0.0, 130.0), (35, None, 130.0), (35, 23.0, None)):
+            self.assertEqual([x[:2] for x in says(gpu=load, gpu_w=watts, gpu_lim=limit)], [("bad", "Graphics card already %d%% busy" % load)], (load, watts, limit))
 
     def test_the_watts_show_the_limit_when_the_counter_does_not(self):
         ss = run(gpu=99, gpu_w=lambda i: 118 + i % 5, gpu_lim=124.5, gpu_mhz=1900, reasons=4)     # seconds of real play
@@ -438,7 +458,16 @@ class Precheck(unittest.TestCase):
     def test_without_a_frame_rate_a_cap_is_possible(self):
         ss = run(gpu=40, g={"fps": None, "thread": 0.95})
         self.assertEqual(rules.limiter(ss, FACTS), ("cpu_thread", "medium"))
-        self.assertIn("frame cap can look the same", rules.explain("cpu_thread", ss, FACTS)["detail"])
+        for facts in (FACTS, dict(FACTS, linux="CachyOS", desktop="KDE")):
+            x = rules.explain("cpu_thread", ss, facts)
+            self.assertIn("frame cap can look the same", x["detail"])
+            self.assertEqual([rules.say(x), rules.say(x, True)], ["One processor core or a frame cap holds the game back", "One processor core or a frame cap held the game back"])
+            self.assertTrue(x["advice"].startswith("First see if a frame cap is on, such as V-Sync"), x["advice"])
+            self.assertIn("If there is none, lower view distance", x["advice"])
+        # with a frame rate, a cap would have shown
+        x = rules.explain("cpu_thread", run(gpu=40, g=lambda i: {"fps": 88 + i * 7 % 23, "thread": 0.95}), FACTS)
+        self.assertEqual(rules.say(x, True), "One processor core held the game back")
+        self.assertTrue(x["advice"].startswith("Lower view distance"), x["advice"])
 
     def test_data_that_never_touched_the_drive_names_nobody(self):
         # reading files kept in memory and talking to other programs counts as reading and writing too
