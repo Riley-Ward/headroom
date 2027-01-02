@@ -1,10 +1,11 @@
 """What this PC has and what can be read from it: the hardware report, which people can share.
 No usernames, paths, programs or games: whatever is added here is shown to the user and may end up on a public page."""
+import re
 import sys
 import time
 from collections import Counter
 
-from . import __version__, sampler, vendors
+from . import __version__, rules, sampler, vendors
 from .pc import winapi
 
 
@@ -15,6 +16,9 @@ READINGS = ("ac", "gpu", "gpu_w", "gpu_lim", "gpu_c", "gpu_target", "gpu_mhz", "
 ON_LINUX = {"Unavailable (no Energy Meter)": "Unavailable (no power meter that is open to users)", "Motherboard zone only": "The processor's own sensor",
             "Display counter (full screen only)": "The X server (the window in front)", "None (Windows power mode)": "None (the laptop's power mode)",
             "Resting on battery; read once a program uses the card": "Asleep; read once a program uses the card"}
+
+# what the firmware says if nobody gave this PC a name, as on many that were put together from parts
+NAMELESS = re.compile(r"\b(default string|to be filled by o\.?e\.?m\.?|system (product name|manufacturer|version)|not (applicable|available|specified))(?!\w)", re.I)
 
 
 def capabilities(facts, sample):
@@ -60,6 +64,8 @@ def capabilities(facts, sample):
         if sample.get("gpu") is None and facts.get("gpu_vendor") in (0x1002, 0x8086):
             out[0] = "GPU load", "Not on Linux yet (only NVIDIA)"
         out = [(k, ON_LINUX.get(v, v)) for k, v in out if (k, bool(sample.get("asleep"))) != ("GPU load", True)]
+        if not rules.is_laptop([sample] if sample else []):
+            out = [(k, v.replace("the laptop's power mode", "the PC's power mode")) for k, v in out]
     return out
 
 
@@ -149,7 +155,7 @@ def details(s):
     asked = nv and nv.ok and not s._off()
     return {
         **({"linux": {**winapi.details(), "X server": s.frames.about()}} if winapi.LINUX else {}),
-        "model": winapi.model(),
+        "model": " ".join(NAMELESS.sub("", winapi.model()).split()),
         "memory_sticks": _sticks(*s.sticks),
         "gpu_library": {
             "in_use": (getattr(nv, "source", "nvml") if asked else ""),

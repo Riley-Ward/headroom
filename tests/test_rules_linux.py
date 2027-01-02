@@ -150,7 +150,7 @@ class Wording(unittest.TestCase):
             for code in ("gpu_power", "low_budget", "boost_off", "cpu_capped", "power_mode", "cpu_thread"):
                 x = rules.explain(code, ss, on(desktop=desktop, power_mode=mode, dynamic_boost=False), {"gpu_lim": 130})
                 self.sound(x, code, desktop, mode, lim)
-                self.assertNotRegex(x["advice"], r"battery|charger|[Ll]aptop (is|itself)", (code, desktop, mode))
+                self.assertNotRegex(x["advice"], r"battery|charger|[Ll]aptop|Fn\+Q", (code, desktop, mode))       # the key is one of a laptop's
                 if code == "power_mode":
                     self.assertTrue(x["detail"].startswith("This PC is set to save power"), x["detail"])
         self.assertIn("so first choose Performance under the battery icon in the system tray, or press Fn+Q until it's on.",

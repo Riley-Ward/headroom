@@ -140,6 +140,23 @@ class Probe(unittest.TestCase):
             with mock.patch.object(probe.winapi, "reg", side_effect=said):
                 self.assertEqual(probe.winapi.model(), want)
 
+    def test_a_pc_that_nobody_gave_a_name(self):
+        """Firmware is full of texts that were never filled in, mostly on PCs that were put together from parts."""
+        running = mock.Mock(raw={}, prev=None, nv=None, pdh=mock.Mock(c={}), sticks=([], None), _off=lambda: False)
+        for said, want in (("ASUS System Product Name System Version To be filled by O.E.M.", "ASUS"), ("Micro-Star International Co., Ltd. MS-7E07 1.0 Default string", "Micro-Star International Co., Ltd. MS-7E07 1.0"),
+                           ("System manufacturer System Product Name", ""), ("To Be Filled By O.E.M.", ""), ("Default string", ""), ("Gigabyte Technology Co., Ltd. B760M DS3H -CF Default string", "Gigabyte Technology Co., Ltd. B760M DS3H -CF"),
+                           ("LENOVO 83F5 Legion 5 16IRX9", "LENOVO 83F5 Legion 5 16IRX9"), ("System76 Oryx Pro oryp11", "System76 Oryx Pro oryp11"), ("", "")):
+            with mock.patch.object(probe.winapi, "model", lambda: said):
+                d = probe.report({}, {}, running)
+            self.assertEqual(d["model"], want)
+            self.assertEqual("  Model: " in probe.text(probe.lines(d)), bool(want))
+
+    def test_the_power_mode_of_a_desktop_pc(self):
+        reader = lambda facts=FACTS, **kw: dict(probe.capabilities(facts, sample(0, **kw)))["Mode reader"]
+        linux = dict(FACTS, linux="CachyOS, kernel 7")
+        self.assertEqual((reader(linux), reader(linux, batt=None)), ("None (the laptop's power mode)", "None (the PC's power mode)"))
+        self.assertEqual((reader(), reader(batt=None)), ("None (Windows power mode)",) * 2)
+
     def test_the_forms_are_where_the_links_lead(self):
         folder = os.path.join(HERE, ".github", "ISSUE_TEMPLATE")
         self.assertTrue(os.path.exists(os.path.join(folder, "hardware.yml")))

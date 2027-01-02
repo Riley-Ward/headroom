@@ -123,6 +123,9 @@ class Sampler(unittest.TestCase):
             def forget(self, device=None):
                 pass
 
+            def source(_, device):
+                return self.wired
+
             def card(_, device):
                 return self.wired
 
@@ -262,6 +265,7 @@ class Sampler(unittest.TestCase):
         other = (0, 5)
         chip, count = [LUID], {LUID: 100, other: 900}
         s.frames.count, s.frames.card = lambda device: count[chip[0]], lambda device: chip[0]
+        s.frames.source = s.frames.card
         fps = lambda: self.second_later(s)["game"]["fps"]
         fps()
         self.assertEqual(fps(), 0)                      # a frozen picture on the same chip
@@ -274,6 +278,26 @@ class Sampler(unittest.TestCase):
         self.assertIsNone(fps())
         count[LUID] += 120
         self.assertAlmostEqual(fps(), 120, delta=1)
+
+    def test_the_count_of_another_output_is_no_frame_rate(self):
+        """Windows can give a screen another output of the same chip. That second showed some 45,000 fps, and the chart was flat next to it."""
+        f = winapi.FrameCounter()
+        s, _, _ = self.play(True)
+        output, count = [0], {0: 100, 1: 45000}
+        s.frames.count, s.frames.source = lambda device: count[output[0]], lambda device: (*LUID, output[0])
+        def fps():
+            count[output[0]] += 120
+            return self.second_later(s)["game"]["fps"]
+        fps()
+        self.assertAlmostEqual(fps(), 120, delta=1)
+        output[0] = 1
+        self.assertIsNone(fps())
+        self.assertAlmostEqual(fps(), 120, delta=1)     # only that one second is lost
+        f.where["S"] = (5, 0, 0)
+        card, source = f.card("S"), f.source("S")
+        f.where["S"] = (5, 0, 1)
+        self.assertEqual(f.card("S"), card)
+        self.assertNotEqual(f.source("S"), source)
 
     def test_very_high_frame_rates(self):
         """A light game without a cap passed 2,000 fps, and all seconds above that were thrown away."""
@@ -313,7 +337,7 @@ class Sampler(unittest.TestCase):
         winapi.Nvidia = Card
         s.settings_at -= 31
         s.read()
-        self.assertEqual((s.nv_luid, s.lost, s.facts()["gpu_max_w"]), (LUID, False, 130.0))
+        self.assertEqual((s.nv_luid, s.lost, s.facts()["gpu_max_w"], s.facts()["gpu_base_w"]), (LUID, False, 130.0, 80.0))
 
     def test_a_card_windows_does_not_list_yet_is_looked_up_again(self):
         s, _, x = self.play(True)
@@ -379,7 +403,7 @@ class Sampler(unittest.TestCase):
         winapi.Nvidia = Off
         s.settings_at -= 31
         self.assertIsNone(self.second_later(s)["gpu"])
-        self.assertEqual((s.nv_luid, s.facts()["gpu_source"], s.facts()["gpu_max_w"]), ((0, 1), "", None))
+        self.assertEqual((s.nv_luid, s.facts()["gpu_source"], s.facts()["gpu_max_w"], s.facts()["gpu_base_w"]), ((0, 1), "", None, None))
 
     def test_an_amd_or_arc_card_that_goes_away_is_off_at_once(self):
         card = {"name": "Radeon RX 7700S", "vendor": 0x1002, "vram": 8 * 2 ** 30, "luid": LUID, "soft": False}
@@ -440,6 +464,8 @@ class Sampler(unittest.TestCase):
         nothing = {"gpu": None, "gpu_c": None, "gpu_w": None, "gpu_mhz": None, "held": {}}
         s, _, _ = self.laptop([self.ARC, card], eco="auto", luid=LUID, integrated=False, reading=dict(nothing, first=True))
         self.assertEqual((s.mute, s._off(), s.facts()["gpu_source"]), (False, False, "igcl"))
+        s.nv.max_w = s.nv.base_w = 120.0                # the one limit that Intel's library tells is the normal one already
+        self.assertEqual((s.facts()["gpu_max_w"], s.facts()["gpu_base_w"]), (120.0, None))
         s.nv.reading = nothing                          # but from then on it is
         self.second_later(s)
         self.assertEqual((s.mute, s._off()), (True, True))
@@ -580,6 +606,9 @@ class AmdLaptops(unittest.TestCase):
         class Frames:
             def forget(self, device=None):
                 pass
+
+            def source(self, device):
+                return self.card(device)
 
             def card(self, device):
                 return wired

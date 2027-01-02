@@ -1208,7 +1208,7 @@ class App:
         if at:
             code = at.get("code")
             c.text(left, y + high + 8, "%s ago%s" % (report.clock(end - at["t"]), "" if code in session.QUIET or not code else
-                                                     " · limited by: " + rules.NAME.get(code, code).lower()), sm, "soft")
+                                                     " · limited by: " + rules.called(code, rules.is_laptop([at]), not get(at, "fps", True)).lower()), sm, "soft")
 
         every = [v for s in ss for v in [get(s, k, o) for _, _, k, o in lines] + ([s.get(limit)] if limit else []) if v is not None]
         most = max(every + [4])
@@ -1517,7 +1517,7 @@ class App:
             return c.text(edge, y, "No reports yet. After you close a game, its report appears here.", fs, "soft", width=w)
         right = edge + w
         total_n = len(self.rows)
-        if self.fresh and not self.compare_mode:
+        if self.fresh:
             fresh_row = next((s for s in self.rows if os.path.splitext(s["report"])[0] == os.path.splitext(self.fresh)[0]), None)
             if fresh_row:
                 said, go = "Your %s report is ready." % fresh_row["game"], "Open it in your browser"
@@ -1804,8 +1804,9 @@ class App:
             self.shared = probe.lines(probe.report(self.tracker.view.get("facts"), s, self.loop and self.loop.sampler))
             self.shared_at = 0.0                        # this one hasn't been copied yet
         y = c.text(edge, y, "Share your hardware info", fs, bold=True) + 8
-        y = c.text(edge, y, "This helps Headroom work on more laptops, most of all ones with AMD or Intel Arc graphics. Everything in the report is "
-                   "on this page. It leaves out your name, your files, and your programs and games.", fs, "soft", width=min(720, w)) + 8
+        y = c.text(edge, y, "This helps Headroom work on more %s, most of all ones with AMD or Intel Arc graphics. Everything in the report is "
+                   "on this page. It leaves out your name, your files, and your programs and games." % (
+                       "laptops" if rules.is_laptop([s] if s else []) else "PCs"), fs, "soft", width=min(720, w)) + 8
         y = c.text(edge, y, "Nothing has been sent, and Headroom won't send it. If you want to share it, copy it and paste it into the form. "
                    "The form is on GitHub: it needs a free account, and anyone can read what you post.", fs, "soft", width=min(720, w)) + 8
         if s and not s.get("game"):

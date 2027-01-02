@@ -392,7 +392,7 @@ def has_window(pids, main=None):
 
 class FrameCounter(screens.Frames):
     """The window in front and its frames, and which chip a screen is wired to."""
-    card = staticmethod(_wired_to)
+    card = source = staticmethod(_wired_to)
 
     def window_monitor(self, window):
         """(screen, True): the frames belong to the window here, so they are the game's even if it doesn't fill the screen."""

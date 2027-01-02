@@ -264,7 +264,8 @@ def html(a, b):
 
     summary_txt = _summary_sentence(a, b, label_a, label_b)
     caveat = ("Clock, power, and temperature can be compared directly. Frame rate depends heavily on the scene, map, and settings unless both sessions tested the same scene."
-              if same_game else "These are two different games, so frame rates and limits reflect different workloads as well as any laptop tweaks.")
+              if same_game else "These are two different games, so frame rates and limits reflect different workloads as well as any %s." % (
+                  "laptop tweaks" if a.get("laptop", True) or b.get("laptop", True) else "tweaks to the PC"))
     fill = {
         "title": report.esc(title),
         "heading": report.esc(heading),

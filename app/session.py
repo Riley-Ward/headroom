@@ -264,6 +264,8 @@ def current(s):
     stem = os.path.splitext(path)[0]
     try:
         head, ss = load(stem + ".jsonl.gz")
+        if not ss:
+            raise ValueError("no samples")
         new = summarize(head, ss)
         # each is complete before it takes the old one's place; the report last, as it says that all is done
         for name, text in ((stem + ".json", json.dumps(new)), (path, report.html(new, ss, last_time(os.path.dirname(path), new)))):
@@ -297,6 +299,16 @@ def recover(folder):
 
 
 NEEDED = {"game", "start", "seconds", "judged", "limits", "also", "facts", "fps"}      # what the list of reports and a comparison read
+
+
+def _fits(x):
+    """Whether all that the list of reports and a comparison read is there and of the right kind. It always is, unless the file is damaged or somebody has changed it."""
+    number = lambda v: isinstance(v, (int, float))
+    found = lambda v: isinstance(v, list) and all(isinstance(i, dict) and {"code", "level", "title", "share"} <= i.keys() for i in v)
+    return isinstance(x, dict) and NEEDED <= x.keys() and isinstance(x["game"], str) and isinstance(x["facts"], dict) and found(x["limits"]) and found(x["also"]) \
+        and all(number(x[k]) for k in ("start", "seconds", "judged")) and all(x.get(k) is None or number(x[k]) for k in ("fps", "fps_low", "gpu_c", "cpu_c", "gpu_w", "cpu_w"))
+
+
 _known = {}                                             # path of a summary: (its file's stamp, the summary)
 
 
@@ -313,7 +325,7 @@ def sessions(folder):
                 if was != stamp:
                     with open(path, encoding="utf-8") as f:
                         x = json.load(f)
-                    if not isinstance(x, dict) or not NEEDED <= x.keys():
+                    if not _fits(x):
                         raise ValueError("not a summary")
                     _known[path] = stamp, x
             except (OSError, ValueError, RecursionError):
@@ -355,7 +367,10 @@ def _with_range(x):
         return x
     stem = os.path.splitext(x["report"])[0]
     try:
-        new = summarize(*load(stem + ".jsonl.gz"))
+        head, ss = load(stem + ".jsonl.gz")
+        if not ss:
+            raise ValueError("no samples")
+        new = summarize(head, ss)
     except DAMAGED as e:
         new = dict(x, play=0, fps_range=None)
         if isinstance(e, OSError) and not isinstance(e, gzip.BadGzipFile):
@@ -441,7 +456,7 @@ def summarize(head, ss):
         "play": len(play), "capped": sum(s["code"] == "cap" for s in play) / (len(play) or 1),
         "fps_range": moved(play), "cpu_top": rules.med(play, "cpu_top"),
         "boost": sum(map(bool, boost)) / len(boost) if boost else None,         # for what share of the game it was on
-        "battery": 1 - sum(map(bool, ac)) / len(ac) if ac else None,
+        "battery": 1 - sum(map(bool, ac)) / len(ac) if ac else None, "laptop": rules.is_laptop(ss),
     }
 
 
@@ -514,11 +529,34 @@ def dips(ss, judge, calm):
             usual = max(usual, rules.median(busy))              # long menus would hide the drops. A calm game's busy scenes don't lower it
         level.append(usual)
 
+    def cut(code):
+        """Takes a menu right before or after the drop off it. A loading screen comes after a menu, or between two, so what is hidden with one stays so.
+        But if the game was clearly slow for a while before the menu opened, that was while playing."""
+        nonlocal first
+        still = rules.med([s for s in run if id(s) in rest], "fps", None, True)
+        if not still:
+            return code
+        like = [abs(s["game"]["fps"] - still) <= max(1.5, 0.025 * still) for s in run]
+        a = like.index(True) if True in like else len(run)
+        if code == "cap":
+            keep = (0, a) if a >= 5 and rules.med(run[:a], "fps", 0, True) < 0.75 * still else None
+        else:
+            keep = (like.index(False), len(run) - like[::-1].index(False)) if False in like else None
+        if not keep:
+            return "cap"
+        if keep == (0, len(run)):
+            return code
+        menus.update(map(id, run[:keep[0]] + run[keep[1]:]))
+        run[:] = run[keep[0]:keep[1]]
+        first += keep[0]
+        return judge(run) if len(run) >= 2 else "cap"
+
     def flush():
         if len(run) >= 2:
+            code = cut(judge(run))
             low = min(run, key=lambda s: s["game"]["fps"])
             apps = [a for a in low["apps"] if a["cpu"] >= 1.0]
-            code, before = judge(run), ss[max(0, first - 60):first]
+            before = ss[max(0, first - 60):first]
             if code == "cap":
                 menus.update(map(id, run))
             else:                                       # what was there before the drop as well doesn't explain it

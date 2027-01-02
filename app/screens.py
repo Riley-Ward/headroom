@@ -134,7 +134,8 @@ class X:
         """The windows of the same process that aren't inside this one. Wine, and so Proton, lets a game draw in such a window if the picture has to be
         scaled or if the game's own window has others in it, and then copies each frame over."""
         pid, m = self.pid(window), self.ask(15, 0, struct.pack("<I", self.root))
-        near = struct.unpack_from("<%dI" % min(most, struct.unpack_from("<H", m, 16)[0]), m, 32) if m and pid else ()
+        n = struct.unpack_from("<H", m, 16)[0] if m and pid else 0
+        near = struct.unpack_from("<%dI" % min(most, n), m, 32 + 4 * max(0, n - most)) if n else ()         # the newest and the topmost come last
         return [w for top in near if top != window and self.pid(top) == pid for w in self.tree(top)]
 
     def pid(self, window):
@@ -277,11 +278,11 @@ class Frames:
         if they came and have stopped, that's done every second, since the game may just have made its window anew."""
         if window != self.window:
             self.others, self.few, self.sought = [], True, None
-        moved = set(self.kept) - set(tree) - set(self.others)       # they were inside, and may be beside it now
         now = time.monotonic()
-        if tree and (moved or self.few and (self.sure or self.sought is None or now - self.sought >= self.LOOK)):
+        if tree and self.few and (self.sure or self.sought is None or now - self.sought >= self.LOOK):
             self.sought, self.others = now, x.beside(window)
-        return [w for w in self.others if w not in tree]
+        self.others = [w for w in self.others if w not in tree]
+        return self.others
 
     def follow(self, window):
         """From now on, counts the frames of this window, and of those inside it or beside it. None: of no window."""
@@ -309,14 +310,22 @@ class Frames:
                 if w in self.kept:
                     self.kept[w][1] += 1
                     self.kept[w][3] = t
-            grown, last, which = max(((n - before, t, w) for w, (_, n, before, t) in self.kept.items() if before is not None), default=(None, 0, None))
-            new = max((n for _, n, before, _ in self.kept.values() if before is None), default=0)
+            def most(windows):
+                k = [(w, *self.kept[w][1:]) for w in windows if w in self.kept]
+                return (*max(((n - before, t, w) for w, n, before, t in k if before is not None), default=(None, 0, None)),
+                        max((n for _, n, before, _ in k if before is None), default=0))
+            grown, last, which, new = most(set(self.kept) - set(self.others))
+            if max(grown or 0, new) >= self.ENOUGH:     # the game draws in its own window, so another one of the same program says nothing about it
+                self.others = []
+            else:
+                grown, last, which, new = most(self.kept)
             for k in self.kept.values():
                 k[2] = k[1]
             self.few = (grown or 0) < self.ENOUGH
             if grown is None or new > grown:            # watched for less than the whole time, so there may have been more
                 return None
             if which not in x.tree(which if which in self.others else self.window):         # it has closed in between, so these aren't the frames of the whole time either
+                self.few, self.sought = True, None      # or it's beside the game's own now
                 return None
             # From frame to frame, a steady 60 stays 60, and isn't 59 or 61. But if no frame has come for longer than usual since the last one, the clock is right
             if grown and 0 <= now - last <= 2 * (last - since) / grown:

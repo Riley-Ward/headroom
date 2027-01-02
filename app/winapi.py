@@ -349,6 +349,10 @@ class FrameCounter:
         s = self._source(device) if device else None
         return (s[1], s[0]) if s else None
 
+    def source(self, device):
+        """What counts this screen's frames: the chip, and which of its outputs. Another one has another count."""
+        return self._source(device) if device else None
+
     def count(self, device):
         s = self._source(device) if device else None
         if not s:

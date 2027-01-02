@@ -69,17 +69,19 @@ class Live(unittest.TestCase):
         self.assertTrue(path == sys.executable.lower() or "pythonsoftwarefoundation" in path, path)
 
     def test_graphics_card(self):
-        q = "power.max_limit,memory.total,memory.used,temperature.gpu"
+        q = "power.max_limit,memory.total,memory.used,temperature.gpu,power.default_limit"
         try:
             r = out("nvidia-smi", "--query-gpu=" + q, "--format=csv,noheader,nounits").strip().split(", ")
         except OSError:
             self.skipTest("no nvidia-smi")
-        if len(r) != 4:
+        if len(r) != 5:
             self.skipTest("no nvidia-smi")
         s, f = self.ss[-1], self.s.facts()
         if any(v is None for v in (f.get("gpu_max_w"), s.get("vram_total"), s.get("vram"), s.get("gpu_c"), s.get("gpu_w"))):
             self.skipTest("no NVML GPU telemetry")
         self.assertAlmostEqual(f["gpu_max_w"], float(r[0]), delta=1)
+        if f["gpu_base_w"] is not None:                 # some cards don't tell it
+            self.assertAlmostEqual(f["gpu_base_w"], float(r[4]), delta=1)
         self.assertAlmostEqual(s["vram_total"] / 2 ** 20, float(r[1]), delta=2)
         self.assertAlmostEqual(s["vram"] / 2 ** 20, float(r[2]), delta=900)
         self.assertAlmostEqual(s["gpu_c"], float(r[3]), delta=6)

@@ -261,6 +261,18 @@ class Records(unittest.TestCase):
                 self.assertAlmostEqual(s["fps"], 140, delta=4)                  # and the menus aren't counted as play
                 self.assertAlmostEqual(s["play"], rounds * play, delta=15 if menu < 200 else 75)      # the middle of the first long one has too little play around it
 
+    def test_drops_next_to_a_menu(self):
+        """The menu's seconds aren't part of the drop. What comes after a long menu looks like a loading screen, so it isn't listed."""
+        play, slow = (150, 120, 70, .55), (10, 20, 35, .85)
+        menu = lambda n: (n, 60, 25, .3)
+        for name, between, found in (("after a short menu", (menu(6), slow), [(156, 10)]), ("before a menu", (slow, menu(30)), [(150, 10)]),
+                                     ("before a short menu", (slow, menu(8)), [(150, 10)]), ("after a long menu", (menu(30), slow), []), ("only a menu", (menu(30),), [])):
+            with self.subTest(name):
+                self.feed(self.turns(play, *between, play, rounds=1))
+                s = self.only_report()
+                self.assertEqual([(round(d["t"] - s["start"]), d["seconds"]) for d in s["dips"]], found)
+                self.assertEqual({d["code"] for d in s["dips"]}, {"cpu_thread"} if found else set())
+
     def test_a_calm_game_is_not_taken_for_a_menu(self):
         """At its cap and with hardly any load, a game looks just like a menu. What's left must be a good part of the time to be the real game."""
         calm = (60, 30, .4)
@@ -316,6 +328,23 @@ class Records(unittest.TestCase):
     def test_doubt_is_kept(self):
         self.feed(run(100, 0, gpu=62, g=lambda i: {"thread": 0.8, "fps": 140 + random.uniform(-9, 9)}))
         self.assertIn("One processor core full (probably)", self.report()[1])
+
+    def test_a_frame_rate_for_a_moment_or_none_at_all(self):
+        """A few seconds with one, or a count that stays at 0, say nothing about a frame cap. Then the cap is named everywhere, and not only at the top."""
+        name = "One processor core or a frame cap"
+        for what, rate in (("never", lambda i: None), ("for a moment", lambda i: 95.0 if 60 <= i < 68 else None), ("0", lambda i: 0.0)):
+            with self.subTest(what):
+                self.feed(run(120, 0, gpu=62, g=lambda i: {"thread": 0.97, "fps": rate(i)}))
+                s, page = self.report()
+                self.assertEqual([(x["code"], x["blind"], x["title"]) for x in s["limits"]], [("cpu_thread", True, name + " (probably)")])
+                self.assertIn(name + " held the game back", page)
+                self.assertIn("could only be read for part of the time" if "moment" in what else "can't be read here", s["limits"][0]["detail"])
+                self.assertNotIn("One processor core full", page)
+                self.setUp()
+        self.feed(run(120, 0, gpu=62, g=lambda i: {"thread": 0.97, "fps": None if 60 <= i < 68 else 140 + random.uniform(-9, 9)}))
+        s, page = self.report()
+        self.assertEqual([(x["code"], "blind" in x, x["title"]) for x in s["limits"]], [("cpu_thread", False, "One processor core full")])
+        self.assertNotIn(name, page)
 
     def test_not_a_game_leaves_no_report(self):
         self.feed(run(90, 0))
@@ -448,6 +477,13 @@ class Records(unittest.TestCase):
         for i, text in enumerate(("{}", "[]", "null", '{"game": "Old"}', "{")):
             put("2026-02-0%d_000000_X.json" % (i + 1), text)
         self.assertEqual(session.sessions(self.dir), [])
+        self.feed(run(120, 0))                          # what looks like one at first stopped the whole page
+        good = self.only_report()
+        for i, bad in enumerate(({"facts": 5}, {"start": "x"}, {"fps": "fast"}, {"limits": [{}]}, {"also": 5}, {"game": None})):
+            put("2026-03-0%d_000000_X.json" % (i + 1), json.dumps(dict(good, **bad)))
+        self.assertEqual(session.sessions(self.dir), [])
+        put("2026-03-09_000000_X.json", json.dumps(good))
+        self.assertEqual(len(session.sessions(self.dir)), 1)
 
     def test_half_a_character_in_a_name_loses_no_report(self):
         """Windows allows it in names of files, and a text file doesn't."""
@@ -539,7 +575,7 @@ class Records(unittest.TestCase):
         self.assertEqual(s["also"], [])
         self.assertIn(rules.ABOVE[1], page)
         self.assertNotIn("shadows", page)
-        self.assertEqual([page.count(words) for words in ("far more frames than your screen can show", "Nothing needs changing")], [1, 1])
+        self.assertEqual([page.count(words) for words in ("far more frames than your screen can show", "Nothing needs changing", "If Frame Generation is on")], [1, 1, 1])
         self.assertIn("only 75% busy", page)
         self.assertIn("100% of the", page)                                      # both limits were far above what the screen shows
         self.assertNotIn(", probably", page)

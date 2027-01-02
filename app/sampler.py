@@ -148,6 +148,7 @@ class Sampler:
         src = "" if nv is None else getattr(nv, "source", "nvml") if nv.ok else ("pdh" if self.nv_luid is not None else "")
         s.update(gpu_name=getattr(self.nv, "name", "") or self.nv_name, gpu_vendor=self.nv_vendor,
                  gpu_max_w=getattr(nv, "max_w", None),
+                 gpu_base_w=None if hasattr(nv, "source") else getattr(nv, "base_w", None),       # only NVIDIA's library tells both: Intel's `max_w` is the normal limit already
                  gpu_max_mhz=getattr(nv, "max_mhz", None),
                  gpu_driver=getattr(nv, "driver", ""),
                  gpu_source=src, memory=self.memory,
@@ -245,7 +246,7 @@ class Sampler:
         device, covers = desk.window_monitor(hwnd) if hwnd else ("", False)
         flips, flips_at = self.frames.count(device), self.frames.at if winapi.LINUX else time.monotonic()
         cur = {"t": t, "procs": procs, "idle": idle, "total": total, "held": nv.get("held", {}),
-               "device": device, "flips": flips, "flips_at": flips_at, "card": self.frames.card(device), "shown": None}
+               "device": device, "flips": flips, "flips_at": flips_at, "source": self.frames.source(device), "shown": None}
         prev, self.prev = self.prev, cur
         gpu3d, gpu_other, vram, shared = self._gpu_by_pid(d)
         load = {pid: max(gpu3d.get(pid, 0), gpu_other.get(pid, 0)) for pid in set(gpu3d) | set(gpu_other)}
@@ -270,8 +271,8 @@ class Sampler:
                 self.settings.update(display=device, refresh=winapi.refresh(device), display_card=winapi.display(device)[1])     # the game's own screen counts
             if prev is not None and flips is not None and flips == prev["flips"] and device == prev["device"]:
                 self.frames.forget(device)              # not one new frame: the laptop may have switched the screen to its other chip
-                if self.frames.card(device) != cur["card"]:
-                    cur.update(card=self.frames.card(device), flips=self.frames.count(device), flips_at=time.monotonic())
+                if self.frames.source(device) != cur["source"]:
+                    cur.update(source=self.frames.source(device), flips=self.frames.count(device), flips_at=time.monotonic())
         if prev is None or not 0.2 < t - prev["t"] < GAP:
             return None
         dt = t - prev["t"]
@@ -495,8 +496,8 @@ class Sampler:
             grown = [v - q.threads.get(tid, v) for tid, v in g.threads.items()]
             out["thread"] = round(min(1.0, max(grown) / 1e7 / dt), 2)
         steady = cur["shown"] is not None and cur["shown"] == prev["shown"]
-        # each graphics chip has its own count: across a change of chips, the difference says nothing
-        if steady and cur["card"] == prev["card"] and cur["flips"] is not None and prev["flips"] is not None:
+        # each output of each graphics chip has its own count: across a change, the difference says nothing
+        if steady and cur["source"] == prev["source"] and cur["flips"] is not None and prev["flips"] is not None:
             n = (cur["flips"] - prev["flips"]) & 0xFFFFFFFF
             fps = n / (cur["flips_at"] - prev["flips_at"])
             if fps < TOO_FAST:                          # else the count started anew
