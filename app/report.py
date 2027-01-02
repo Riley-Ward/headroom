@@ -269,7 +269,8 @@ def html(s, ss, last=""):
     points, size = buckets(s, ss)
     laptop = s.get("laptop", True)
     words = LINUX if facts.get("linux") else WINDOWS if laptop else {**WINDOWS, **DESKTOP}
-    called = lambda code: rules.called(code, laptop)
+    blind = any(l.get("blind") for l in s["limits"])
+    called = lambda code: rules.called(code, laptop, blind)
     num = lambda v, unit="", d=0: "–" if v is None else "%.*f%s" % (d, v, unit)
     figures = [("Usual frame rate", num(s["fps"], " fps")), ("Slowest moments (5% low)", num(s["fps_low"], " fps")),
                ("Card, hottest", num(s["gpu_c"], " °C")), ("Processor, hottest", num(s["cpu_c"], " °C"))]

@@ -97,6 +97,13 @@ def point(view, key, what="<Motion>"):
     settle()
 
 
+def last_second():
+    """Points at the last second of the chart."""
+    x = next(x for x in a.body.hits if x[4] == "plot")
+    a.body.event_generate("<Motion>", x=x[2] - 3, y=int((x[1] + x[3]) / 2 - a.body.canvasy(0)))
+    settle()
+
+
 def look_everywhere(state):
     below = a.below
 
@@ -373,6 +380,11 @@ def act():
     settle()
 
     expect(a.fresh and "report is ready" in say(), "a new report is not announced")
+    places = lambda: [round(a.body.winfo_rooty() + x[1] - a.body.canvasy(0)) for x in a.body.hits if x[4].startswith("open ")]
+    was = places()
+    point(a.body, "compare toggle", "<Button-1>")
+    expect(a.compare_mode and was and places() == was, "the list moves when two are to be compared")
+    point(a.head, "compare cancel", "<Button-1>")
     point(a.body, "open " + next(s["report"] for s in a.rows if s["report"] != a.fresh), "<Button-1>")
     expect(a.fresh and "report is ready" in say(), "reading another report ends the announcement")
     newest = a.fresh
@@ -388,9 +400,7 @@ def act():
     expect("Card 97%" in say() and "Card 12%" not in say() and "from just before you switched away" in say(), "the bars and the numbers below them disagree")
     point(a.body, "plot")
     expect("ago" in say() and "Point at the chart" not in say(), "the chart doesn't say what it's pointed at")
-    x = next(x for x in a.body.hits if x[4] == "plot")
-    a.body.event_generate("<Motion>", x=x[2] - 3, y=int((x[1] + x[3]) / 2 - a.body.canvasy(0)))
-    settle()
+    last_second()
     expect("Card 12%" in say(), "the desktop's numbers can't be read any more")
     a.body._leave(None)
     a.show("programs")
@@ -486,6 +496,16 @@ def act():
     check("plain chart")
     ui.ink.picture = works
     feed(run(4, 1090, game=False))
+
+    for n, (rate, named) in enumerate(((140, "one processor core full"), (None, "one processor core or a frame cap"))):
+        feed(run(90, 1100 + 100 * n, apps=APPS, gpu=60, g=lambda i: {"pid": 9300 + n, "name": "Core %d" % n, "thread": .97, "fps": rate and rate + random.uniform(-9, 9)}))
+        a.show("now")
+        settle()
+        point(a.body, "plot")
+        last_second()
+        expect("limited by: " + named in say(), "the chart doesn't say " + named)
+        a.body._leave(None)
+        feed(run(4, 1190 + 100 * n, game=False))
 
     a.root.report_callback_exception = a._fault         # a failing page leaves a trace, but only one
     a.draw_settings = lambda *_: 1 / 0

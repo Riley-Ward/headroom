@@ -1208,7 +1208,7 @@ class App:
         if at:
             code = at.get("code")
             c.text(left, y + high + 8, "%s ago%s" % (report.clock(end - at["t"]), "" if code in session.QUIET or not code else
-                                                     " · limited by: " + rules.called(code, rules.is_laptop([at])).lower()), sm, "soft")
+                                                     " · limited by: " + rules.called(code, rules.is_laptop([at]), not get(at, "fps", True)).lower()), sm, "soft")
 
         every = [v for s in ss for v in [get(s, k, o) for _, _, k, o in lines] + ([s.get(limit)] if limit else []) if v is not None]
         most = max(every + [4])
@@ -1517,7 +1517,7 @@ class App:
             return c.text(edge, y, "No reports yet. After you close a game, its report appears here.", fs, "soft", width=w)
         right = edge + w
         total_n = len(self.rows)
-        if self.fresh and not self.compare_mode:
+        if self.fresh:
             fresh_row = next((s for s in self.rows if os.path.splitext(s["report"])[0] == os.path.splitext(self.fresh)[0]), None)
             if fresh_row:
                 said, go = "Your %s report is ready." % fresh_row["game"], "Open it in your browser"

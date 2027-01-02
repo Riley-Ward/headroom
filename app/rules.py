@@ -129,7 +129,13 @@ def fastest(facts):
 def plenty(ss, facts):
     """Whether the game draws far more frames than the screen can show. A fast menu must not hide a slow game, so most seconds have to agree."""
     hz, v = fastest(facts), vals(ss, "fps", True)
-    return bool(hz) and len(v) >= max(1, len(ss) / 2) and median(v) >= PLENTY * hz and sum(f >= hz for f in v) >= 0.8 * len(v)
+    slow = [f for f in v if f < hz]
+    enough = bool(hz) and len(v) >= max(1, len(ss) / 2) and median(v) >= PLENTY * hz and len(slow) <= 0.2 * len(v)
+    if enough and len(slow) > max(2, 0.1 * len(v)):     # a tenth of a whole game is worth a word, unless the player has set a cap for that time
+        at = median(slow)
+        even = [f for f in slow if abs(f - at) <= max(0.75, 0.01 * at)] if cap_name(at, hz) else []
+        return len(even) >= 0.6 * len(slow) and len(slow) - len(even) <= 0.1 * len(v)
+    return enough
 
 
 def is_laptop(ss):
@@ -483,7 +489,7 @@ def limiter(ss, facts, base=None, soon=False):
         return "cpu_capped", "medium"
     if cpu >= 88:
         return "cpu_full", "high"
-    if thread >= 0.9 and vals(w, "fps", True):          # without a frame rate, a cap can't be ruled out
+    if thread >= 0.9 and any(vals(w, "fps", True)):     # without a frame rate, a cap can't be ruled out
         return "cpu_thread", "high"
     if thread >= 0.75:
         return "cpu_thread", "medium"
@@ -601,6 +607,7 @@ SAY = {"gpu_off": ("The graphics card is switched off", "The graphics card was s
        "cpu_thread": ("One processor core holds the game back", "One processor core held the game back"),
        "waiting": ("No clear limit right now", "No clear limit"),
        "unread": ("The graphics card can't be read", "The graphics card couldn't be read")}
+BLIND_NAME = "One processor core or a frame cap"
 BLIND = "One processor core or a frame cap holds the game back", "One processor core or a frame cap held the game back"       # without a frame rate
 # What is called otherwise on a PC without a battery
 PC_NAME = {"gpu_held": "Graphics card held back"}
@@ -609,9 +616,9 @@ PC_SAY = {"battery": ("The PC runs on battery", "The PC ran on battery"),
 ABOVE = "The game runs faster than your screen can show", "The game ran faster than your screen can show"
 
 
-def called(code, laptop=True):
-    """The title of a finding, where there's nothing else to say about it."""
-    return not laptop and PC_NAME.get(code) or NAME.get(code, code)
+def called(code, laptop=True, blind=False):
+    """The title of a finding, where there's nothing else to say about it. `blind`: without a frame rate."""
+    return BLIND_NAME if blind and code == "cpu_thread" else not laptop and PC_NAME.get(code) or NAME.get(code, code)
 
 
 def say(x, after=False):
@@ -821,9 +828,10 @@ def explain(code, ss, facts, base=None, now=None):
     elif code == "cpu_thread":
         detail = "The game relies mostly on one processor core (%.0f%%), so other cores can sit idle while the graphics card waits (%.0f%% busy). More cores would not help." % (100 * n("thread", True), n("gpu"))
         advice = "Lower view distance, crowds, shadows, or physics. Lower resolution or texture quality won't help here. In-game %s can, but adds a little input delay." % _more_frames(facts) + _faster_mode(ss, mode, facts) + _second_stick(facts)
-        if not vals(ss, "fps", True):
-            blind = True
-            detail += " The frame rate can't be read here, and a frame cap can look the same."
+        known = sum(f > 0 for f in vals(ss, "fps", True))
+        if 2 * known < len(ss):
+            blind, title = True, called(code, laptop, True)
+            detail += " The frame rate %s, and a frame cap can look the same." % ("could only be read for part of the time" if known else "can't be read here")
             advice = ("First see if a frame cap is on, such as V-Sync or a limit in the game's settings (some games also have a fixed one), "
                       "since nothing is wrong then. If there is none, " + advice[0].lower() + advice[1:])
         if boost_off(ss):
@@ -901,7 +909,8 @@ def explain(code, ss, facts, base=None, now=None):
     if enough:
         level, enough = "ok", "At %.0f fps, the game draws far more frames than your screen can show (%d Hz). " % (n("fps", True), fastest(facts))
         detail = enough + detail
-        advice = "Nothing needs changing. More frames would only shorten the input delay a little, while a frame cap would save power and heat."
+        advice = "Nothing needs changing. More frames would only shorten the input delay a little, while a frame cap would save power and heat. " \
+                 "(If Frame Generation is on, its frames are counted as well, so the game itself runs slower than this number.)"
     return {"code": code, "level": level, "title": title, "detail": detail.strip(), "advice": advice.strip(),
             **({"plenty": enough} if enough else {}), **({"blind": True} if blind else {}), **({} if laptop else {"laptop": False})}
 

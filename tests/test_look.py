@@ -259,6 +259,19 @@ class Report(unittest.TestCase):
             f.write(b"\xff\xfe")
         self.assertEqual(read(session.current(s)), page)
 
+    def test_an_empty_record_replaces_no_report(self):
+        s, _ = self.play(run(120, 0))
+        stem = s["report"][:-5]
+        with open(s["report"], "w", encoding="utf-8") as f:
+            f.write("from an older Headroom")
+        with gzip.open(stem + ".jsonl.gz", "rb") as f:
+            head = f.readline()
+        with gzip.open(stem + ".jsonl.gz", "wb") as f:
+            f.write(head)
+        summary = read(stem + ".json")
+        self.assertEqual(read(session.current(s)), "from an older Headroom")
+        self.assertEqual(read(stem + ".json"), summary)
+
     def test_what_is_in_use_stops_no_report(self):
         """Another program can hold on to a file, such as one that looks for viruses."""
         s, _ = self.play(run(120, 0))

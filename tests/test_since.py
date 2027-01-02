@@ -197,7 +197,7 @@ class LastTime(unittest.TestCase):
                 json.dump(bad, f)
             self.assertTrue(os.path.exists(self.game(100, 140, 180, seconds=330, exe="Game.exe")))
             self.day -= 1
-        self.assertGreaterEqual(len(self.missed), 3)
+        self.assertEqual(len(self.missed), 2)           # the others aren't taken for a game's summary in the first place
         self.missed.clear()
 
     def test_damage_of_every_kind_leaves_this_report_whole(self):
@@ -266,6 +266,20 @@ class LastTime(unittest.TestCase):
         with session.gzip.open(path[:-5] + ".jsonl.gz", "wt", encoding="utf-8") as f:
             f.write("\n".join(map(json.dumps, lines)))
         self.assertEqual(session.current(next(s for s in session.sessions(self.dir))), path)
+
+    def test_an_empty_record_changes_nothing(self):
+        """Without a single second in it, it says nothing about the game, so its summary stays as it is."""
+        path = self.game(100, 140, 180)
+        self.older(path)
+        with session.gzip.open(path[:-5] + ".jsonl.gz", "rb") as f:
+            head = f.readline()
+        with session.gzip.open(path[:-5] + ".jsonl.gz", "wb") as f:
+            f.write(head)
+        listed = lambda: next({k: s[k] for k in ("fps", "seconds", "limits")} for s in session.sessions(self.dir) if s["report"] == path)
+        was = listed()
+        self.assertTrue(was["fps"] and was["limits"])
+        self.assertIsNone(self.said(self.game(100, 140, 180)))
+        self.assertEqual(listed(), was)
 
     def test_a_small_difference_is_none(self):
         self.game(119, 120, 121)

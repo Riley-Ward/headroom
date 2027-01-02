@@ -195,7 +195,7 @@ class Limiter(unittest.TestCase):
         fast = lambda fps, **kw: run(20, gpu=35, boost=0, cpu_top=2700, g=lambda i: {"fps": (fps(i) if callable(fps) else fps) + random.uniform(-40, 40), "thread": 0.88}, **kw)
         x = rules.explain("cpu_thread", fast(1236), FACTS)
         self.assertEqual(x["level"], "ok")
-        for words, where in (("360 Hz", "detail"), ("one processor core", "detail"), ("Nothing needs changing", "advice")):
+        for words, where in (("360 Hz", "detail"), ("one processor core", "detail"), ("Nothing needs changing", "advice"), ("(If Frame Generation is on, ", "advice")):
             self.assertIn(words, x[where])
         self.assertNotIn("shadows", x["advice"])
         self.assertEqual([rules.say(x), rules.say(x, True)], ["The game runs faster than your screen can show", "The game ran faster than your screen can show"])
@@ -209,6 +209,16 @@ class Limiter(unittest.TestCase):
         for fault in ("gpu_heat", "cpu_heat", "battery", "wrong_gpu", "gpu_brake", "vram", "paging", "gpu_held", "bg_cpu", "bg_gpu"):      # worth fixing at any frame rate
             self.assertEqual(rules.explain(fault, fast(1236), FACTS)["level"], rules.LEVEL[fault], fault)
             self.assertEqual(rules.say(rules.explain(fault, fast(1236), FACTS)), rules.SAY[fault][0])
+
+    def test_a_slow_part_of_a_very_fast_game(self):
+        """A tenth of a whole game is enough to be worth a word. But not if the player has set a cap for that time: nothing was slow then."""
+        def fine(slow, rate):
+            ss = run(200, gpu=35, g=lambda i: {"fps": rate(i) if i < slow else 1300 + random.uniform(-90, 90), "thread": 0.88})
+            return rules.explain("cpu_thread", ss, FACTS)["level"] == "ok"
+        uneven, capped = lambda i: 150 + random.uniform(-40, 40), lambda i: 240 + random.uniform(-.5, .5)
+        self.assertEqual([fine(n, uneven) for n in (0, 16, 24, 38, 60)], [True, True, False, False, False])
+        self.assertEqual([fine(n, capped) for n in (24, 38, 60)], [True, True, False])
+        self.assertFalse(fine(38, lambda i: 190 + random.uniform(-.5, .5)))     # just as even, but nobody sets a cap there
 
     # the first seconds of a real game at 60 fps. Windows counts whole frames, so a steady rate is never quite even, and the first second in front has none
     STEADY = [None, 59.8, 58.8, 60.3, 60.0, 59.2, 61.1, 59.6, 60.2, 59.2, 60.3, 60.1, 59.3, 61.2, 60.3, 59.2, 60.3, 59.9, 60.4, 59.2]
