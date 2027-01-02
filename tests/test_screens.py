@@ -347,11 +347,62 @@ class Counting(unittest.TestCase):
         self.assertEqual(set(steps), {60}, got)
         self.assertLessEqual(got[2:].count(None), 2, got)
 
+    def test_another_window_of_the_same_program(self):
+        """A second one that shows more frames, such as a video, says nothing about the game, whenever it opens."""
+        second = 0x400020
+        for when in ("before", "after a second without frames", "after something inside has closed"):
+            with self.subTest(when):
+                self.desk.windows.pop(second, None)
+                self.second(window=None)
+                if when == "before":
+                    self.desk.windows[second] = (ROOT, (0, 0, 800, 600), 9100)
+                got = [self.second((INNER, 60), (second, 120)) for _ in range(5)]
+                self.desk.windows[second] = (ROOT, (0, 0, 800, 600), 9100)
+                if when == "after a second without frames":
+                    got.append(self.second((second, 120)))
+                elif when != "before":
+                    self.desk.windows[0x400021] = (GAME, (0, 0, 9, 9), 9100)
+                    got.append(self.second((INNER, 60), (second, 120)))
+                    del self.desk.windows[0x400021]
+                got += [self.second((INNER, 60), (second, 120)) for _ in range(5)]
+                self.assertIsNone(got[1])
+                steps = [b - a for a, b in zip(got[2:], got[3:])]
+                self.assertEqual(steps, [60, 60, 0 if "without" in when else 60, 60, 60, 60, 60, 60][:len(steps)], got)
+
+    def test_a_desktop_with_very_many_windows(self):
+        """The newest come last in the server's list."""
+        del self.desk.windows[INNER]
+        for i in range(300):
+            self.desk.windows[0xA00000 + i] = (ROOT, (0, 0, 10, 10), 700)
+        self.holder(BESIDE)
+        got = [self.second((BESIDE, 60)) for _ in range(5)]
+        self.assertEqual([b - a for a, b in zip(got[2:], got[3:])], [60, 60])
+
+    def test_a_window_beside_that_closes_within_a_second(self):
+        """Its last second isn't whole, and the first one of the next isn't either, but that's all."""
+        del self.desk.windows[INNER]
+        self.holder(BESIDE)
+        for _ in range(4):
+            self.second((BESIDE, 60))
+        self.desk.show(BESIDE, 30)
+        self.f.foreground()
+        del self.desk.windows[BESIDE], self.desk.watched[BESIDE]
+        self.holder(0x400009)
+        got = [self.second()] + [self.second((0x400009, 60)) for _ in range(3)]
+        self.assertEqual(got[:2], [None, None])
+        self.assertEqual(got[3] - got[2], 60)
+
     def test_windows_beside_are_only_looked_for_without_frames(self):
         """With frames, that's once at the start. It asks about every window on the desktop, so a program that never shows any is asked less often."""
         looks, real = [], screens.X.beside
         with mock.patch.object(screens.X, "beside", lambda x, w: looks.append(self.clock) or real(x, w)):
             for _ in range(30):
+                self.second((INNER, 60))
+            self.assertEqual(len(looks), 1, looks)
+            for i in range(5):                          # not for each small one that closes either
+                self.desk.windows[0x400021] = (GAME, (0, 0, 9, 9), 9100)
+                self.second((INNER, 60))
+                del self.desk.windows[0x400021]
                 self.second((INNER, 60))
             self.assertEqual(len(looks), 1, looks)
             looks.clear()
