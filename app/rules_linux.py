@@ -5,6 +5,7 @@ As in `rules`, these are pure functions over samples and facts, so all of it is 
 import re
 
 FAST = "Performance", "Maximum power"                   # the laptop's power modes with nothing to gain above them
+SURE = 10                                               # seconds without a window, until a game surely draws elsewhere
 DISPLAYS = "System Settings > Display & Monitor", "Settings > Displays", "your desktop's display settings"           # in KDE, GNOME, and others
 KNOWN = {                                               # names have 15 letters at most
     "linux kernel": "with its drivers", "kwin_wayland": "KDE drawing the desktop", "kwin_x11": "KDE drawing the desktop",
@@ -104,6 +105,19 @@ def unread(facts, so):
 OFFLOAD = "__NV_PRIME_RENDER_OFFLOAD", "1", "__GLX_VENDOR_LIBRARY_NAME", "nvidia"            # as NVIDIA's manual says it; this works on every system
 
 
+def _on_wayland(ss):
+    """Is this a Windows game that the X server knows no window of? For a few seconds, that's also so while a game starts."""
+    last = [(s.get("game") or {}).get("unseen") for s in ss[-SURE:]]
+    return len(last) == SURE and all(last)
+
+
+def no_rate(ss):
+    """Why the chart has no frame rate."""
+    if _on_wayland([s for s in ss if s.get("code") not in ("none", "away", "starting", "reading")]):
+        return "With a Windows game, this usually comes from Proton's setting PROTON_ENABLE_WAYLAND=1. Set it to 0 to see the frame rate."
+    return "It can be only while the game draws through the X server, as most do."
+
+
 def words(code, detail, advice, ss, facts):
     """(detail, advice) for Linux. What isn't named here is the same on both systems."""
     n = lambda key, d=0: med(ss, key, d) or 0
@@ -124,6 +138,10 @@ def words(code, detail, advice, ss, facts):
         if any(s["game"].get("elsewhere") == "probably" for s in ss if s.get("game")) and not any(s["game"].get("elsewhere") == "surely" for s in ss if s.get("game")):
             detail = "The %s has had nothing to do for a while, although the game shows frames. So the game is probably running on the processor's built-in graphics." % (
                 facts.get("gpu_name") or "graphics card")
+    elif code == "cpu_thread" and not vals(ss, "fps", True) and _on_wayland(ss):
+        advice += " To see the frame rate, %s, then start the game again. This can turn HDR off in the game." % (
+            "set the environment variable PROTON_ENABLE_WAYLAND to 0 in the settings of the program that starts the game" if _elsewhere(ss) else
+            "open the game's Properties in Steam and put PROTON_ENABLE_WAYLAND=0 %command% into the launch options (if it's there with a 1, change that to 0)")
     elif code == "unread":
         detail, advice = unread(facts, "it can't tell what sets the frame rate")
     elif code == "waiting" and ss and ss[-1].get("asleep"):

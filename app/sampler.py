@@ -254,7 +254,9 @@ class Sampler:
         front = bool(game and fg_pid in procs and self.finder.same(game, procs[fg_pid]))
         if winapi.LINUX:
             self.frames.follow(hwnd if front else None)
-            front = front or bool(game) and not self.frames.knows(self.finder.family)      # a game without a window there may well be in front
+            unknown = bool(game) and not self.frames.knows(self.finder.family)
+            front = front or unknown                    # a game without a window there may well be in front
+            unseen = unknown and self.frames.x is not None and self.finder.on_wine(procs)
         if game and self._closing(game, hwnd if front else None, procs, load):
             self.finder.end(game)
             game = None
@@ -340,7 +342,7 @@ class Sampler:
             s["game"].update(fg=front, covers=front and covers)
             if winapi.LINUX:
                 other = self._elsewhere(s["game"], s["gpu"], asleep)
-                s["game"].update(on_card=s["gpu"], elsewhere=other if len(self.cards) > 1 else None, steam=self.finder.number)
+                s["game"].update(on_card=s["gpu"], elsewhere=other if len(self.cards) > 1 else None, steam=self.finder.number, unseen=unseen)
         elif winapi.LINUX:
             self.draws = None, 0, 0, 0
             s["starting"] = self.finder.running()       # what's busy now may already be the game

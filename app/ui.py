@@ -35,7 +35,7 @@ SPAN = 300              # seconds the chart shows
 MOST = 200              # reports in the list; all of them are in the folder
 COLUMNS = (("cpu", "Processor"), ("gpu", "Graphics card"), ("vram", "Video memory"), ("ram", "Memory"), ("io", "Reads and writes"))
 if winapi.LINUX:                                        # not everything is known of each program there
-    from . import steam
+    from . import rules_linux, steam
     COLUMNS = COLUMNS[0], COLUMNS[3]
 
 
@@ -1254,8 +1254,8 @@ class App:
                 if len(run) > 1:
                     c.create_line([(px(left) + x, px(t) - pad + y) for x, y in run], fill=color, width=width, dash=tuple(map(round, dash or ())))
         if not every:
-            c.text(left + 14, t + 12, "This can't be read on this PC." if self.metric else "The frame rate can't be read. It can be only while the game %s." % (
-                "draws through the X server, as most do" if winapi.LINUX else "fills the screen"),
+            c.text(left + 14, t + 12, "This can't be read on this PC." if self.metric else "The frame rate can't be read. " + (
+                rules_linux.no_rate(ss) if winapi.LINUX else "It can be only while the game fills the screen."),
                    fs, "soft", width=right - left - 28)
 
         bar_y0 = b + bar_gap

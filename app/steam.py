@@ -102,6 +102,10 @@ class Finder:
     def title(self, p):
         return self.name or games.stem(p.name)
 
+    def on_wine(self, procs):
+        """Is the game a Windows program, shown on the desktop itself? Gamescope has an X server of its own, and the game's window is there."""
+        return any(pid in procs and procs[pid].name.lower() in WINE for pid in self.family) and not any(p.name.startswith("gamescope") for p in procs.values())
+
     def running(self):
         """Has Steam started a game that isn't recognized yet, or one that is just closing?"""
         return self.starting
